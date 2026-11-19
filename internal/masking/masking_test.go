@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -366,4 +367,46 @@ func TestModelPanicIsTheRequestsError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "failed reading this request") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+// racingFind is a model answered from many goroutines at once; with panics
+// set its Find panics, as AstrLink Guard's tokenizer did on a stray byte
+// (#4553).
+type racingFind struct {
+	fake
+	panics bool
+}
+
+func (r racingFind) Find(ctx context.Context, texts []string) ([][]redact.Found, error) {
+	if r.panics {
+		panic("masking: the model panicked on a stray byte")
+	}
+	return r.fake.Find(ctx, texts)
+}
+
+// Each request reads the model on its own goroutine, and a panic in one is
+// its request's error, never the process's: C-02 saw the masking tests
+// panic once under a parallel run and never again, so this holds the shape
+// it was in — many reads at once, half of them panicking — so a recover
+// that stops being per call goes red.
+func TestMaskingConcurrentFindIsSafe(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := range 64 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m := racingFind{fake{installed: true}, i%2 == 1}
+			got, err := find(context.Background(), m, []string{"hello \xff"})
+			if m.panics {
+				if err == nil || !strings.Contains(err.Error(), "failed reading this request") {
+					t.Errorf("panicking model: err = %v, want a failure", err)
+				}
+				return
+			}
+			if err != nil || len(got) != 1 || len(got[0]) != 1 {
+				t.Errorf("good model: got %v, err %v", got, err)
+			}
+		}()
+	}
+	wg.Wait()
 }
