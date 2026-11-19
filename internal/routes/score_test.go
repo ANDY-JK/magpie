@@ -213,3 +213,49 @@ func TestScoreAlikeKeepsTheListedOrder(t *testing.T) {
 		t.Fatalf("alike: %v", got)
 	}
 }
+
+// The fidelity's avoid, a seat the vendor keeps answering with another model
+// goes after the seats that answered what was asked for, whatever their
+// scores: the one substituted most goes last.
+func TestScoreAvoidPutsSubstitutedSeatsLast(t *testing.T) {
+	scoreHome(t)
+	s := settings.Load()
+	s.ModelFidelity = "avoid"
+	if err := settings.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	room := func(key string) Seat {
+		return Seat{Key: key, Known: true, Used: 10, Health: 0.6, TTFT: 1000, TPS: 30, Pace: provider.FreshPace}
+	}
+	// alike on the layers the avoid weighs: quota, failures, nothing else
+	subs := []Seat{room("swapped3"), room("swapped1"), room("asked")}
+	subs[0].Substituted, subs[1].Substituted = 3, 1
+	if got := keys(subs, Apply(Score, "p", subs)); !slices.Equal(got, []string{"asked", "swapped1", "swapped3"}) {
+		t.Fatalf("avoid: %v, want the most substituted last", got)
+	}
+	// the swap outweighs the score: one that answered what was asked for
+	// with the worst score goes before one that keeps swapping with the best
+	substituted := []Seat{room("faithful"), room("swapped")}
+	substituted[0].Health, substituted[0].TTFT, substituted[0].TPS = 0.1, 3000, 1
+	substituted[1].Substituted = 2
+	if got := keys(substituted, Apply(Score, "p", substituted)); !slices.Equal(got, []string{"faithful", "swapped"}) {
+		t.Fatalf("avoid: %v, want the faithful seat first", got)
+	}
+}
+
+// The fidelity left alone, the swap is recorded on the row alone: a seat's
+// Substituted changes no order, even one that keeps the best score.
+func TestScoreLeftAloneIgnoresSubstituted(t *testing.T) {
+	scoreHome(t)
+	if settings.Load().ModelFidelityAvoids() {
+		t.Fatal("the fidelity is not left alone")
+	}
+	s := []Seat{
+		{Key: "swapped", Known: true, Used: 10, Health: 1, TTFT: 100, TPS: 60, Pace: provider.FreshPace},
+		{Key: "asked", Known: true, Used: 10, Health: 0.2, TTFT: 2900, TPS: 5, Pace: provider.FreshPace},
+	}
+	s[0].Substituted = 9
+	if got := keys(s, Apply(Score, "p", s)); !slices.Equal(got, []string{"swapped", "asked"}) {
+		t.Fatalf("left alone: %v, want the score's order", got)
+	}
+}
