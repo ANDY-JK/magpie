@@ -3984,6 +3984,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		if hw.failed() && hw.refused {
 			refusals++
+			// the refusal is the day's count of the seat it refused
+			// (scoreRefused), never a failure of it: the seat is fine
+			scoreRefused(c.restID())
 			// the member's filter refused beside its thinking: its
 			// reasoning is held again (holdsThinking, #4512)
 			s.thoughtRefused(c)

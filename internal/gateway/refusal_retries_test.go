@@ -228,3 +228,40 @@ func TestRefusalRetriesLogTheHandOn(t *testing.T) {
 		t.Fatalf("the log has %d refusal-retry lines, want the one hand-on's: %q", len(lines), lines)
 	}
 }
+
+// A refusal is the day's count of the seat it refused (scoreRefused, the
+// process's refusals24h), never a failure of it: the hand-on's and the
+// one that ends the request count, nothing rests, no attempt is noted.
+func TestRefusalRetriesCountInTheDayCounters(t *testing.T) {
+	fresh(t)
+	resetScores()       // the total is the counters' whole: this test's own
+	defer resetScores() // the package's tests share the counters' provider ids
+	refusalRetries(t, 1)
+	keys := keyedClaude(t, "k1", "k2", "k3")
+	code, body := sendTo(New(), "/v1/messages", messagesAsk)
+	if !handedBack(code, body) || strings.Join(*keys, ",") != "k1,k2" {
+		t.Fatalf("status %d: %s (keys %v)", code, body, *keys)
+	}
+	if got := ProcessNow().Refusals24h; got != 2 {
+		t.Fatalf("the day says %d refusals, want 2: the hand-on's and the one that ended the request", got)
+	}
+	scoreCounters.Lock()
+	counts := make(map[string]scoreCounter, len(scoreCounters.m))
+	for k, c := range scoreCounters.m {
+		counts[k] = c
+	}
+	scoreCounters.Unlock()
+	// each key's own seat kept the refusal it took: the hand-on's on the
+	// first's, the one that ended the request on the second's
+	if len(counts) != 2 {
+		t.Fatalf("the day keeps %v, want the two keys' seats", counts)
+	}
+	for k, c := range counts {
+		if c.refusals != 1 || c.fails != 0 || c.attempts != 0 {
+			t.Fatalf("%s's counter says %+v, want the one refusal and nothing failed", k, c)
+		}
+	}
+	if _, ok := restOf("a"); ok {
+		t.Fatal("a refusal rested the seat")
+	}
+}
