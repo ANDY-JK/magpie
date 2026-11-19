@@ -1923,6 +1923,19 @@ each of these groups ordered by the share used.
   counters run (substitutions24h), with how many requests the vendors'
   safety filters refused before anything was said beside it (refusals24h).
 
+  A vendor may also answer, in its own words, that it cannot: a 200 whose
+  whole text is the boilerplate — 「作为一个人工智能语言模型，我还没学习如
+  何回答这个问题…」 or "As an AI language model, I cannot assist with that
+  request" — with no call and no search beside it. It is judged a refusal
+  while the reply is still held, the request asked of the next candidate
+  as after the safety filter's refusing, under the same `refusalRetries`
+  budget, nobody resting; when nobody is left the agent is told it was
+  refused, never handed the words as its answer. The words it judges are
+  short plain prose that says it cannot do what was asked — never the
+  verbs a working answer hedges with — with no fact and no pivot beside
+  it; a reply already streaming to the agent is past judging. settings'
+  `refusalWords` turns the judging off, on by default.
+
 The routings besides Smart are the built-in plugin `rotation` (Routing
 strategies in Plugins › Built-in). It stays on while a provider or group is
 routed by one of them. Turned off, the pickers offer Smart alone, and a

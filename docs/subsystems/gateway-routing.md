@@ -2031,6 +2031,28 @@ Two things a run shows only in its records, and where each lands:
   abandoned by the too-big-to-retell rule (`claudeAccountsOf`). The
   refused try itself carries `Try.Fail` `"refused"`, which the page words
   in its own language, as it always has.
+  A vendor may also refuse in its own words: a whole reply whose text is
+  nothing but the boilerplate (「作为一个人工智能语言模型，我还没学习如何
+  回答这个问题…」, "As an AI language model, I cannot assist with that
+  request") is judged at settle while it is still held (`refusalWordsReply`
+  in [`refusal_words.go`](../../internal/gateway/refusal_words.go)) and
+  goes on as a refusal does — the same hand-on, counter, log line and
+  `RefusalStop`, and never handed to the agent as its answer (`handBack`
+  keeps the words' kind back). The words it judges are short plain prose
+  that opens as the boilerplates do and says it cannot do what was asked
+  — only what refuses the request itself, never the verbs a working
+  answer hedges with ("can't verify", "无法给出精确数字"), and with
+  nothing pivoted or factual beside it (a digit, a colon, a "but…" that
+  is not the boilerplate's own filler); a reply that called a tool or
+  searched, or lays its text out as a list or a code block, is an answer
+  whatever it opens with, and one past 240 runes is never judged. A reply
+  already streaming to the agent is past judging: the words reached it as
+  they came, and only a reply held whole — a non-streaming client's, or
+  one whose vendor answered whole under a stream's headers — is judged.
+  settings.json's `refusalWords` (on by default)
+  turns the judging off (`TestWordsRefusalHandsOnLikeARefusal`,
+  `TestRefusalWordsInJudgesTheBoilerplates`, `TestRefusalWordsReplyReadsTheShapes`
+  in [`refusal_words_test.go`](../../internal/gateway/refusal_words_test.go)).
 - **A vendor's swap.** An answer that came back under another model than
   was asked for (`Try.Swapped`) is counted per seat in the same counters
   (`scoreSubstituted`, only while settings' `modelFidelity` isn't `off`),

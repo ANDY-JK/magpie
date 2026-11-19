@@ -52,9 +52,9 @@ var Keys = []string{
 	"vision", "visionEffort", "imageGen", "imageTimeout", "classifyTimeout",
 	"searcher", "searcherThen", "searcherEffort", "searchFirst",
 	// the gateway's own: the fidelity's avoid, the groups' guardian, the
-	// scores' keep and the capabilities probe, each set on its own; no
-	// page sends them yet
-	"modelFidelity", "autoGuardian", "healthPersist", "autoCapProbe",
+	// scores' keep, the capabilities probe and the refusal words, each
+	// set on its own; no page sends them yet
+	"modelFidelity", "autoGuardian", "healthPersist", "autoCapProbe", "refusalWords",
 	// updates
 	"noUpdatePill", "noAutoUpdate", "updateEvery", "noAutoDownload", "autoRestart", "updateChannel",
 }
@@ -292,9 +292,9 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	in.FetchPrivate = cur.FetchPrivate     // in settings.json only
 	in.ScoreRouting = cur.ScoreRouting     // in settings.json only, set by no page yet
 	in.StabilityGuard = cur.StabilityGuard // and the health hysteresis's switch, likewise
-	// the fidelity, the guardian, the scores' keep and the capabilities
-	// probe are `magpie settings set`'s own; no page sends them yet, and
-	// an explicit null puts the default back
+	// the fidelity, the guardian, the scores' keep, the capabilities
+	// probe and the refusal words are `magpie settings set`'s own; no
+	// page sends them yet, and an explicit null puts the default back
 	if _, sent := fields["modelFidelity"]; !sent {
 		in.ModelFidelity = cur.ModelFidelity
 	}
@@ -306,6 +306,9 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	}
 	if _, sent := fields["autoCapProbe"]; !sent {
 		in.AutoCapProbe = cur.AutoCapProbe
+	}
+	if _, sent := fields["refusalWords"]; !sent {
+		in.RefusalWords = cur.RefusalWords
 	}
 	in.RouterNote = cur.RouterNote                     // set on its own (the Library's servers/hub-note)
 	in.GitHubToken = cur.GitHubToken                   // set on its own (github-token), never sent to the page

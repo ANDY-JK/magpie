@@ -424,6 +424,17 @@ type Settings struct {
 	// the vendor's own reply, stop_reason "refusal", which Claude Code
 	// answers by switching to its fallback model itself (DD on Discord).
 	RefusalRetries *int `json:"refusalRetries,omitempty"`
+	// RefusalWords judges a whole reply whose text is nothing but a
+	// refusal said in the model's own words — 「作为一个人工智能语言模型，
+	// 我还没学习如何回答这个问题…」, "As an AI language model, I cannot
+	// assist with that request" — as a refusal, not an answer: the request
+	// is asked of the next candidate as after the safety filter's
+	// refusing (gateway refusal_words.go), under the same RefusalRetries,
+	// and when nobody is left the agent is told it was refused, never
+	// handed the words as its answer. On by default: nil is a file that
+	// never chose (RefusalWordsOn). Off, the words are the answer they
+	// were before the judging was there.
+	RefusalWords *bool `json:"refusalWords,omitempty"`
 	// NoAccountDiscovery leaves every agent's sign-in unread (#1535,
 	// MaxHaiCom): no credential file, Keychain item or agent CLI is asked
 	// who is signed in, and no subscription is offered; API-key providers
@@ -1461,6 +1472,13 @@ func (s Settings) ModelFidelityKept() bool { return s.ModelFidelity != "off" }
 // and a new install and one written before the guardian was there both
 // read as on.
 func (s Settings) AutoGuardianOn() bool { return s.AutoGuardian == nil || *s.AutoGuardian }
+
+// RefusalWordsOn says whether a whole reply whose text is a refusal said
+// in the model's own words is judged a refusal (gateway refusal_words.go):
+// on unless the user turned it off. A file that never chose has no value,
+// and a new install and one written before the judging was there both
+// read as on.
+func (s Settings) RefusalWordsOn() bool { return s.RefusalWords == nil || *s.RefusalWords }
 
 // HealthPersistOn says whether the scores a restart goes on with are kept
 // in scores.json: on unless the user turned it off. A file that never

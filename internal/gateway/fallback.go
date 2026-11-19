@@ -2303,6 +2303,12 @@ type holdWriter struct {
 	// was said — Anthropic's stop_reason "refusal", OpenAI's content_filter
 	// — which another account or model may answer (#248)
 	refused bool
+	// refusalWords: the refusal is the reply's own words — a whole answer
+	// whose text is boilerplate saying no (refusalWordsReply) — not the
+	// vendor's reply shape of one (stop_reason "refusal"). Handed back
+	// (handBack), the agent would take the words for the answer it asked
+	// for, which is what the judging exists to stop
+	refusalWords bool
 	// refusedAfter: the same filter ended a reply that had already begun,
 	// which the scan of a held stream never sees, as the reply goes
 	// through as it comes. A refusal isn't a failure of the account, so
@@ -3174,6 +3180,12 @@ func (h *holdWriter) settle() {
 		h.failure, h.failMsg, h.refused = refusedStatus, msg, true
 		return
 	}
+	if msg, ok := refusalWordsReply(h.held.Bytes()); ok {
+		// a 200 that answered no, in the model's own words: handed on as a
+		// refusal is, the words never reaching the client as its answer
+		h.failure, h.failMsg, h.refused, h.refusalWords = refusedStatus, msg, true, true
+		return
+	}
 	if h.status < 400 {
 		// a 200 that is only an error fails as that error's own status
 		// would (errorReply): asked again, or of the next, not handed on
@@ -3227,7 +3239,7 @@ func (h *holdWriter) sawThinking() bool {
 // reply, a 200 that ends with its stop reason, and says whether it could:
 // not a refusal said as an error status or event, which is no reply.
 func (h *holdWriter) handBack() bool {
-	if !h.refused || h.passing || h.status == 0 || h.status >= 400 || h.held.Len() == 0 {
+	if !h.refused || h.refusalWords || h.passing || h.status == 0 || h.status >= 400 || h.held.Len() == 0 {
 		return false
 	}
 	h.failure, h.failMsg = 0, ""
