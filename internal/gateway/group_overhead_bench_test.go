@@ -4,7 +4,10 @@ package gateway
 // catalog=12x20, 200KB, stream=false): BenchmarkGroupOverhead 28.2 ms/op
 // (p0/m1), 28.9 (group/g1), 22.1 (group/g4); BenchmarkGroupOverheadParallel
 // 5.0, 4.6, 4.5 ms/op. The group's overhead is what a pool adds to one
-// provider's own path; a change far off it is the difference.
+// provider's own path; a change far off it is the difference. The 64-key
+// catalog's group/gscore, group/gsmart and group/gfast measure Score, Smart
+// and Fastest over the same 64 members; both benchmarks report allocs/op
+// beside ns/op and cpu-ms/op (plan §六④).
 
 import (
 	"bytes"
@@ -101,6 +104,24 @@ func groupBenchCatalog(b *testing.B, providers, models int) {
 			b.Fatal(err)
 		}
 	}
+	// A pool of 64 keys routed by Score, Smart (the default) and Fastest
+	// (plan §六④): the cases showing what each strategy costs over the
+	// same 64 members.
+	if providers >= 64 {
+		members := make([]string, 0, 64)
+		for i := range 64 {
+			members = append(members, fmt.Sprintf("p%d/m1", i))
+		}
+		for _, g := range []provider.Group{
+			{ID: "gscore", Name: "GScore", Members: members, Routing: provider.Score},
+			{ID: "gsmart", Name: "GSmart", Members: members},
+			{ID: "gfast", Name: "GFast", Members: members, Routing: provider.Fastest},
+		} {
+			if err := provider.SaveGroup(g); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
 	// as a user's files are: written a while ago, not just now (a file
 	// written in the last seconds is read again each time)
 	old := time.Now().Add(-time.Hour)
@@ -122,13 +143,18 @@ func (c groupBenchCase) name() string {
 }
 
 // groupBenchCases: a dozen providers of 20 models, with a ~200KB and a
-// ~2MB conversation, and a large catalog (30 providers of 60 models, as
-// a user of several relays has) with the ~200KB one.
+// ~2MB conversation, a large catalog (30 providers of 60 models, as a
+// user of several relays has), and a 64-key pool routed by Score, Smart
+// and Fastest (plan §六④), with the ~200KB one.
 func groupBenchCases() []groupBenchCase {
 	var out []groupBenchCase
-	for _, size := range []struct{ providers, models, words int }{{12, 20, 50_000}, {12, 20, 500_000}, {30, 60, 50_000}} {
+	for _, size := range []struct{ providers, models, words int }{{12, 20, 50_000}, {12, 20, 500_000}, {30, 60, 50_000}, {64, 8, 50_000}} {
+		models := []string{"p0/m1", "group/g1", "group/g4", "group/g8u", "group/gfail", "group/grest"}
+		if size.providers >= 64 {
+			models = append(models, "group/gscore", "group/gsmart", "group/gfast")
+		}
 		for _, stream := range []bool{false, true} {
-			for _, model := range []string{"p0/m1", "group/g1", "group/g4", "group/g8u", "group/gfail", "group/grest"} {
+			for _, model := range models {
 				out = append(out, groupBenchCase{size.providers, size.models, size.words, stream, model})
 			}
 		}
@@ -168,6 +194,7 @@ func BenchmarkGroupOverhead(b *testing.B) {
 	for _, c := range groupBenchCases() {
 		b.Run(c.name(), func(b *testing.B) {
 			do := groupBenchServer(b, c)
+			b.ReportAllocs()
 			b.ResetTimer()
 			cpu, _ := processCPU()
 			for range b.N {
