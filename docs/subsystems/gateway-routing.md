@@ -2008,6 +2008,38 @@ included). `previousResponse` in
   request is still read and masked whole on this computer before the
   delta is cut.
 
+## Refusals and vendors' swaps, read after the fact
+
+Two things a run shows only in its records, and where each lands:
+
+- **A refusal and its retries.** A vendor's safety filter refusing the
+  request before anything was said is no failure: the seat rests for
+  nothing, and the request is asked again of the next candidate — as many
+  times as Settings' `RefusalRetries` allows (`refusalAsksAgain`), every
+  one left when it is unset, none when it is 0. Each hand-on is one line
+  in the log, `cap probe`'s way: `refusal retry: provider/model served
+  "…", try N handed on`, the try's ordinal in the request, so a run read
+  after the fact sees what the retries cost; the refusal that ends the
+  request logs none. The refusals of the running 24h window are counted
+  per seat in the counters (`scoreRefused`) and summed for the window's
+  GET /api/process (`Refusals24h`, `refusalsTotal`), kept in
+  scores.json with the counters. A refusal that ends the request because
+  the cap is spent leaves the candidates behind it untried: their rows in
+  the route say why (`Weighed.RefusalStop`, `withRefusalStop`), and the
+  Routing page's row and story tell it (`routing-refusal-stop.test.cjs`).
+  The same field carries `"retell"` for a Claude subscription account
+  abandoned by the too-big-to-retell rule (`claudeAccountsOf`). The
+  refused try itself carries `Try.Fail` `"refused"`, which the page words
+  in its own language, as it always has.
+- **A vendor's swap.** An answer that came back under another model than
+  was asked for (`Try.Swapped`) is counted per seat in the same counters
+  (`scoreSubstituted`, only while settings' `modelFidelity` isn't `off`),
+  summed for /api/process (`Substitutions24h`, `substitutedTotal`), and,
+  with the fidelity at `avoid`, weighs the seat behind the faithful in
+  the score routing. Neither count is a failure: nothing rests, and no
+  health observation is noted for one (`TestRefusalRetriesCountInTheDayCounters`,
+  `TestSubstitutedCountsNeverFail`).
+
 ## Verification
 
 ```sh
