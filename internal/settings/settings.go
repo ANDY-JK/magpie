@@ -757,8 +757,31 @@ type Settings struct {
 	// behind its steady peers there until it has answered a few times in
 	// a row (gateway health.go), so one good answer doesn't send it
 	// forward to fail again. On by default: nil is a file that never chose
-	// (StabilityGuardOn). Off, one answer brings it back, as before.
+	// (StabilityGuardOn). Off, one answer brings it back, as before, and
+	// the providers' rows say nothing of their 24h standing either.
 	StabilityGuard *bool `json:"stabilityGuard,omitempty"`
+	// ModelFidelity is what magpie does when a vendor answers with another
+	// model than the one asked for (gateway score_store.go and
+	// routes/score.go): "avoid" tries that seat after the seats that
+	// answered what was asked for; "off" records nothing; empty, as a file
+	// that never chose, records the swap and says it on the request's row
+	// only. A model spelled otherwise by the same vendor, a region's
+	// deployment of it, a vendor's own alias and an aggregator's re-route
+	// are not swaps (usage.Swapped).
+	ModelFidelity string `json:"modelFidelity,omitempty"`
+	// AutoGuardian lets a routing group pick its guardian, the member
+	// tried last when every seat of its plan failed, by itself: the most
+	// stable provider outside the group serving the same model. On by
+	// default: nil is a file that never chose (AutoGuardianOn). Off, only
+	// a guardian the user named for the group itself is tried.
+	AutoGuardian *bool `json:"autoGuardian,omitempty"`
+	// HealthPersist keeps the scores a restart goes on with in scores.json
+	// beside providers.json: the health records, the 24h counters a
+	// provider's stability reads and how long each has read stable
+	// (gateway score_store.go). On by default: nil is a file that never
+	// chose (HealthPersistOn). Off, the scores are memory alone, as before
+	// they were kept.
+	HealthPersist *bool `json:"healthPersist,omitempty"`
 	// AutoCapProbe has the gateway ask what a model can do besides answer
 	// (tools, vision, stream, the capabilities a Test capabilities run
 	// settles) for the models a pool routed by score weighs that no test
@@ -1421,6 +1444,29 @@ func (s Settings) ScoreRoutingOn() bool { return s.ScoreRouting == nil || *s.Sco
 // chose has no value, and a new install and one written before the guard
 // was there both read as on.
 func (s Settings) StabilityGuardOn() bool { return s.StabilityGuard == nil || *s.StabilityGuard }
+
+// ModelFidelityAvoids says whether a seat whose model a vendor answered
+// with another one is tried after the seats that answered what was asked
+// for. Off unless the file says "avoid": recording the swap and saying it
+// on the row is what a file that never chose does.
+func (s Settings) ModelFidelityAvoids() bool { return s.ModelFidelity == "avoid" }
+
+// ModelFidelityKept says whether a swap is counted at all: on unless the
+// file says "off", which keeps the row's own Served field and nothing
+// else.
+func (s Settings) ModelFidelityKept() bool { return s.ModelFidelity != "off" }
+
+// AutoGuardianOn says whether a routing group may pick its own guardian:
+// on unless the user turned it off. A file that never chose has no value,
+// and a new install and one written before the guardian was there both
+// read as on.
+func (s Settings) AutoGuardianOn() bool { return s.AutoGuardian == nil || *s.AutoGuardian }
+
+// HealthPersistOn says whether the scores a restart goes on with are kept
+// in scores.json: on unless the user turned it off. A file that never
+// chose has no value, and a new install and one written before the scores
+// were kept both read as on.
+func (s Settings) HealthPersistOn() bool { return s.HealthPersist == nil || *s.HealthPersist }
 
 // AutoCapProbeOn says whether the gateway asks in the background what a
 // model a pool routed by score weighs can do: on unless the user turned it
