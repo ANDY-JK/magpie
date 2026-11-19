@@ -48,6 +48,7 @@ func fresh(t *testing.T) {
 	sticks.m = map[string]stick{}
 	sticks.Unlock()
 	resetHealth()
+	resetScores()
 	refusedSeals.Lock()
 	refusedSeals.m = map[string]sealsRefused{}
 	refusedSeals.Unlock()
