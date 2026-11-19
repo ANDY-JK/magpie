@@ -1908,6 +1908,20 @@ each of these groups ordered by the share used.
   group or provider saved with it is then tried in its listed order, as
   with the plugin `rotation` off.
 
+  A vendor's answer under another model than the one asked for — the
+  Routing page's "actual …" badge — is counted as a swap over the day,
+  whatever the routing (usage.Swapped: a spelling, a region's deployment,
+  a vendor's own alias and an aggregator's re-route are not swaps).
+  settings.json's `modelFidelity` says what that count is for, empty as a
+  file that never chose: the swap is recorded and said on the request's
+  row alone. "avoid": in the score routing a seat that keeps getting
+  swapped goes after the seats that answered what was asked for, the one
+  swapped most last, and the count is kept over the day as every seat's.
+  "off": the swap is kept nowhere, the row's own name for what answered
+  alone. The window's GET /api/process says how many of the vendors'
+  answers came under another model than was asked for in the day the
+  counters run (modelSubstituted).
+
 The routings besides Smart are the built-in plugin `rotation` (Routing
 strategies in Plugins › Built-in). It stays on while a provider or group is
 routed by one of them. Turned off, the pickers offer Smart alone, and a
