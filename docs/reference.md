@@ -1920,7 +1920,8 @@ each of these groups ordered by the share used.
   "off": the swap is kept nowhere, the row's own name for what answered
   alone. The window's GET /api/process says how many of the vendors'
   answers came under another model than was asked for in the day the
-  counters run (modelSubstituted).
+  counters run (substitutions24h), with how many requests the vendors'
+  safety filters refused before anything was said beside it (refusals24h).
 
 The routings besides Smart are the built-in plugin `rotation` (Routing
 strategies in Plugins › Built-in). It stays on while a provider or group is

@@ -58,6 +58,7 @@ type savedCounter struct {
 	Fails       int       `json:"fails24h"`
 	HardRests   int       `json:"hardRests24h"`
 	Substituted int       `json:"substituted24h,omitempty"`
+	Refusals    int       `json:"refusals24h,omitempty"`
 	LastReset   time.Time `json:"lastReset,omitzero"`
 }
 
@@ -84,7 +85,13 @@ type scoreCounter struct {
 	// swapping what it serves, counted apart from failures, which it is
 	// not — the answer came.
 	substituted int
-	lastReset   time.Time
+	// refusals is how many requests in the window the vendor's safety
+	// filter refused before anything was said (scoreRefused): counted
+	// apart from failures, which it is not — nothing is wrong with the
+	// seat, the request was what was refused — and read as the process's
+	// refusals24h (process_stats.go).
+	refusals  int
+	lastReset time.Time
 }
 
 var scoreCounters = struct {
@@ -176,6 +183,32 @@ func scoreSubstituted(id string) {
 		c.lastReset = now
 	}
 	c.substituted++
+	scoreCounters.m[id] = c
+	scoreCounters.Unlock()
+	markScores()
+}
+
+// scoreRefused counts one refusal by the seat the rest is kept by (the
+// candidate loop's, gateway.go): the vendor's safety filter refused the
+// request before anything was said, and the request was asked again or
+// handed to the agent as the refusal it is. It is no failure — nothing is
+// wrong with the seat, and it never rests for one — and it is counted
+// whatever the fidelity says: the process's refusals24h reads it
+// (process_stats.go).
+func scoreRefused(id string) {
+	if id == "" {
+		return
+	}
+	now := time.Now()
+	scoreCounters.Lock()
+	c := scoreCounters.m[id]
+	if counterDue(c, now) {
+		c = scoreCounter{}
+	}
+	if c.lastReset.IsZero() {
+		c.lastReset = now
+	}
+	c.refusals++
 	scoreCounters.m[id] = c
 	scoreCounters.Unlock()
 	markScores()
@@ -280,7 +313,7 @@ func flushScores() {
 	modelHealth.Unlock()
 	scoreCounters.Lock()
 	for k, c := range scoreCounters.m {
-		out.Counters[k] = savedCounter{Attempts: c.attempts, Fails: c.fails, HardRests: c.hardRests, Substituted: c.substituted, LastReset: c.lastReset}
+		out.Counters[k] = savedCounter{Attempts: c.attempts, Fails: c.fails, HardRests: c.hardRests, Substituted: c.substituted, Refusals: c.refusals, LastReset: c.lastReset}
 	}
 	scoreCounters.Unlock()
 	stableSince.Lock()
@@ -415,7 +448,7 @@ func loadScores() {
 		if _, ok := scoreCounters.m[k]; ok {
 			continue
 		}
-		c := scoreCounter{attempts: v.Attempts, fails: v.Fails, hardRests: v.HardRests, substituted: v.Substituted, lastReset: v.LastReset}
+		c := scoreCounter{attempts: v.Attempts, fails: v.Fails, hardRests: v.HardRests, substituted: v.Substituted, refusals: v.Refusals, lastReset: v.LastReset}
 		if counterDue(c, now) {
 			continue
 		}

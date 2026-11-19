@@ -154,13 +154,19 @@ type ProcessStats struct {
 	NumCPU       int     `json:"numCPU"`
 	GOMAXPROCS   int     `json:"gomaxprocs"`
 	UsageDrops   int64   `json:"usageDrops,omitempty"` // usage records the ledger could not write
-	// ModelSubstituted is how many answers in the running window the
+	// Substitutions24h is how many answers in the running window the
 	// gateway's vendors came back under another model than was asked for
 	// (substitutedTotal's read of the 24h counters, score_store.go), for
 	// the Metrics page to say how often a route's vendor swaps what it
 	// serves. 0 is nothing counted or no counters kept, the reply's
 	// omitempty leaves it out.
-	ModelSubstituted int `json:"modelSubstituted,omitempty"`
+	Substitutions24h int `json:"substitutions24h,omitempty"`
+	// Refusals24h is how many requests in the running window the vendors'
+	// safety filters refused before anything was said (refusalsTotal's
+	// read of the same counters, scoreRefused), beside the retry each
+	// hand-on logs (gateway.go's refusal-retry line). 0 is nothing
+	// counted, the reply's omitempty leaves it out.
+	Refusals24h int `json:"refusals24h,omitempty"`
 }
 
 // substitutedTotal is how many of the 24h counters' kept answers came
@@ -181,12 +187,30 @@ func substitutedTotal() int {
 	return total
 }
 
+// refusalsTotal is how many requests in the 24h counters' window the
+// vendors' safety filters refused before anything was said (the counters'
+// refusals, scoreRefused), read under the counters' lock as
+// substitutedTotal is: one number a look at the process pays for. A
+// counter whose window ran out counts nothing.
+func refusalsTotal() int {
+	now := time.Now()
+	scoreCounters.Lock()
+	defer scoreCounters.Unlock()
+	var total int
+	for _, c := range scoreCounters.m {
+		if !counterDue(c, now) {
+			total += c.refusals
+		}
+	}
+	return total
+}
+
 // ProcessNow reads the process's memory, CPU and goroutines once. Nothing
 // is collected: the heap profile runs one for its live heap, this takes
 // the values as they are, which is what a look at a running desktop wants.
-// ModelSubstituted is the vendors' swaps of the running window
-// (substitutedTotal, the counters' own lock): a look at the process's own
-// numbers, nothing collected.
+// Substitutions24h is the vendors' swaps of the running window and
+// Refusals24h the vendors' refusals (both the counters' own lock): a look
+// at the process's own numbers, nothing collected.
 func ProcessNow() ProcessStats {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
@@ -214,6 +238,7 @@ func ProcessNow() ProcessStats {
 	if cpu, ok := processCPU(); ok {
 		st.CPUKnown, st.CPUTotal = true, cpu.Seconds()
 	}
-	st.ModelSubstituted = substitutedTotal()
+	st.Substitutions24h = substitutedTotal()
+	st.Refusals24h = refusalsTotal()
 	return st
 }
