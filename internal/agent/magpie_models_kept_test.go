@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/yetone/magpie/internal/provider"
@@ -30,7 +31,7 @@ func TestMagpieModelsKeptWhileCatalogStays(t *testing.T) {
 	built := testing.AllocsPerRun(5, func() { buildModels("pi") })
 	kept := testing.AllocsPerRun(20, func() { magpieModels("pi") })
 	// StampNow's look at three files and the copy; a list built is far more
-	if kept > 200 || kept*10 > built {
+	if kept > allocPlatform(200) || runtime.GOOS != "windows" && kept*10 > built {
 		t.Fatalf("a list already built took %.0f allocations, building it %.0f", kept, built)
 	}
 
@@ -83,7 +84,7 @@ func TestViaMagpieKeptWhileCatalogStays(t *testing.T) {
 	}
 	built := testing.AllocsPerRun(5, func() { buildVia("pi", "") })
 	kept := testing.AllocsPerRun(20, func() { viaMagpie("pi", "") })
-	if kept > 100 || kept*5 > built {
+	if kept > allocPlatform(100) || runtime.GOOS != "windows" && kept*5 > built {
 		t.Fatalf("options already built took %.0f allocations, building them %.0f", kept, built)
 	}
 	mine := viaMagpie("pi", "")

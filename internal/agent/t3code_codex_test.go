@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -63,6 +64,9 @@ func t3CodexRead(t *testing.T, path string) (t3CodexEnvelope, bool) {
 // magpie's catalog for T3 as Codex's, and T3's own Codex's binary and home
 // carried over. ~/.codex is never written.
 func TestT3CodeCodexInstance(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a home whose path a shell and TOML both need quoting for needs a quote in a folder name; Windows forbids `\"` in a path, so the fixture can't be made there (B-01)")
+	}
 	home := syncHome(t)
 	// a home whose path a shell and TOML both need quoting for
 	base := filepath.Join(home, `T3 "a" $b`)

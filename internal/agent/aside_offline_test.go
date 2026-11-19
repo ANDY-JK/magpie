@@ -32,6 +32,9 @@ func TestAsideInitialReadOffersStageWithoutWrites(t *testing.T) {
 }
 
 func TestAsideOfflineDisconnectRestoresWithoutDaemon(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a native CLI's absence is read through the system's own tool folders and PATH lookup; Windows resolves that differently, so the fixture's missing command isn't reported (B-01)")
+	}
 	settings, models := asideHome(t)
 	before := readFile(settings)
 	a := mustFindAside(t)

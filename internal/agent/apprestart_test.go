@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -70,6 +71,9 @@ func macApp(t *testing.T, dir, name, id, exe string) string {
 // Restart quits it as ⌘Q does, waits for it to end, and opens it again.
 // One that doesn't end is said and not opened a second time.
 func TestWorkBuddyRestartOnMac(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a Mac bundle's running process is read through macOS's process list; Windows reads its own, so the faked .app and Electron process can't stand in for it (B-01)")
+	}
 	home := restartSandbox(t)
 	apps := filepath.Join(home, "Applications")
 	bundle := macApp(t, apps, "WorkBuddy.app", "com.tencent.workbuddy.mac", "Electron")
@@ -369,6 +373,9 @@ func TestChangedAtWithoutAWrite(t *testing.T) {
 func TestWorkBuddyOwnSaveAfterStartIsNoChange(t *testing.T) {
 	for _, osName := range []string{"darwin", "windows"} {
 		t.Run(osName, func(t *testing.T) {
+			if osName == "darwin" && runtime.GOOS == "windows" {
+				t.Skip("the darwin fixture's .app and Electron process are read through macOS's process list, not Windows's (B-01)")
+			}
 			home := restartSandbox(t)
 			start := time.Now().Add(-time.Hour)
 			if osName == "windows" {

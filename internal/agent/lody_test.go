@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -248,6 +249,9 @@ func loopbackHost(h string) bool {
 // the ones Lody 0.108.1 writes: its AppImage's, with the path quoted and
 // --no-sandbox kept, and its .deb's.
 func TestOpenLodyRunsItsDesktopEntry(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture's .AppImage lives in a folder whose name has a quote, which Windows forbids, so the fixture can't be made there (B-01)")
+	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	data := filepath.Join(home, "data")
@@ -348,6 +352,9 @@ func TestOpenLodyRunsItsDesktopEntry(t *testing.T) {
 }
 
 func TestDesktopExec(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("a .desktop Exec line runs /bin/sh and its percent substitutions as freedesktop says; Windows and macOS have neither, so the fixture can't stand in (B-01)")
+	}
 	sh := "/bin/sh"
 	for _, c := range []struct {
 		entry string

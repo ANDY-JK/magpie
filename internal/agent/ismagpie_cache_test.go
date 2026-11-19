@@ -27,7 +27,7 @@ func TestIsMagpieKeptWhileCatalogStays(t *testing.T) {
 		isMagpie("nb/x")
 	})
 	// StampNow's look at three files; a catalog built was thousands
-	if allocs > 200 {
+	if allocs > allocPlatform(200) {
 		t.Fatalf("%.0f allocations for two answers already given", allocs)
 	}
 

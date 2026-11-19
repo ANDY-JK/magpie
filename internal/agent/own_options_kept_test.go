@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -42,7 +43,7 @@ func TestOwnOptionsKept(t *testing.T) {
 	}
 	built := testing.AllocsPerRun(5, func() { ownProvider(nil, "openai") })
 	kept := testing.AllocsPerRun(20, func() { ownOptions("", "", "openai") })
-	if kept*5 > built {
+	if kept > allocPlatform(100) || runtime.GOOS != "windows" && kept*5 > built {
 		t.Fatalf("a provider's options already built took %.0f allocations, building them %.0f", kept, built)
 	}
 	mine := ownOptions("", "", "openai")

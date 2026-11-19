@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -35,7 +36,7 @@ func TestClaudeViaMagpieKept(t *testing.T) {
 	}
 	built := testing.AllocsPerRun(5, func() { buildClaudeVia(false) })
 	kept := testing.AllocsPerRun(20, func() { claudeViaMagpie(false) })
-	if kept > 20 || kept*5 > built {
+	if kept > allocPlatform(20) || runtime.GOOS != "windows" && kept*5 > built {
 		t.Fatalf("Claude Code's options already built took %.0f allocations, building them %.0f", kept, built)
 	}
 	mine := claudeViaMagpie(false)

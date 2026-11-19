@@ -291,6 +291,12 @@ func codexIn(at place) *Agent {
 		if c == catalogRef || c == at.native(catalogPath) {
 			return true
 		}
+		// the same file written whole, whatever the separator's spelling
+		// (Windows writes just the base name now, but a config from before
+		// or a hand edit may name C:/…): compare the cleaned paths
+		if at.spell == nil && filepath.IsAbs(c) && filepath.Clean(c) == filepath.Clean(at.native(catalogPath)) {
+			return true
+		}
 		return at.spell == nil && !filepath.IsAbs(c) && filepath.Clean(filepath.Join(dir, c)) == filepath.Clean(catalogPath)
 	}
 	// ownList is magpie's model list for Codex as written to catalogPath:

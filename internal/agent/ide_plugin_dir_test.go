@@ -3,8 +3,19 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+// toolPath is the file a fixture command is written as: name on Unix, and
+// name.cmd on Windows, where a shell script with no extension isn't a
+// command the system runs (B-01).
+func toolPath(dir, name string) string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(dir, name+".cmd")
+	}
+	return filepath.Join(dir, name)
+}
 
 func writeAt(t *testing.T, p, body string) {
 	t.Helper()
@@ -30,12 +41,12 @@ func TestCopilotFolderFromAnIDEPluginIsNotTheCLI(t *testing.T) {
 	if copilot(home).Detected() {
 		t.Errorf("a ~/.copilot holding only the JetBrains plugin's folders is taken for the Copilot CLI")
 	}
-	writeAt(t, filepath.Join(bin, "copilot"), "#!/bin/sh\n")
-	os.Chmod(filepath.Join(bin, "copilot"), 0o755)
+	writeAt(t, toolPath(bin, "copilot"), "#!/bin/sh\n")
+	os.Chmod(toolPath(bin, "copilot"), 0o755)
 	if !copilot(home).Detected() {
 		t.Error("the copilot command on PATH no longer finds the Copilot CLI")
 	}
-	os.Remove(filepath.Join(bin, "copilot"))
+	os.Remove(toolPath(bin, "copilot"))
 	writeAt(t, a.Path, `{"model":"auto"}`)
 	if !copilot(home).Detected() {
 		t.Error("~/.copilot/settings.json no longer finds the Copilot CLI")
@@ -80,8 +91,8 @@ func TestQoderSettingsFromAnIDEPluginIsNotTheCLI(t *testing.T) {
 				}
 			}
 			writeAt(t, a.Path, plugin)
-			writeAt(t, filepath.Join(bin, c.bin), "#!/bin/sh\n")
-			os.Chmod(filepath.Join(bin, c.bin), 0o755)
+			writeAt(t, toolPath(bin, c.bin), "#!/bin/sh\n")
+			os.Chmod(toolPath(bin, c.bin), 0o755)
 			if !c.mk(home).Detected() {
 				t.Errorf("%s on PATH no longer finds %s", c.bin, a.Name)
 			}

@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -37,7 +38,13 @@ func TestOwnModelsSayTheyGoDirect(t *testing.T) {
 	writeFile(t, filepath.Join(piDir, "settings.json"), `{"defaultProvider": "magpie", "defaultModel": "deepseek/deepseek-v4.1-flash"}`)
 	writeFile(t, filepath.Join(home, ".local", "share", "opencode", "auth.json"), auth)
 	cfg := filepath.Join(home, ".config")
-	writeFile(t, filepath.Join(cfg, "crush", "crush.json"), `{"providers": {"opencode-go": {"api_key": "test-key"}}}`)
+	// Crush on Windows reads its config from %LOCALAPPDATA%\crush, not
+	// ~/.config (crush()); write it where crush(home, cfg) will read it
+	crushCfg := filepath.Join(cfg, "crush", "crush.json")
+	if runtime.GOOS == "windows" {
+		crushCfg = filepath.Join(os.Getenv("LOCALAPPDATA"), "crush", "crush.json")
+	}
+	writeFile(t, crushCfg, `{"providers": {"opencode-go": {"api_key": "test-key"}}}`)
 	writeFile(t, filepath.Join(home, ".omp", "agent", "models.yml"), "providers:\n  opencode-go:\n    models:\n      - id: glm-5.1\n        name: GLM-5.1\n")
 
 	for _, a := range []*Agent{pi(home), opencode(home, cfg), crush(home, cfg), omp(home)} {

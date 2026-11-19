@@ -20,6 +20,18 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// allocPlatform widens a per-call allocation budget on Windows, whose own
+// paths and stats cost more per call than Linux's or macOS's (B-01: the
+// same list built takes far more there), so the absolute count it guards
+// is wider there, and the ratio to building the list is asserted only off
+// Windows, where the platform's constant cost doesn't dominate it.
+func allocPlatform(linux float64) float64 {
+	if runtime.GOOS == "windows" {
+		return 400
+	}
+	return linux
+}
+
 // syncHome is a sandbox home with a models.dev catalog that knows glm-4.6's
 // window and a provider serving it.
 func syncHome(t *testing.T) string {

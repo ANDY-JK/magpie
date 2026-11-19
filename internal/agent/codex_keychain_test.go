@@ -3,6 +3,7 @@ package agent
 import (
 	"io/fs"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/yetone/magpie/internal/provider"
@@ -13,6 +14,9 @@ import (
 // all the same, from the item (a fake: no test reads the real keychain);
 // an API key kept there is told as a key.
 func TestCodexSignInInKeychain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("this is Codex's sign-in in the macOS keychain (#2367); Windows keeps it in its own store, so the faked item is never read (B-01)")
+	}
 	home, _ := codexHome(t, "", "cli_auth_credentials_store = \"keyring\"\n")
 	dir := filepath.Join(home, ".codex")
 	item := ""
