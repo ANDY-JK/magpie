@@ -1361,8 +1361,21 @@ func (s *Server) restAfter(c candidate, status int, header http.Header, body []b
 }
 
 // restAfterMarked keeps an upstream routing fact through gateway error
-// translation without putting it in the response sent to the client.
+// translation without putting it in the response sent to the client, and
+// counts the rest it made with the provider's stability record
+// (stability.go): a hard rest is one an hour or longer — a day out of
+// quota or credit, a key its vendor refuses, a restriction — while a rate
+// limit's minute to half hour, a proxy the user must start (no time set),
+// a content filter and the request's own cut (By "off") are not.
 func (s *Server) restAfterMarked(c candidate, status int, header http.Header, body []byte, sharedPool bool) Rest {
+	r := s.restAfterFailure(c, status, header, body, sharedPool)
+	noteHardRest(r, time.Now())
+	return r
+}
+
+// restAfterFailure works the rest out: the failure's kind, the time its
+// refusal names or its ladder has reached, and the id it rests by.
+func (s *Server) restAfterFailure(c candidate, status int, header http.Header, body []byte, sharedPool bool) Rest {
 	// an error carried under a 200 rests as its own status would, and
 	// says that status where the rest is shown
 	status = carriedStatus(status, body)
@@ -2494,6 +2507,15 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 		// the strategy reads as the prior
 		for i, c := range cs {
 			seats[i].Health = wg.health[c.restID()]
+		}
+	}
+	if settings.Shared().ModelFidelityAvoids() {
+		// how often each answered with another model than was asked for,
+		// one lock for all the rows (substitutedSeats, score_store.go):
+		// only the fidelity setting that reads it pays for it
+		subs := substitutedSeats(cs)
+		for i, c := range cs {
+			seats[i].Substituted = subs[c.restID()]
 		}
 	}
 	if st.ByPrice {

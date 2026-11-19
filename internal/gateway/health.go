@@ -170,12 +170,17 @@ func modelOfRestID(key string) string {
 // lowest score among the entries with a record, WorstModel that entry's
 // model, Below how many sit under healthDemote, Recorded how many have a
 // record. A model with no record reads as 1 (healthOf's prior), so a
-// provider nothing has asked yet reads Worst 1, Recorded 0.
+// provider nothing has asked yet reads Worst 1, Recorded 0. Stability is
+// the provider's own 24h standing (stability.go, judged from the counters
+// the same observations feed): unstable, watching or stable, and "" for
+// one with no record — or nothing said at all with the stability guard
+// off, the badge being its stated cost.
 type Health struct {
 	Worst      float64 `json:"worst"`
 	WorstModel string  `json:"worstModel,omitempty"`
 	Below      int     `json:"below"`
 	Recorded   int     `json:"recorded"`
+	Stability  string  `json:"stability,omitempty"`
 }
 
 // ProviderHealth aggregates the health of ids' models, the whole table
@@ -195,7 +200,6 @@ func ProviderHealth(ids []string) Health {
 	worstKey := ""
 	now := time.Now()
 	modelHealth.Lock()
-	defer modelHealth.Unlock()
 	for key, h := range modelHealth.m {
 		if !want[providerOfRestID(key)] || h.wins+h.loss <= 0 {
 			continue // no record: the prior reads it as 1, nothing to say
@@ -209,6 +213,10 @@ func ProviderHealth(ids []string) Health {
 			out.Worst, out.WorstModel, worstKey = s, modelOfRestID(key), key
 		}
 	}
+	modelHealth.Unlock()
+	// the 24h standing, judged after the health table's lock is off it:
+	// the judgment reads the counters' and the probes' own locks
+	out.Stability, _ = providerStability(want, now)
 	return out
 }
 
@@ -240,7 +248,6 @@ func noteID(id string, ok bool) {
 	}
 	now := time.Now()
 	modelHealth.Lock()
-	defer modelHealth.Unlock()
 	h := modelHealth.m[id].decayed(now)
 	if ok {
 		h.wins++
@@ -254,6 +261,11 @@ func noteID(id string, ok bool) {
 		sweepHealthLocked(now)
 	}
 	modelHealth.m[id] = h
+	modelHealth.Unlock()
+	// the same observation is one of the 24h attempts a provider's
+	// stability reads (stability.go), counted after the health table's
+	// lock is off it, never under
+	scoreNoted(id, ok)
 }
 
 // sweepHealthLocked forgets entries untouched past healthForget, so a

@@ -579,6 +579,10 @@ type Server struct {
 // New makes a gateway.
 func New() *Server {
 	redact.SetKeyPath(filepath.Join(settings.Dir(), "redact.key"))
+	// the scores a magpie before this one kept go on from where they
+	// were: the health records aged by the restart's gap, the 24h
+	// counters' windows and the stableSinces as they stood (score_store.go)
+	loadScores()
 	// and what its capability probes made of the models they asked, so
 	// the seven days and a failure's backoff go on (capprobe.go)
 	loadCapProbes()
@@ -896,6 +900,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		s.subscription.abortAll()
 		provider.FlushServed() // what answered last, kept for the next start and the CLI
 		flushSticks()          // who answered which conversation, for the next start or the magpie handed over to
+		flushScores()          // the scores the next start goes on with (score_store.go)
 		// the MCP servers the hub started end with the gateway
 		StopHub()
 	}()
@@ -3688,6 +3693,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		}
 		asName := provider.SentNameOnIn(wiresOf(r.Context()), c.p.ID, accountAgent(c.p), c.model, sent)
 		try.Swapped, try.Routed = swapped(asName, call.Usage.Served) && !usage.ListedAs(c.p.ID, c.model, call.Usage.Served), usage.GroupRouted(asName, call.Usage.Served)
+		if try.Swapped && !try.Routed {
+			// the vendor answered with another model: counted for the
+			// fidelity setting and tried last when it says avoid, never
+			// counted as a failure (score_store.go)
+			scoreSubstituted(c.restID())
+		}
 		try.TTFT, try.FirstText = hw.first.ms()
 		try.FirstReasoning = hw.first.reasoningMs(call.To)
 		try.ReasoningHidden = hw.first.hidesReasoning(call.To, call.Usage.billed().Reasoning)

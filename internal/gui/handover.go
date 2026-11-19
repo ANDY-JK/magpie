@@ -172,6 +172,9 @@ func (ho *handover) run() {
 	// the routing the new one goes on with: which account each
 	// conversation stuck to
 	gateway.FlushSticks()
+	// and the scores it goes on with: the health records, the 24h
+	// counters a provider's stability reads (score_store.go)
+	gateway.FlushScores()
 	// the tool calls of this one's Claude Code runs, which their helper
 	// sends to the port the new one will serve, come back here
 	cbSock := filepath.Join(ho.offer.Dir(), "cb")
