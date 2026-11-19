@@ -947,6 +947,14 @@ function routingPage(part) {
     const someKnown = (x) => weighedWith(r, x).some((y) => y !== x && y.known);
     const f0 = r.order[0];
     for (const x of r.order.slice(1)) {
+      // abandoned by a refusal before its turn came (Weighed.RefusalStop):
+      // said over any place reason, the seat never having been tried
+      if (x.refusalStop) {
+        out.push(x.refusalStop === "retell"
+          ? t("{who} wasn't tried: a Claude account refused this conversation, and the subscription's other Claude accounts aren't told it again.", { who: who(x) })
+          : t("{who} wasn't tried: the refusals before it used up Ask-again-after-a-refusal, so the last refusal is what {agent} got.", { who: who(x), agent: agentName(r.agent) }));
+        continue;
+      }
       // behind the first by a group's weights or its order, which take
       // each member whole: not by what x has left (Creat.wu: a group in
       // a group by weight, its accounts at 91%, read as passed over)
@@ -2707,6 +2715,10 @@ function routingPage(part) {
       else if (answered.has(id)) { s = (agents.size > 1 ? t("answered {agent}", { agent: agentName(r.agent) }) : t("answered this request")) + (said && " · " + said); named = titleOf(r); }
       else if (gave.has(id)) s = t("{status} · {fail} · passed to {agent}", { status: gave.get(id).status, fail: failWord(gave.get(id).fail), agent: agentName(r.agent) });
       else if (went.has(id)) s = t("{status} · {fail} · went on to the next", { status: went.get(id).status, fail: failWord(went.get(id).fail) });
+      // abandoned by a refusal before its turn came (Weighed.RefusalStop)
+      else if (w.refusalStop) s = w.refusalStop === "retell"
+        ? t("not retold after a refusal · not tried")
+        : t("refusals used up · not tried");
       else if (w.noURL) s = noURLWord(w);
       else if (w.reserve) s = t("in reserve · {n} at once", { n: w.reserve });
       else if (w.sunk && !lifted(sunkKey(w), at(w.sunk))) s = t("rate limited at {time} · at the back", { time: clock(w.sunk) });

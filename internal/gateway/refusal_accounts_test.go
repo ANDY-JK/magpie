@@ -349,6 +349,25 @@ func TestClaudeSubscriptionBigRefusalNotToldAgain(t *testing.T) {
 		if r := lastRoute(s); len(r.Tries) != 1 {
 			t.Fatalf("stream %v: tries: %+v", stream, r.Tries)
 		}
+		// the spare's row says why it was never tried: a refusal of a
+		// conversation too big to retell (Weighed.RefusalStop)
+		r := lastRoute(s)
+		marked := 0
+		for _, w := range r.Order {
+			if w.ID == r.Tries[0].ID {
+				if w.RefusalStop != "" {
+					t.Fatalf("stream %v: the tried seat says %q, want no mark", stream, w.RefusalStop)
+				}
+				continue
+			}
+			if w.RefusalStop != refusalStopRetell {
+				t.Fatalf("stream %v: %s says %q, want %q", stream, w.ID, w.RefusalStop, refusalStopRetell)
+			}
+			marked++
+		}
+		if marked != 1 {
+			t.Fatalf("stream %v: marked %d rows, want the spare's alone (order %+v)", stream, marked, r.Order)
+		}
 	}
 }
 

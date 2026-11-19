@@ -412,6 +412,13 @@ type Weighed struct {
 	// its pool is routed by score: the value the order was made by,
 	// absent for any other routing
 	Score float64 `json:"score,omitempty"`
+	// RefusalStop: why the request never tried it, a refusal having ended
+	// the request before its turn came: "retries" when the RefusalRetries
+	// setting had no ask-again left, "retell" when a Claude subscription
+	// account refused a conversation too big to be told another of them
+	// (withRefusalStop). Empty once it was tried, or nothing stopped the
+	// request short of it; the Routing page's row and story say it.
+	RefusalStop string `json:"refusalStop,omitempty"`
 }
 
 // Try is one candidate trying the request.

@@ -3992,7 +3992,12 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			s.thoughtRefused(c)
 			if !refusalAsksAgain(refusals) {
 				// asked as many times as Settings' RefusalRetries lets a
-				// refusal be: nobody else is, and the agent has it now
+				// refusal be: nobody else is, and the agent has it now.
+				// The candidates left are abandoned untried, and their
+				// rows say so (Weighed.RefusalStop), the Routing page
+				// telling why they never got a try
+				abandoned := cands[i+1:]
+				s.trace.update(tr, func(t *Route) { t.Order = withRefusalStop(t.Order, abandoned, refusalStopRetries) })
 				cands = cands[:i+1]
 				last = true
 			} else if noRetell {
@@ -4001,7 +4006,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				// account, for a refusal about the request's content that it
 				// most likely gives too: a 900K conversation refused cost a
 				// Pro account most of its 5 hours (Aisiverto on X). Other
-				// members are still asked
+				// members are still asked; the subscription's own are
+				// abandoned untried, and their rows say so
+				retellLeft := claudeAccountsOf(cands[i+1:])
+				s.trace.update(tr, func(t *Route) { t.Order = withRefusalStop(t.Order, retellLeft, refusalStopRetell) })
 				cands = append(cands[:i+1], otherThanClaudeAccounts(cands[i+1:])...)
 				last = i == len(cands)-1
 				log.Printf("claude: %s refused a conversation of ~%dK tokens; the subscription's other accounts aren't told it again", c.label(), retell/1000)

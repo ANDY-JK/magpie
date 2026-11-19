@@ -265,3 +265,40 @@ func TestRefusalRetriesCountInTheDayCounters(t *testing.T) {
 		t.Fatal("a refusal rested the seat")
 	}
 }
+
+// With RefusalRetries 0, the keys behind the one that refused are
+// abandoned untried, and their rows in the route say why
+// (Weighed.RefusalStop, refusalStopRetries): the Routing page's row and
+// story tell why they never got a try. The one that was tried carries no
+// mark.
+func TestRefusalRetriesMarkTheSeatsTheyAbandon(t *testing.T) {
+	fresh(t)
+	refusalRetries(t, 0)
+	keys := keyedClaude(t, "k1")
+	s := New()
+	code, body := sendTo(s, "/v1/messages", messagesAsk)
+	if !handedBack(code, body) || strings.Join(*keys, ",") != "k1" {
+		t.Fatalf("status %d: %s (keys %v)", code, body, *keys)
+	}
+	r := lastRoute(s)
+	if len(r.Tries) != 1 || r.Tries[0].Fail != failRefused {
+		t.Fatalf("tries: %+v", r.Tries)
+	}
+	marked, unmarked := 0, 0
+	for _, w := range r.Order {
+		if w.ID == r.Tries[0].ID && w.Model == r.Tries[0].Model {
+			if w.RefusalStop != "" {
+				t.Fatalf("the tried seat says %q, want no mark", w.RefusalStop)
+			}
+			unmarked++
+			continue
+		}
+		if w.RefusalStop != refusalStopRetries {
+			t.Fatalf("%s/%s says %q, want %q", w.ID, w.Model, w.RefusalStop, refusalStopRetries)
+		}
+		marked++
+	}
+	if marked != 2 || unmarked != 1 {
+		t.Fatalf("marked %d, unmarked %d, want the two abandoned and the one tried (order %+v)", marked, unmarked, r.Order)
+	}
+}

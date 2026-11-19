@@ -2233,6 +2233,19 @@ func otherThanClaudeAccounts(left []candidate) []candidate {
 	return kept
 }
 
+// claudeAccountsOf is left's Claude subscription accounts, the ones
+// otherThanClaudeAccounts leaves out: the seats a refusal of a conversation
+// too big to retell abandons untried.
+func claudeAccountsOf(left []candidate) []candidate {
+	var kept []candidate
+	for _, x := range left {
+		if x.claudeAccount() {
+			kept = append(kept, x)
+		}
+	}
+	return kept
+}
+
 // matesLast puts last, of the candidates left, the other keys or accounts
 // of the member c is of: what turns one of them away is in the request, so
 // it turns them all away the same, and the group is better spent on a
@@ -3229,6 +3242,34 @@ func (h *holdWriter) handBack() bool {
 func refusalAsksAgain(n int) bool {
 	retries := settings.Load().RefusalRetries
 	return retries == nil || *retries < 0 || n <= *retries
+}
+
+// Weighed.RefusalStop's values: why the request never tried a seat, a
+// refusal having ended it before the seat's turn came.
+const (
+	refusalStopRetries = "retries"
+	refusalStopRetell  = "retell"
+)
+
+// withRefusalStop is order with every row that is one of cs saying why the
+// request never tried it (Weighed.RefusalStop): a refusal ended the request
+// before their turn came, and the Routing page's row and story tell it.
+// The slice is copied, the rows never written in place — trace.update's
+// history copy reads a clipped header as a stable snapshot.
+func withRefusalStop(order []Weighed, cs []candidate, why string) []Weighed {
+	if len(cs) == 0 || len(order) == 0 {
+		return order
+	}
+	out := slices.Clone(order)
+	for i := range out {
+		for _, c := range cs {
+			if out[i].ID == c.rest && out[i].Model == c.model {
+				out[i].RefusalStop = why
+				break
+			}
+		}
+	}
+	return out
 }
 
 // release sends a held reply after all: nobody else is left to try.
