@@ -163,6 +163,34 @@ jobs:
         if: runner.os == 'Windows'
         run: go test -v -count=1 ./internal/agent -run '^TestVSCodeDetected$'
 
+  # A live gateway, end to end: one minimal request on each API magpie
+  # serves (scripts/gateway-smoke.cjs, N-05). A manual dispatch only — it
+  # needs a running magpie, so it cannot run on a push — and the URL, key
+  # and model are repository secrets. With no URL it says what is missing
+  # and fails, so a dispatch that meant to smoke does not pass silently.
+  smoke:
+    if: github.event_name == 'workflow_dispatch'
+    name: smoke (live gateway)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Smoke the gateway
+        env:
+          MAGPIE_URL: ${{ secrets.MAGPIE_SMOKE_URL }}
+          MAGPIE_KEY: ${{ secrets.MAGPIE_SMOKE_KEY }}
+          MAGPIE_MODEL: ${{ secrets.MAGPIE_SMOKE_MODEL }}
+        run: |
+          if [ -z "$MAGPIE_URL" ]; then
+            echo "MAGPIE_SMOKE_URL is not set: add the repository secret, then dispatch again (N-05)"
+            exit 1
+          fi
+          node scripts/gateway-smoke.cjs
+
   # The browser regressions under internal/gui/tests, in Playwright's
   # Chromium and WebKit (internal/gui/tests/README.md). The whole suite is
   # a many-hour affair — 10 files took 9.5 minutes on a loaded box, and

@@ -49,6 +49,12 @@ the network takes it); `MAGPIE_MODEL` defaults to the first model
 `/v1/models` lists; `MAGPIE_SMOKE_TIMEOUT_MS` bounds each request. It reads
 `/api/hello` and `/readyz` first and changes nothing about the gateway.
 
+CI runs it as the `smoke` job, on a manual `workflow_dispatch` only (it
+needs a running gateway, so no push runs it): `MAGPIE_SMOKE_URL`,
+`MAGPIE_SMOKE_KEY` and `MAGPIE_SMOKE_MODEL` are repository secrets taken as
+`MAGPIE_URL`, `MAGPIE_KEY` and `MAGPIE_MODEL`. With no URL the job says what
+is missing and fails.
+
 ## Watching a fault
 
 `MAGPIE_FAULT` makes a provider answer as a broken vendor, so a group's
