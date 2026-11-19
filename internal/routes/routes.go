@@ -73,6 +73,12 @@ type Seat struct {
 	// wins and losses with half an hour's half-life, and 0 for a seat with
 	// no record yet. Score goes by it.
 	Health float64
+	// Substituted is how many times in the last day a vendor answered this
+	// seat's model with another one (gateway score_store.go): filled only
+	// when the routing weighs by it, the gateway's ModelFidelity saying
+	// "avoid". Zero is every seat that answered what was asked for, and
+	// every seat when the setting is left alone.
+	Substituted int
 	// Spent: it rests because it is out of quota or credit, not for a
 	// rate limit or a failure. Drain goes on from it.
 	Spent bool

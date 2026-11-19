@@ -4,6 +4,7 @@ import (
 	"sort"
 
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 )
 
 // Score goes by a seat's score: what it has done lately and what it has
@@ -85,6 +86,11 @@ func scoreOrder(_ string, seats []Seat) []int {
 	for i, s := range seats {
 		scores[i] = ScoreOf(s)
 	}
+	// a vendor that answers with another model is tried after the seats
+	// that answered what was asked for, and only when the file says so
+	// (settings.ModelFidelity, "avoid"): left alone, Seat.Substituted is
+	// zero throughout and this changes nothing
+	avoid := settings.Load().ModelFidelityAvoids()
 	idx := identity(len(seats))
 	sort.SliceStable(idx, func(a, b int) bool {
 		sa, sb := seats[idx[a]], seats[idx[b]]
@@ -93,6 +99,9 @@ func scoreOrder(_ string, seats []Seat) []int {
 		}
 		if sa.Failures != sb.Failures {
 			return sa.Failures < sb.Failures
+		}
+		if avoid && sa.Substituted != sb.Substituted {
+			return sa.Substituted < sb.Substituted
 		}
 		return scores[idx[a]] > scores[idx[b]]
 	})
