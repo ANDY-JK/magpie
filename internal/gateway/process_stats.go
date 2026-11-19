@@ -154,11 +154,39 @@ type ProcessStats struct {
 	NumCPU       int     `json:"numCPU"`
 	GOMAXPROCS   int     `json:"gomaxprocs"`
 	UsageDrops   int64   `json:"usageDrops,omitempty"` // usage records the ledger could not write
+	// ModelSubstituted is how many answers in the running window the
+	// gateway's vendors came back under another model than was asked for
+	// (substitutedTotal's read of the 24h counters, score_store.go), for
+	// the Metrics page to say how often a route's vendor swaps what it
+	// serves. 0 is nothing counted or no counters kept, the reply's
+	// omitempty leaves it out.
+	ModelSubstituted int `json:"modelSubstituted,omitempty"`
+}
+
+// substitutedTotal is how many of the 24h counters' kept answers came
+// back under another model than was asked for (the counters' substituted,
+// score_store.go), read under the counters' lock: one number a look at the
+// process pays for, the read takes nothing of the counters. A counter
+// whose window ran out counts nothing, as the routing's seats read it.
+func substitutedTotal() int {
+	now := time.Now()
+	scoreCounters.Lock()
+	defer scoreCounters.Unlock()
+	var total int
+	for _, c := range scoreCounters.m {
+		if !counterDue(c, now) {
+			total += c.substituted
+		}
+	}
+	return total
 }
 
 // ProcessNow reads the process's memory, CPU and goroutines once. Nothing
 // is collected: the heap profile runs one for its live heap, this takes
 // the values as they are, which is what a look at a running desktop wants.
+// ModelSubstituted is the vendors' swaps of the running window
+// (substitutedTotal, the counters' own lock): a look at the process's own
+// numbers, nothing collected.
 func ProcessNow() ProcessStats {
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
@@ -186,5 +214,6 @@ func ProcessNow() ProcessStats {
 	if cpu, ok := processCPU(); ok {
 		st.CPUKnown, st.CPUTotal = true, cpu.Seconds()
 	}
+	st.ModelSubstituted = substitutedTotal()
 	return st
 }
