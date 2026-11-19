@@ -51,6 +51,10 @@ var Keys = []string{
 	"noHealthDemotion", "autoContinue",
 	"vision", "visionEffort", "imageGen", "imageTimeout", "classifyTimeout",
 	"searcher", "searcherThen", "searcherEffort", "searchFirst",
+	// the gateway's own: the fidelity's avoid, the groups' guardian, the
+	// scores' keep and the capabilities probe, each set on its own; no
+	// page sends them yet
+	"modelFidelity", "autoGuardian", "healthPersist", "autoCapProbe",
 	// updates
 	"noUpdatePill", "noAutoUpdate", "updateEvery", "noAutoDownload", "autoRestart", "updateChannel",
 }
@@ -71,6 +75,7 @@ var Choices = map[string][]string{
 	"updateEvery":    ints(settings.UpdateEveries),
 	"searchFirst":    {settings.SearchFirstModel, settings.SearchFirstAPI},
 	"replyModel":     settings.ReplyModels,
+	"modelFidelity":  {"avoid", "off"},
 }
 
 func ints(v []int) []string {
@@ -281,12 +286,27 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
 	settings.CarryPerModel(&in, &cur)
 	in.LAN, in.LANKey = cur.LAN, cur.LANKey
 	in.LANKeyID = cur.LANKeyID
-	in.Port = cur.Port                                 // set on its own (port), which moves the gateway
-	in.CORSOrigins = cur.CORSOrigins                   // set on its own (cors)
-	in.AllowIPs = cur.AllowIPs                         // set on its own (allowips)
-	in.FetchPrivate = cur.FetchPrivate                 // in settings.json only
-	in.ScoreRouting = cur.ScoreRouting                 // in settings.json only, set by no page yet
-	in.StabilityGuard = cur.StabilityGuard             // and the health hysteresis's switch, likewise
+	in.Port = cur.Port                     // set on its own (port), which moves the gateway
+	in.CORSOrigins = cur.CORSOrigins       // set on its own (cors)
+	in.AllowIPs = cur.AllowIPs             // set on its own (allowips)
+	in.FetchPrivate = cur.FetchPrivate     // in settings.json only
+	in.ScoreRouting = cur.ScoreRouting     // in settings.json only, set by no page yet
+	in.StabilityGuard = cur.StabilityGuard // and the health hysteresis's switch, likewise
+	// the fidelity, the guardian, the scores' keep and the capabilities
+	// probe are `magpie settings set`'s own; no page sends them yet, and
+	// an explicit null puts the default back
+	if _, sent := fields["modelFidelity"]; !sent {
+		in.ModelFidelity = cur.ModelFidelity
+	}
+	if _, sent := fields["autoGuardian"]; !sent {
+		in.AutoGuardian = cur.AutoGuardian
+	}
+	if _, sent := fields["healthPersist"]; !sent {
+		in.HealthPersist = cur.HealthPersist
+	}
+	if _, sent := fields["autoCapProbe"]; !sent {
+		in.AutoCapProbe = cur.AutoCapProbe
+	}
 	in.RouterNote = cur.RouterNote                     // set on its own (the Library's servers/hub-note)
 	in.GitHubToken = cur.GitHubToken                   // set on its own (github-token), never sent to the page
 	in.ProxyCustom = cur.ProxyCustom                   // set by settings.Save from the proxy, never by the page
