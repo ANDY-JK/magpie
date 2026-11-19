@@ -459,3 +459,40 @@ func namedAs(reply, asked string) string {
 }
 
 var replyModels = regexp.MustCompile(`"(model|modelVersion)"(\s*:\s*)"[^"]*"`)
+
+// J-07: a parallel run once panicked inside provider.Save while these
+// tests' rows were being written (member_test.go:282), and a solo rerun of
+// the same test passed. Save's read, change and write are one step under
+// fileMu (63e82a914), so saves at once keep every provider; this holds
+// that, so a Save that reads and writes outside the lock — one goroutine
+// writing back what it read before another saved — goes red here.
+func TestMemberSavesAreSerialized(t *testing.T) {
+	fresh(t)
+	const n = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id := fmt.Sprintf("m%d", i)
+			if err := provider.Save(provider.Provider{ID: id, Name: id, Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"x"}}); err != nil {
+				errs <- err
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+	saved := map[string]bool{}
+	for _, p := range provider.All() {
+		saved[p.ID] = true
+	}
+	for i := range n {
+		if id := fmt.Sprintf("m%d", i); !saved[id] {
+			t.Fatalf("provider %s was lost to a concurrent save: %v", id, saved)
+		}
+	}
+}
