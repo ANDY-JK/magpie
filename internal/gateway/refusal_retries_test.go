@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"bytes"
 	"cmp"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -193,5 +195,36 @@ func TestRefusalRetriesClaudeSubscription(t *testing.T) {
 		if len(r.Tries) != 1 || r.Tries[0].Fail != failRefused || r.Tries[0].Rest != nil {
 			t.Fatalf("tries: %+v", r.Tries)
 		}
+	}
+}
+
+// Every hand-on a refusal causes is one line in the log, cap probe's way:
+// the provider, the model, what the reply named as its model, the try's
+// ordinal — the record a run read after the fact has of what the retries
+// cost. RefusalRetries 1 with every key refusing hands on once, so one
+// line, and the refusal that ends the request logs none.
+func TestRefusalRetriesLogTheHandOn(t *testing.T) {
+	fresh(t)
+	refusalRetries(t, 1)
+	keys := keyedClaude(t, "k1", "k2", "k3")
+	var logs bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(old) })
+	code, body := sendTo(New(), "/v1/messages", messagesAsk)
+	log.SetOutput(old)
+	if !handedBack(code, body) || strings.Join(*keys, ",") != "k1,k2" {
+		t.Fatalf("status %d: %s (keys %v)", code, body, *keys)
+	}
+	var lines []string
+	for _, line := range strings.Split(logs.String(), "\n") {
+		if strings.Contains(line, "refusal retry:") {
+			lines = append(lines, line)
+		}
+	}
+	// the refusal still names its model in the fixture's reply, so the
+	// line says what it served, and the hand-on is the first try's
+	if len(lines) != 1 || !strings.Contains(lines[0], `refusal retry: a/m served "m", try 1 handed on`) {
+		t.Fatalf("the log has %d refusal-retry lines, want the one hand-on's: %q", len(lines), lines)
 	}
 }

@@ -4009,6 +4009,10 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// this one isn't set aside, as nothing is wrong with it, and
 			// what the refusal cost is logged on its own
 			try.Fail = failRefused
+			// the hand-on is one line in the log (cap probe's way): the
+			// provider, the model, what the reply named, the try's ordinal,
+			// so a run read after the fact sees the retries a refusal cost
+			log.Printf("refusal retry: %s/%s served %q, try %d handed on", c.p.ID, c.model, call.Usage.Served, askedTries)
 			s.trace.update(tr, func(t *Route) {
 				t.Tries[len(t.Tries)-1] = try
 				if call.To != "" {
