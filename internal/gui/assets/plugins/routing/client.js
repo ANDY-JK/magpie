@@ -548,6 +548,9 @@ function routingPage(part) {
     free: ["Free first", "Requests go to what costs nothing first: the models their vendor serves at no cost to this subscription's allowance or credits, in their listed order, and only when those can't answer to one that spends them. Nothing that cost nothing is left unused."],
     cheap: ["Cheapest first", "Requests go to the member whose model costs least now, by its price a million tokens in and out at this hour — a vendor's peak hours count double where it bills them so, as DeepSeek and Ollama Cloud do — and the cheaper cache read when two cost the same; those that cost the same keep their listed order, and one with no known price goes last."],
     fast: ["Speed first", "Requests go to the one that has answered this model fastest lately, by its time to the first token and how fast it writes; those within a tenth of each other keep their listed order. One not measured lately gets one request in five, so it is measured again, and one that fails is passed over while it rests."],
+    // routes.Score; both strings as the provider editor's routing options
+    // say them (app.js ROUTINGS), so every language is already spoken
+    score: ["Score first", "Requests go to the one scoring best of late: how steadily it has answered weighs most, then its first token and how fast it writes, then what it has left. Quota is kept before the score: one about to lose what it has at a reset goes first, one at 90% or more waits until the others can't answer, and one that failed or rests goes behind those that answered. Those alike keep their listed order."],
   };
   // modeOf: a routing's name and what it does, a JS gateway plugin's
   // ("<plugin>/<name>", app.js jsRoutings) as it is named, served or not
@@ -5206,7 +5209,7 @@ function routingPage(part) {
   // after the requests: a request picked in the list plays on the stage,
   // so the list sits right under it
   more.append(gsec);
-  const ROUTE_OPTS = [["", "Smart"], ["order", "In order"], ["drain", "Until used up"], ["rotate", "In turn"], ["usage", "Least used"], ["pace", "Use before expiry"], ["balance", "Balanced"], ["free", "Free first"], ["fast", "Speed first"]];
+  const ROUTE_OPTS = [["", "Smart"], ["order", "In order"], ["drain", "Until used up"], ["rotate", "In turn"], ["usage", "Least used"], ["pace", "Use before expiry"], ["balance", "Balanced"], ["free", "Free first"], ["fast", "Speed first"], ["score", "Score first"]];
   // a group may also be routed by hand: every request to the member the
   // user picks on its card (provider.Manual, #317) — a provider's keys can't
   // and by its members' weights, as a provider's keys are (#1910)
@@ -5255,6 +5258,7 @@ function routingPage(part) {
     balance: "Balanced: the member's account or key with the most of its allowance left per hour until it is lost goes first, so little of each member's allowance is lost at its resets; one that has failed since it last answered waits behind those that answered since, and a member whose accounts keep failing behind the others. Those alike go in turn by their weight, so none of a member's allowance is used up while the others sit idle.",
     free: "Free first: the members whose model its vendor serves at no cost to the subscription's allowance or credits go first, then the rest — each whole, over its own accounts or keys as its provider routes them. The free ones are tried before any that spends, so nothing that costs nothing is left unused.",
     fast: "Speed first: the member that answered fastest lately goes first, by its time to the first token and how fast it writes, each of its accounts or keys weighed on its own; those within a tenth keep their listed order, and one not measured lately gets one request in five, so it is measured again.",
+    score: "Score first: the member scoring best of late goes first — how steadily it has answered weighs most, then its first token and how fast it writes and what it has left; one about to lose what it has at a reset goes first, one at 90% or more waits until the others can't answer, and one that failed or rests goes behind those that answered.",
     cheap: "Cheapest first: the member whose model costs least now goes first, by its price a million tokens in and out at this hour — so a model billed double in its vendor's peak hours, as DeepSeek's own API and Ollama Cloud's DeepSeek models are, goes behind a provider charging less then, and ahead of it off-peak. Those that cost the same keep their listed order; one with no known price goes last.",
     manual: "Manual: every request goes to the model you pick on the group's card, over its own accounts or keys; the others, and the rules, wait until you pick another — none takes over when it fails.",
   };
