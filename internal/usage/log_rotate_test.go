@@ -39,9 +39,10 @@ func logRecordsAt(t *testing.T, path string) []Record {
 }
 
 // A rotation moves the records older than the windows the readers use to a
-// dated file and keeps the rest in the active log: the Usage page's 30 days
-// (and Codex's 30-day lead), the week a key's window counts, and the active
-// log itself never start from zero. Every record stays readable on disk.
+// dated file and keeps the rest in the active log: the Usage page's heatmap
+// reads 53 weeks, its other periods 30 days, a key's window its own span,
+// and the active log itself never starts from zero. Every record stays
+// readable on disk.
 func TestLogRotationKeepsTheWindowsReadersUse(t *testing.T) {
 	pageHome(t)
 	was := logMaxBytes
@@ -56,9 +57,12 @@ func TestLogRotationKeepsTheWindowsReadersUse(t *testing.T) {
 	resetLogRotations()
 
 	now := time.Now()
-	const oldN, monthN, weekN = 20, 10, 10
-	for i := 0; i < oldN; i++ { // older than every window the readers use
-		Append(Record{Time: now.AddDate(0, 0, -60), Agent: "old", Provider: "relay", Model: "m", Input: i, Status: 200})
+	const oldN, heatN, monthN, weekN = 20, 10, 10, 10
+	for i := 0; i < oldN; i++ { // older than every window the readers use, the heatmap's year included
+		Append(Record{Time: now.AddDate(0, 0, -400), Agent: "old", Provider: "relay", Model: "m", Input: i, Status: 200})
+	}
+	for i := 0; i < heatN; i++ { // inside the heatmap's 53 weeks, outside the page's 30 days
+		Append(Record{Time: now.AddDate(0, 0, -100), Agent: "heat", Provider: "relay", Model: "m", Input: i, Status: 200})
 	}
 	for i := 0; i < monthN; i++ { // inside the Usage page's 30-day period
 		Append(Record{Time: now.AddDate(0, 0, -20), Agent: "month", Provider: "relay", Model: "m", Input: i, Status: 200})
@@ -68,17 +72,25 @@ func TestLogRotationKeepsTheWindowsReadersUse(t *testing.T) {
 	}
 	Flush()
 
+	// the kept window is the readers' union: at least the heatmap's year,
+	// whatever the page's own periods would move out of it
+	keepFrom, err := logRetainSince(time.Now())
+	if err != nil || keepFrom.After(heatmapSince(time.Now())) {
+		t.Fatalf("logRetainSince = %v (err %v), want at or before the heatmap's %v", keepFrom, err, heatmapSince(time.Now()))
+	}
+
 	active := Load(time.Time{})
-	if len(active) != monthN+weekN {
-		t.Fatalf("the active log holds %d records, want the %d inside the window", len(active), monthN+weekN)
+	if len(active) != heatN+monthN+weekN {
+		t.Fatalf("the active log holds %d records, want the %d inside the windows", len(active), heatN+monthN+weekN)
 	}
 	for _, r := range active {
 		if r.Agent == "old" {
 			t.Fatalf("a record older than the retained window is still active: %+v", r)
 		}
 	}
-	// The readers' windows: the Usage page's month, a key's week, and the
-	// raw scan budget does from a window's start (usage.Visit).
+	// The readers' windows: the Usage page's month, its heatmap's year, a
+	// key's week, and the raw scan budget does from a window's start
+	// (usage.Visit).
 	if got := Summarize(Month).Calls; got != monthN+weekN {
 		t.Fatalf("Summarize(30d) counts %d calls, want %d", got, monthN+weekN)
 	}
@@ -89,6 +101,9 @@ func TestLogRotationKeepsTheWindowsReadersUse(t *testing.T) {
 	}
 	if got := countVisit(now.AddDate(0, 0, -30)); got != monthN+weekN {
 		t.Fatalf("Visit(30d) sees %d calls, want %d", got, monthN+weekN)
+	}
+	if got := countVisit(heatmapSince(time.Now())); got != heatN+monthN+weekN {
+		t.Fatalf("Visit(heatmap) sees %d calls, want the %d the heatmap's year keeps", got, heatN+monthN+weekN)
 	}
 	if got := countVisit(now.Add(-7 * 24 * time.Hour)); got != weekN {
 		t.Fatalf("Visit(7d) sees %d calls, want %d", got, weekN)
@@ -102,27 +117,27 @@ func TestLogRotationKeepsTheWindowsReadersUse(t *testing.T) {
 	if len(files) == 0 {
 		t.Fatal("the log never rotated")
 	}
-	found := map[int]int{}
+	found := map[string]map[int]int{"old": {}, "heat": {}}
 	for _, path := range files {
 		for _, r := range logRecordsAt(t, path) {
-			if r.Agent == "old" {
-				found[r.Input]++
+			if _, in := found[r.Agent]; in {
+				found[r.Agent][r.Input]++
 			}
 		}
 	}
-	if len(found) != oldN {
-		t.Fatalf("%d of %d old records readable after rotation", len(found), oldN)
+	if len(found["old"]) != oldN {
+		t.Fatalf("%d of %d old records readable after rotation", len(found["old"]), oldN)
 	}
 	for i := 0; i < oldN; i++ {
-		if found[i] != 1 {
-			t.Fatalf("old record %d read %d time(s)", i, found[i])
+		if found["old"][i] != 1 {
+			t.Fatalf("old record %d read %d time(s)", i, found["old"][i])
 		}
+	}
+	if len(found["heat"]) != 0 {
+		t.Fatalf("%d heatmap-window records were rotated away", len(found["heat"]))
 	}
 	if files, rows := LogRotations(); files == 0 || rows != oldN {
 		t.Fatalf("rotation counts: %d file(s), %d row(s); want the %d old records", files, rows, oldN)
-	}
-	if skips := LogRotationSkips(); skips == 0 {
-		t.Fatal("the over-cap active window was not reported as a skip")
 	}
 	if drops := AppendsFailed(); drops != 0 {
 		t.Fatalf("%d records counted as dropped", drops)
@@ -148,9 +163,11 @@ func TestLogRotationFailureKeepsEveryRecord(t *testing.T) {
 	now := time.Now()
 	const n = 20
 	for i := 0; i < n; i++ {
-		at := now.AddDate(0, 0, -60)
+		// the first record is an old one, so the attempt reaches the copy
+		// the failing rename is about to spoil
+		at := now.Add(-time.Hour)
 		if i%2 == 0 {
-			at = now.Add(-time.Hour)
+			at = now.AddDate(0, 0, -400)
 		}
 		Append(Record{Time: at, Agent: "keep", Provider: "relay", Model: "m", Input: i, Status: 200})
 	}
@@ -170,14 +187,23 @@ func TestLogRotationFailureKeepsEveryRecord(t *testing.T) {
 }
 
 // When every record is inside the window the readers use, a rotation has
-// nothing to move: it is skipped, the log keeps growing, and no record is
-// lost or hidden.
+// nothing to move: it is skipped without paying a copy of the log, the log
+// keeps growing, and no record is lost or hidden.
 func TestLogRotationSkippedWithinRetention(t *testing.T) {
 	pageHome(t)
 	was := logMaxBytes
+	wasSplit := splitLogFunc
 	logMaxBytes = 1024
+	// the writer goroutine sets this before the batch's Flush hands the
+	// result back, so the plain read below is ordered
+	splitCalled := false
+	splitLogFunc = func(path string, keepFrom time.Time) (string, string, int64, int64, error) {
+		splitCalled = true
+		return splitLog(path, keepFrom)
+	}
 	t.Cleanup(func() {
 		logMaxBytes = was
+		splitLogFunc = wasSplit
 		resetAppendsFailed()
 		resetLogRotations()
 		closeHeldLog()
@@ -193,6 +219,9 @@ func TestLogRotationSkippedWithinRetention(t *testing.T) {
 	if skips := LogRotationSkips(); skips == 0 {
 		t.Fatal("a rotation with nothing old enough was not reported")
 	}
+	if splitCalled {
+		t.Fatal("the skipped rotation paid a copy of the log")
+	}
 	if files, rows := LogRotations(); files != 0 || rows != 0 {
 		t.Fatalf("a skipped rotation counted as done: %d files, %d rows", files, rows)
 	}
@@ -201,5 +230,78 @@ func TestLogRotationSkippedWithinRetention(t *testing.T) {
 	}
 	if drops := AppendsFailed(); drops != 0 {
 		t.Fatalf("%d records counted as dropped", drops)
+	}
+}
+
+// A rotation that leaves the log still over the limit has moved everything
+// older than the kept window: another attempt at once would pay a whole copy
+// of the log to move the minutes of records that have aged past the window
+// since. The writer waits for the cooldown before it tries again.
+func TestLogRotationCoolsDownWhileTheKeptWindowIsOverTheLimit(t *testing.T) {
+	pageHome(t)
+	was := logMaxBytes
+	wasSplit := splitLogFunc
+	logMaxBytes = 1 << 40 // stage the log with no rotation on the way
+	// the writer goroutine sets this before the batch's Flush hands the
+	// result back, so the plain read below is ordered
+	splitCalled := false
+	splitLogFunc = func(path string, keepFrom time.Time) (string, string, int64, int64, error) {
+		splitCalled = true
+		return splitLog(path, keepFrom)
+	}
+	t.Cleanup(func() {
+		logMaxBytes = was
+		splitLogFunc = wasSplit
+		resetAppendsFailed()
+		resetLogRotations()
+		closeHeldLog()
+	})
+	resetAppendsFailed()
+	resetLogRotations()
+
+	now := time.Now()
+	const oldN, keptN = 20, 40
+	for i := 0; i < oldN; i++ { // older than the heatmap's year: what a rotation moves
+		Append(Record{Time: now.AddDate(0, 0, -400), Agent: "old", Provider: "relay", Model: "m", Input: i, Status: 200})
+	}
+	for i := 0; i < keptN; i++ { // inside every window the readers use: kept, and over the limit
+		Append(Record{Time: now.Add(-time.Hour), Agent: "kept", Provider: "relay", Model: "m", Input: i, Status: 200})
+	}
+	Flush()
+
+	logMaxBytes = 2048
+	resetLogRotations() // clear the counters and the retry, so the next crossing attempts
+	splitCalled = false
+	Append(Record{Time: now, Agent: "kept", Provider: "relay", Model: "m", Input: 99, Status: 200})
+	Flush()
+	if files, rows := LogRotations(); files != 1 || rows != oldN {
+		t.Fatalf("%d rotation(s) moved %d row(s); want the %d old records moved once", files, rows, oldN)
+	}
+	if failures := LogRotateFailures(); failures != 0 {
+		t.Fatalf("%d rotation failure(s)", failures)
+	}
+	if skips := LogRotationSkips(); skips != 0 {
+		t.Fatalf("%d rotation attempt(s) were skipped on the way", skips)
+	}
+
+	// the kept records alone are over the limit now: the next crossing waits
+	// for the cooldown instead of paying another copy
+	splitCalled = false
+	Append(Record{Time: now, Agent: "kept", Provider: "relay", Model: "m", Input: 98, Status: 200})
+	Flush()
+	if splitCalled {
+		t.Fatal("the writer paid another copy while the kept window is over the limit")
+	}
+	if files, rows := LogRotations(); files != 1 || rows != oldN {
+		t.Fatalf("a rotation ran during the cooldown: %d file(s), %d row(s)", files, rows)
+	}
+	if skips := LogRotationSkips(); skips != 0 {
+		t.Fatalf("%d rotation attempt(s) ran during the cooldown", skips)
+	}
+	if drops := AppendsFailed(); drops != 0 {
+		t.Fatalf("%d records counted as dropped", drops)
+	}
+	if recs := Load(time.Time{}); len(recs) != keptN+2 {
+		t.Fatalf("%d records in the active log, want the %d kept ones", len(recs), keptN+2)
 	}
 }

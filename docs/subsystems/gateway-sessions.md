@@ -699,15 +699,20 @@ however old, so a client's history can be backfilled.
   storm read as one failure (`TestSystemOneRecordsRefusedCall`,
   `TestSystemOneRecordsBrokenConnection`, `TestSystemOneRecordsNoUnsentCall`).
 - **Rotation.** When `usage.jsonl` reaches 256 MiB, the writer moves the
-  records older than the windows the readers use — the Usage page's 30 days,
-  Codex's 30-day lead, and every gateway key's window (its current window's
-  start, read from `access.List`) — to a dated `usage-<date>.jsonl` beside
-  it, and keeps the rest in the active log. The active log therefore starts
-  each rotation from that retained window, not from zero: `Load`, `Visit`,
-  the index, a key's budget and Codex's raw-log reads still see every call
-  their window counts. A key window longer than the log's history leaves
-  nothing to move and the rotation is skipped (the log keeps growing and
-  says so); a rename that fails keeps the log. Rotations, moved records,
+  records older than the windows the readers use — the Usage page's heatmap
+  (53 weeks, the earliest of the kept windows), its 30-day periods, Codex's
+  30-day lead, and every gateway key's window (its current window's start,
+  read from `access.List`) — to a dated `usage-<date>.jsonl` beside it, and
+  keeps the rest in the active log. The active log therefore starts each
+  rotation from that retained window, not from zero: `Load`, `Visit`, the
+  index, a key's budget and Codex's raw-log reads still see every call their
+  window counts. The writer reads the log's oldest record before paying for
+  anything: when even that record is inside the kept window, the attempt is
+  skipped without copying (the log keeps growing and says so), and a
+  rotation that leaves the log still over the limit — the kept window alone
+  is larger than it — waits a day before the next attempt. A key window
+  longer than the log's history leaves nothing to move and the rotation is
+  skipped; a rename that fails keeps the log. Rotations, moved records,
   failures and skips are counted (`usage.LogRotations`,
   `usage.LogRotateFailures`, `usage.LogRotationSkips`) and said in the log.
   The Usage page's All period (and a picked range or rolling window reaching
@@ -715,7 +720,8 @@ however old, so a client's history can be backfilled.
   the rotated files are the archive of what left it, and the app does not
   read them. `TestLogRotationKeepsTheWindowsReadersUse`,
   `TestLogRotationFailureKeepsEveryRecord`,
-  `TestLogRotationSkippedWithinRetention`.
+  `TestLogRotationSkippedWithinRetention`,
+  `TestLogRotationCoolsDownWhileTheKeptWindowIsOverTheLimit`.
 - **Pricing:** a record with `cost` keeps it (`Record.OwnCost`, the
   `rowOwnCost` flag on a packed row). Without one it is priced at magpie's
   own prices, like a gateway row.

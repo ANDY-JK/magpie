@@ -610,22 +610,31 @@ func closeHeldLog() {
 
 // logMaxBytes is the size at which the writer tries to rotate usage.jsonl.
 // This machine's measured rate is 4.7 MB a day (2026-11-10 to 11-18: 37.8 MB,
-// 56,514 rows): 256 MiB is about 54 days of history, and because a rotation
-// keeps the last logRetainDays in the active log, it triggers about every
-// 19 days after the first. A rotation moves only the records older than the
-// windows the readers use (logRetainSince), so the active log keeps the
-// Usage page's 30 days, Codex's 30-day lead and every gateway key's window,
-// and starts again from that retained window rather than from zero. A test
-// sets it small.
+// 56,514 rows): 256 MiB is about 54 days of history. What a rotation may move
+// is set by the readers, not by this size (logRetainSince): the Usage page's
+// heatmap alone reads 53 weeks, so until the log holds more than the kept
+// window an attempt finds nothing old enough and skips without paying a copy,
+// and in steady state the active log is about as large as that window, with
+// what has aged past it moved to a dated file about once a day. A test sets
+// it small.
 var logMaxBytes int64 = 256 << 20
 
-// logRetainDays is the least the active log keeps across a rotation: the
-// Usage page's longest period and Codex's 30-day lead, with a margin for the
-// day boundary and clock skew. A gateway key's window longer than it (up to
-// access.MaxDays) makes the retained part longer; when that part alone is
-// already over logMaxBytes there is nothing a rotation may move, and it is
-// skipped.
+// logRetainDays is the base of the window the active log keeps across a
+// rotation: the Usage page's 30-day periods and Codex's 30-day lead
+// (sealerKeep in internal/gateway), with a margin for the day boundary and
+// clock skew. The heatmap's 53 weeks (heatmapSince) and a gateway key's
+// window (up to access.MaxDays) keep more: the kept window is the earliest
+// of them all, and when it alone is already over logMaxBytes there is
+// nothing a rotation may move, and it is skipped.
 const logRetainDays = 35
+
+// rotateKeptOverEvery is how long the writer waits before rotating again
+// after a rotation left the log still over logMaxBytes: the kept window
+// alone is then larger than the limit, so an immediate retry would pay a
+// whole copy of the log to move the minutes of records that aged past the
+// window since. A day between attempts keeps the log within about a day's
+// growth of its smallest possible size.
+const rotateKeptOverEvery = 24 * time.Hour
 
 // renameLog is a test's seam for a rotation that can't rename.
 var renameLog = os.Rename
@@ -673,6 +682,12 @@ func resetLogRotations() {
 // the key file's read is rare.
 func logRetainSince(now time.Time) (time.Time, error) {
 	since := now.AddDate(0, 0, -logRetainDays)
+	// the Usage page's heatmap reads a year of weeks out of the active log
+	// (heatmapPeriod, ledger.go), which the page's own periods reach nowhere
+	// near
+	if h := heatmapSince(now); h.Before(since) {
+		since = h
+	}
 	keys, err := access.List()
 	if err != nil {
 		return time.Time{}, err
@@ -692,10 +707,13 @@ func logRetainSince(now time.Time) (time.Time, error) {
 
 // rotateLog moves the log at path's records older than the windows the
 // readers use into a dated file beside it and keeps the rest in the active
-// log, under openWriteMu. If nothing is old enough — a key's window longer
-// than the log's history — it is skipped. A rename or rewrite that fails
-// leaves the whole log in place and counts the failure; no record is dropped
-// by a rotation.
+// log, under openWriteMu. It reads the log's oldest record first: when even
+// that is inside the kept window, nothing can be moved and the attempt is
+// skipped without paying a copy of the log. If nothing proves old enough
+// after all — a record that started before the window and completed after a
+// newer one's head — the copy finds it and the attempt is skipped then. A
+// rename or rewrite that fails leaves the whole log in place and counts the
+// failure; no record is dropped by a rotation.
 func rotateLog(path string) {
 	now := time.Now()
 	keepFrom, err := logRetainSince(now)
@@ -705,7 +723,18 @@ func rotateLog(path string) {
 		rotateRetry = now.Add(10 * time.Minute)
 		return
 	}
-	keepTmp, oldTmp, kept, moved, err := splitLog(path, keepFrom)
+	// The log is appended in completion order, so its first record is its
+	// oldest unless a call started earlier than a newer one's head; such a
+	// straggler is moved by the first attempt after the head itself has aged
+	// past the window. Keeping extra is harmless: the kept window is the
+	// least the readers need, not all they may see.
+	if first, ok := headRecordTime(path); ok && !first.Before(keepFrom) {
+		rotateSkips.Add(1)
+		sayRotate(now, "the log is over %s but its oldest record (%s) is inside the kept window since %s; it is kept and goes on growing", limitName(), first.Format("2006-01-02"), keepFrom.Format("2006-01-02"))
+		rotateRetry = now.Add(time.Hour)
+		return
+	}
+	keepTmp, oldTmp, kept, moved, err := splitLogFunc(path, keepFrom)
 	if err != nil {
 		rotateFailures.Add(1)
 		sayRotate(now, "rotation failed, the log is kept: %v", err)
@@ -716,11 +745,7 @@ func rotateLog(path string) {
 		os.Remove(keepTmp)
 		os.Remove(oldTmp)
 		rotateSkips.Add(1)
-		limit := fmt.Sprintf("%d MiB", logMaxBytes>>20)
-		if logMaxBytes < 1<<20 {
-			limit = fmt.Sprintf("%d bytes", logMaxBytes)
-		}
-		sayRotate(now, "the log is over %s but none of its %d record(s) is older than %s, the window the pages and keys read; it is kept and goes on growing", limit, kept, keepFrom.Format("2006-01-02"))
+		sayRotate(now, "the log is over %s but none of its %d record(s) is older than %s, the window the pages and keys read; it is kept and goes on growing", limitName(), kept, keepFrom.Format("2006-01-02"))
 		rotateRetry = now.Add(time.Hour)
 		return
 	}
@@ -752,8 +777,27 @@ func rotateLog(path string) {
 	rotatedRows.Add(moved)
 	rotateSaid = time.Time{}
 	log.Printf("usage.jsonl: rotated %d record(s) older than %s to %s; %d record(s) kept in the active log", moved, keepFrom.Format("2006-01-02"), name, kept)
-	rotateRetry = time.Time{}
+	if at, err := statLogFile(path); err == nil && at != nil && at.Size() >= logMaxBytes {
+		// the kept window alone is over the limit: an attempt at once would
+		// pay a whole copy of the log to move the minutes of records that
+		// have aged past the window since, so the next one waits
+		rotateRetry = time.Now().Add(rotateKeptOverEvery)
+	} else {
+		rotateRetry = time.Time{}
+	}
 }
+
+// limitName is logMaxBytes as a rotation's log line names it.
+func limitName() string {
+	if logMaxBytes < 1<<20 {
+		return fmt.Sprintf("%d bytes", logMaxBytes)
+	}
+	return fmt.Sprintf("%d MiB", logMaxBytes>>20)
+}
+
+// splitLogFunc is the copy a rotation pays; a test's seam, as renameLog is,
+// for asserting that an attempt which can move nothing pays none.
+var splitLogFunc = splitLog
 
 // sayRotate says a rotation's outcome at most every sayEvery, as sayFailed
 // does for a write. The caller holds openWriteMu.
@@ -841,16 +885,49 @@ func splitLog(path string, keepFrom time.Time) (keepPath, oldPath string, kept, 
 	return keep.Name(), old.Name(), kept, moved, nil
 }
 
-// recordBefore is whether line's record time is before at; a line that
-// doesn't parse, or names no time, is not known to be old and stays.
-func recordBefore(line []byte, at time.Time) bool {
+// recordTimeOf is the time a log line's record names, and whether it names
+// one; a line that doesn't parse, or names no time, names none.
+func recordTimeOf(line []byte) (time.Time, bool) {
 	var r struct {
 		T time.Time `json:"t"`
 	}
 	if json.Unmarshal(line, &r) != nil || r.T.IsZero() {
-		return false
+		return time.Time{}, false
 	}
-	return r.T.Before(at)
+	return r.T, true
+}
+
+// recordBefore is whether line's record time is before at; a line that
+// doesn't parse, or names no time, is not known to be old and stays.
+func recordBefore(line []byte, at time.Time) bool {
+	t, ok := recordTimeOf(line)
+	return ok && t.Before(at)
+}
+
+// headRecordTime is the time of the log at path's first parseable record,
+// and whether it found one. Lines that don't parse are passed over: a
+// rotation cannot move them anyway (recordBefore). The log is appended in
+// completion order, so the first record is its oldest unless a call started
+// earlier than a newer one's head; that is close enough to decide whether a
+// copy may be worth paying, and a copy that finds nothing still skips.
+func headRecordTime(path string) (time.Time, bool) {
+	f, err := openLogRead(path)
+	if err != nil {
+		return time.Time{}, false
+	}
+	defer f.Close()
+	rd := bufio.NewReaderSize(f, 64<<10)
+	for {
+		line, err := rd.ReadBytes('\n')
+		if len(line) > 0 {
+			if t, ok := recordTimeOf(line); ok {
+				return t, true
+			}
+		}
+		if err != nil {
+			return time.Time{}, false
+		}
+	}
 }
 
 // rotatedLogName is path's dated name beside it, the day and time of the
