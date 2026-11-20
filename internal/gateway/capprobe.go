@@ -163,10 +163,26 @@ func loadCapProbes() {
 	capProbes.day, capProbes.dayN = saved.Day, saved.DayN
 }
 
+// capProbeSaveMu holds a save from its snapshot to its rename, the two
+// saves a pair of probes finishing together would race with: their
+// snapshots and renames stay in order, the later one carrying what
+// arrived during the earlier one's write, and one temp file is never
+// written through two hands at once.
+var capProbeSaveMu sync.Mutex
+
+// capProbeSaveHold holds a save mid-flight, after its snapshot: swapped
+// in tests, nil as the gateway runs.
+var capProbeSaveHold func()
+
 // saveCapProbes writes the records and the day's count, what this process
-// made and hasn't written yet. Called on the probe loop's own goroutine,
-// never on a request's path.
+// made and hasn't written yet. Called on the probe loop's goroutine and on
+// each finishing probe's, never on a request's path. dirty is cleared when
+// the snapshot is taken; a record that arrives during the write set dirty
+// again, and its own save — the next one saveMu lets in, or the loop's
+// last — writes it.
 func saveCapProbes() {
+	capProbeSaveMu.Lock()
+	defer capProbeSaveMu.Unlock()
 	capProbes.Lock()
 	if !capProbes.dirty {
 		capProbes.Unlock()
@@ -178,6 +194,9 @@ func saveCapProbes() {
 	}
 	capProbes.dirty = false
 	capProbes.Unlock()
+	if capProbeSaveHold != nil {
+		capProbeSaveHold()
+	}
 	b, err := json.Marshal(out)
 	if err != nil {
 		return
@@ -190,19 +209,12 @@ func saveCapProbes() {
 	if err != nil {
 		return
 	}
-	tmp := target + ".magpie-tmp"
-	if os.WriteFile(tmp, b, 0o600) != nil {
+	// a temp file of the save's own, flushed before it is renamed over
+	// target (steady WriteFile): what reaches target is whole, whichever
+	// of two racing saves renames last
+	if steady.WriteFile(target, b, 0o600) != nil {
 		return
 	}
-	if steady.Rename(tmp, target) != nil {
-		os.Remove(tmp)
-		return
-	}
-	// a record made while the copy above was being taken set dirty again:
-	// it waits for the next save, as a flush's mark does (score_store.go)
-	capProbes.Lock()
-	capProbes.dirty = false
-	capProbes.Unlock()
 }
 
 // capProbeRecordOf is the last probe's record for model of id, and whether
