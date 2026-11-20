@@ -3,12 +3,14 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -292,6 +294,99 @@ func TestCapProbeFailureLeavesNoMark(t *testing.T) {
 	}
 	if len(saved.Caps) != 0 {
 		t.Fatalf("a failed probe kept letters: %+v", saved.Caps)
+	}
+}
+
+// A record that arrives while a save is being written is saved by the
+// save it arrived for: the save holding the file from its snapshot to its
+// rename keeps the later one behind it, and the one whose write is done
+// does not take the later one's mark away — a mark taken away here is a
+// record that no save writes until the loop's last.
+func TestCapProbesSaveKeepsWhatArrivesDuringIt(t *testing.T) {
+	resetCapProbes()
+	t.Cleanup(resetCapProbes)
+	capProbes.day, capProbes.dayN, capProbes.dirty = time.Now().Format("2006-01-02"), 1, true
+	capProbesDone(capProbeKey{"p", "a"}, true, "T✓")
+	// that probe's own save took the mark above; the save this test holds
+	// is the next one, which needs a mark of its own to get as far as the
+	// hold
+	capProbes.Lock()
+	capProbes.dirty = true
+	capProbes.Unlock()
+	held, release := make(chan struct{}), make(chan struct{})
+	var intercepted int32
+	capProbeSaveHold = func() {
+		if !atomic.CompareAndSwapInt32(&intercepted, 0, 1) {
+			return // only the save already in flight is held; the one behind it goes
+		}
+		held <- struct{}{}
+		<-release
+	}
+	t.Cleanup(func() { capProbeSaveHold = nil })
+	saved := make(chan struct{})
+	go func() { saveCapProbes(); close(saved) }()
+	<-held // its snapshot is taken, its write held
+	done := make(chan struct{})
+	go func() {
+		capProbesDone(capProbeKey{"p", "b"}, true, "T✓")
+		close(done)
+	}()
+	// the record is in (its mark with it): only now may the held save go
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, ok := capProbeRecordOf("p", "b"); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the second probe never took")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	<-saved
+	<-done
+	// what the file holds is both records, whatever order the two saves
+	// wrote in
+	capProbesLoaded.Lock()
+	capProbesLoaded.from = map[string]bool{}
+	capProbesLoaded.Unlock()
+	resetCapProbes()
+	loadCapProbes()
+	for _, k := range []capProbeKey{{"p", "a"}, {"p", "b"}} {
+		if _, ok := capProbeRecordOf(k.id, k.model); !ok {
+			t.Fatalf("%s/%s's record never reached %s", k.id, k.model, filepath.Base(capProbePath()))
+		}
+	}
+}
+
+// Two probes finishing together save at once: the file they leave behind
+// is whole, every record in it, however their writes interleaved.
+func TestCapProbesSaveKeepsUpWithItsRivals(t *testing.T) {
+	resetCapProbes()
+	t.Cleanup(resetCapProbes)
+	capProbes.day = time.Now().Format("2006-01-02")
+	var wg sync.WaitGroup
+	for n := 0; n < 2; n++ {
+		wg.Add(1)
+		go func(n int) {
+			defer wg.Done()
+			for j := 0; j < 25; j++ {
+				capProbesDone(capProbeKey{fmt.Sprintf("racer-%d", n), fmt.Sprintf("m%d", j)}, true, "T✓")
+			}
+		}(n)
+	}
+	wg.Wait()
+	capProbesLoaded.Lock()
+	capProbesLoaded.from = map[string]bool{}
+	capProbesLoaded.Unlock()
+	resetCapProbes()
+	loadCapProbes()
+	for n := 0; n < 2; n++ {
+		for j := 0; j < 25; j++ {
+			if _, ok := capProbeRecordOf(fmt.Sprintf("racer-%d", n), fmt.Sprintf("m%d", j)); !ok {
+				t.Fatalf("racer-%d/m%d's record never reached %s", n, j, filepath.Base(capProbePath()))
+			}
+		}
 	}
 }
 
