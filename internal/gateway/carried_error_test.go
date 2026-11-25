@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -190,5 +191,29 @@ func TestCarriedStreamErrorTranslatedAsRate(t *testing.T) {
 	}
 	if try := firstTry(t, s); try.Fail != failRate {
 		t.Errorf("first try failed as %q, want %q", try.Fail, failRate)
+	}
+}
+
+// A vendor's own "something went wrong on our side" served under a 200 is
+// a transient server error, not an answer: Coarena sent it to zcode's
+// group/never-stuck after 5m26s, and the group's next member was never
+// asked. The same words at 502 read the same way.
+func TestVendorSideErrorCarriedInA200(t *testing.T) {
+	body := `{"error":{"message":"Something went wrong on Coarena's side. Try again."}}`
+	if got := streamStatus(string(wordsOf([]byte(body)))); got != 529 {
+		t.Errorf("streamStatus = %d, want 529", got)
+	}
+	if got := carriedStatus(http.StatusOK, []byte(body)); got != 529 {
+		t.Errorf("carriedStatus = %d, want 529", got)
+	}
+	if got := failure(http.StatusOK, []byte(body)); got != failOther {
+		t.Errorf("failure = %q, want %q", got, failOther)
+	}
+	if !retryable(529, []byte(body)) {
+		t.Error("a 502 is not retryable: the next member would never be asked")
+	}
+	// a normal answer with the words in it is not an error
+	if got := carriedStatus(http.StatusOK, []byte(chatOK)); got != http.StatusOK {
+		t.Errorf("an answer's status became %d", got)
 	}
 }

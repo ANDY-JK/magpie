@@ -1514,6 +1514,10 @@ func quotaSaid(msg string) bool {
 // mark the account's sign-in either.
 var unservedWords = provider.ModelUnserved
 
+// vendorSideError is a relay's own "our side failed, try again", with the
+// vendor's name in it: Coarena's sentence under a 200 in a group's reply.
+var vendorSideError = regexp.MustCompile(`(?i)something went wrong on .{1,80}?side`)
+
 // modelRefused says the vendor turned the request away over its model
 // alone — not one this key's plan, or this key, may use: SenseNova's 403
 // "model is not available in the current token plan" for
@@ -4263,6 +4267,12 @@ func streamStatus(msg string) int {
 		// limit, and the same request was sent again and again (#1944)
 		return 400
 	case strings.Contains(l, "overloaded"):
+		return 529
+	case vendorSideError.MatchString(l):
+		// "Something went wrong on <vendor>'s side. Try again." —
+		// Coarena's own sentence, served under 200 in a group's reply,
+		// went out as the answer and the next member was never asked.
+		// A busy server is 529 in magpie, which fails it over.
 		return 529
 	case creditWords.MatchString(msg) && !strings.Contains(l, "rate"):
 		return 402
