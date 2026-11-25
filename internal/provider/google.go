@@ -39,6 +39,7 @@ import (
 
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/probelog"
 )
 
@@ -420,15 +421,7 @@ func (g googleAccount) token(ctx context.Context) (string, error) {
 		ExpiresIn   int64  `json:"expires_in"`
 	}
 	if err := postToken(ctx, googleTokenURL, "application/x-www-form-urlencoded", []byte(form.Encode()), &fresh); err != nil || fresh.AccessToken == "" {
-		how := "sign in again from magpie"
-		if g.own {
-			how = "run gemini and sign in again"
-		}
-		msg := "no token"
-		if err != nil {
-			msg = err.Error()
-		}
-		return "", fmt.Errorf("%s is signed out (%s); %s", g.app.name, msg, how)
+		return "", signInFailure(g.app.name, g.own, err)
 	}
 	t = googleAuth{AccessToken: fresh.AccessToken, RefreshToken: g.auth.RefreshToken,
 		Expiry: time.Now().Add(time.Duration(fresh.ExpiresIn) * time.Second).UnixMilli()}
@@ -436,6 +429,26 @@ func (g googleAccount) token(ctx context.Context) (string, error) {
 	googleState.tokens[g.auth.RefreshToken] = t
 	googleState.Unlock()
 	return t.AccessToken, nil
+}
+
+// signInFailure is what a failed token refresh is said as. A proxy that
+// can't be reached is not a signed-out account: the account is signed in,
+// and a sign-in without the proxy would come from another address, which
+// the vendor's risk control reads as someone else — so nothing says to
+// sign in again then, only to start the proxy (the B-04 audit).
+func signInFailure(name string, own bool, err error) error {
+	if err != nil && netproxy.ErrProxyUnreachable(err) {
+		return fmt.Errorf("%s couldn't renew its sign-in: %s; the account is still signed in, and renews itself once the proxy is up — do not sign in again without the proxy, which the vendor would see from a new address", name, err.Error())
+	}
+	how := "sign in again from magpie"
+	if own {
+		how = "run gemini and sign in again"
+	}
+	msg := "no token"
+	if err != nil {
+		msg = err.Error()
+	}
+	return fmt.Errorf("%s is signed out (%s); %s", name, msg, how)
 }
 
 // userAgent is what the app says it is to Code Assist.

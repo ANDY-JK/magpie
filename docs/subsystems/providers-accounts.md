@@ -285,6 +285,18 @@ as every per-model setting does (`RenamePerModel`).
 
 ## Constraints and failure behavior
 
+A sign-in that couldn't be renewed because its proxy can't be reached is not
+a signed-out account (`netproxy.ErrProxyUnreachable`, in
+[`proxyready.go`](../../internal/netproxy/proxyready.go)): the account is
+still signed in, and signing in again without the proxy would come from
+another address, which the vendor's risk control reads as someone else. The
+failure says so — "couldn't renew its sign-in … the account is still signed
+in, and renews itself once the proxy is up — do not sign in again without the
+proxy" (`signInFailure` in
+[`google.go`](../../internal/provider/google.go)) — and the account is not
+marked lapsed for it. `TestSignInFailureSaysAProxyIsDown`,
+`TestErrProxyUnreachable`.
+
 An allowance deliberately not requested (a saved Claude account outside
 its card refresh, or allowances set to *When I ask*) can use the last
 reading with `readDeferred: true`. `AsOf` and `ReadAt` still date that
