@@ -420,6 +420,21 @@ recorded as a prediction failure (`noPrediction`).
   `TestUnroutedUnknownHoldAnsweredSooner`, `TestUnroutedSlowBodyNotCutOff`,
   `TestUnroutedMaskingNotCutOff`, `TestUnroutedSlotWaitNotCutOff`,
   `TestUnroutedMostLeavesOutMasking`, `TestMaskingModelWaitNotCutOffAtMost`.
+- A candidate whose proxy can't be reached is left out before it is tried
+  (`proxyReadyFilter` in `internal/gateway/proxyready.go`): asking it would
+  come from another address, which a vendor reads as someone else (the
+  account-risk audit, B-04), and magpie never falls back to direct. Whether
+  the proxy is up is a TCP connect to the proxy itself, held for
+  `netproxy.ProxyProbeEvery` (`netproxy.ProxyReachable`), so a proxy that is
+  up costs a connect once and not a request. The candidate's row in the
+  route's trace carries `proxyDown` (`Weighed.ProxyDown`); it is not
+  set aside — it is asked first again as soon as the proxy is back — and a
+  model whose every candidate was left out that way is answered 503 ("none
+  of `<model>`'s proxies is ready"), its outage said (`transportSaid`). A
+  provider on this computer's own network goes direct and is never left out
+  this way (`netproxy.ProxyFor`). `TestProxyDownIsNotCalled`,
+  `TestProxyGuardLeavesDirectAlone`, `TestProxyDownDoesNotRest`,
+  `TestPluginProxyDownDoesNotRest`, `TestTransportFailuresStopTheChain`.
 
 ## A route group held to chosen accounts
 

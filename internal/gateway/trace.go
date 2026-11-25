@@ -340,6 +340,11 @@ type Weighed struct {
 	// Barred: left out as the user set it not to serve the model, its
 	// own list of models leaving it out (#474)
 	Barred bool `json:"barred,omitempty"`
+	// ProxyDown: left out as the proxy its requests must go through can't
+	// be reached, so it wasn't asked at all — its request would otherwise
+	// come from another address, which the vendor reads as someone else
+	// (the account-risk audit).
+	ProxyDown bool `json:"proxyDown,omitempty"`
 	// Lacks: left out as a capabilities test answered "no" for something
 	// the request needs of the model (Provider.Caps), the tags named —
 	// unless every candidate of the plan lacked one, when none is left

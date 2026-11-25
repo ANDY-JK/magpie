@@ -2732,6 +2732,19 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		turnedAway()
 		return
 	}
+	// a candidate whose proxy can't be reached is left out before it is
+	// tried: asking it would come from another address, which a vendor
+	// reads as someone else (the account-risk audit). The Routing row
+	// says proxyDown, and no sign-in is suggested for it
+	cands, pl = proxyReadyFilter(cands, pl, from)
+	if len(cands) == 0 {
+		call.Status, call.Error = 503, "no member's proxy is ready"
+		// the model's outage is said as any other: nothing reached a vendor
+		transportSaid(call.Model, 503)
+		writeError(w, from, 503, "none of "+call.Model+"'s proxies is ready: start the proxy marked proxyDown on the Routing page; magpie never sends a request direct from another address")
+		turnedAway()
+		return
+	}
 	// the conversation stays with who answered it last, while its
 	// affinity says: what the vendor cached of it is read again. Who
 	// answered is remembered with only one to route to as well, so that a

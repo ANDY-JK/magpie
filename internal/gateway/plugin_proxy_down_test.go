@@ -80,11 +80,19 @@ func TestPluginProxyDownDoesNotRest(t *testing.T) {
 					t.Fatalf("request %d: %d %s", i, code, body)
 				}
 				r := s.trace.routes[len(s.trace.routes)-1]
-				if len(r.Tries) != 2 {
+				// the account whose proxy is down is left out before it is
+				// tried, and is not set aside either
+				if len(r.Tries) != 1 || !strings.Contains(r.Tries[0].ID, "b@fake") {
 					t.Fatalf("request %d: tries %+v", i, r.Tries)
 				}
-				if f := r.Tries[0]; f.Fail != "proxy" || f.Rest != nil || !strings.Contains(f.Error, down) {
-					t.Fatalf("request %d: a's try %+v", i, f)
+				var downLeft bool
+				for _, l := range r.Left {
+					if l.ProxyDown && l.Who == "a@fake" {
+						downLeft = true
+					}
+				}
+				if !downLeft {
+					t.Fatalf("request %d: a's row: %+v", i, r.Left)
 				}
 			}
 			restingUntil.Lock()
