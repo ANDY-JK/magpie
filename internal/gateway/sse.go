@@ -19,6 +19,12 @@ func readSSE(r io.Reader, fn func(event, data string) error) error {
 // readSSEAlive is readSSE that also calls alive, when not nil, after each
 // event and each comment: every sign that the stream is alive, a
 // keepalive (": keepalive") as much as an answer.
+//
+// A vendor that packs two events' JSON onto lines with no blank line
+// between them — one event's data lines, by the protocol's reading — has
+// fn called once per object: a client parsing a whole event's data as one
+// JSON fails on the second object ("Unexpected non-whitespace character
+// after JSON", ZCode on a group), and a translated reply lost both.
 func readSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) error {
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64<<10), 32<<20)
@@ -29,12 +35,19 @@ func readSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 			event = ""
 			return nil
 		}
-		err := fn(event, strings.Join(data, "\n"))
+		joined := strings.Join(data, "\n")
+		ev := event
 		event, data = "", nil
-		if err == nil && alive != nil {
-			alive()
+		var err error
+		for _, d := range splitJSONData(joined) {
+			if err = fn(ev, d); err != nil {
+				return err
+			}
+			if alive != nil {
+				alive()
+			}
 		}
-		return err
+		return nil
 	}
 	for sc.Scan() {
 		line := sc.Text()
@@ -57,6 +70,88 @@ func readSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 		return err
 	}
 	return sc.Err()
+}
+
+// splitJSONData is data as the objects it holds: one, when it is a single
+// JSON value or no JSON at all, and each of several when a vendor packed
+// whole objects onto one event's lines with no blank line between them.
+// Only objects ({…}) are split; a value that isn't JSON, or one whose
+// braces don't close, goes on as it came.
+func splitJSONData(data string) []string {
+	trimmed := strings.TrimSpace(data)
+	if trimmed == "" || strings.IndexByte(trimmed, '{') != 0 {
+		return []string{data}
+	}
+	var out []string
+	depth, inStr, esc := 0, false, false
+	start := -1
+	for i := 0; i < len(trimmed); i++ {
+		c := trimmed[i]
+		if depth == 0 && start < 0 && !isJSONSpace(c) && c != '{' {
+			// something after an object, and not another: not two replies
+			return []string{data}
+		}
+		switch {
+		case inStr:
+			switch {
+			case esc:
+				esc = false
+			case c == '\\':
+				esc = true
+			case c == '"':
+				inStr = false
+			}
+		case c == '"':
+			inStr = true
+		case c == '{':
+			if start < 0 {
+				start = i
+			}
+			depth++
+		case c == '}':
+			depth--
+			if depth == 0 {
+				out = append(out, trimmed[start:i+1])
+				start = -1
+				for i+1 < len(trimmed) && isJSONSpace(trimmed[i+1]) {
+					i++
+				}
+			}
+		}
+	}
+	if start >= 0 || len(out) == 0 {
+		return []string{data}
+	}
+	return out
+}
+
+// gluedLines puts a blank line between two events a vendor packed onto
+// consecutive data lines with nothing between them: by the protocol they
+// are one event's data lines, and a client reading the event's data as one
+// JSON fails on the second object. A reply relayed as it came goes through
+// it, so the client sees the two events the vendor meant.
+type gluedLines struct{ prev bool }
+
+func (g *gluedLines) write(b []byte) []byte {
+	var out []byte
+	for len(b) > 0 {
+		i := bytes.IndexByte(b, '\n')
+		var line []byte
+		if i < 0 {
+			line, b = b, nil
+		} else {
+			line, b = b[:i+1], b[i+1:]
+		}
+		trimmed := bytes.TrimRight(line, "\r\n")
+		data, isData := bytes.CutPrefix(bytes.TrimLeft(trimmed, " \t"), []byte("data:"))
+		whole := isData && json.Valid(bytes.TrimSpace(data))
+		if whole && g.prev {
+			out = append(out, '\n')
+		}
+		out = append(out, line...)
+		g.prev = whole && len(bytes.TrimSpace(trimmed)) > 0
+	}
+	return out
 }
 
 // sseWriter writes events to a client and flushes each one.

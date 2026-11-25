@@ -6546,6 +6546,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 	// client reads one event it can't parse where the protocol's error was
 	// meant (TestPassthroughStreamCutMidLine)
 	atLine := true
+	glued := &gluedLines{}
 	// pending is the line the upstream has begun but not ended: a stream
 	// read stops there on a failure, and what of it went out already is
 	// data the client's SSE parser dies on — a half event's JSON doesn't
@@ -6568,7 +6569,10 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 		i := bytes.LastIndexByte(pending, '\n')
 		var err error
 		if i >= 0 {
-			_, err = w.Write(pending[:i+1])
+			// a vendor's two events packed onto consecutive data lines
+			// are separated, or the client reads one event holding two
+			// objects (gluedLines)
+			_, err = w.Write(glued.write(pending[:i+1]))
 			pending = pending[i+1:]
 			atLine = true
 		}
