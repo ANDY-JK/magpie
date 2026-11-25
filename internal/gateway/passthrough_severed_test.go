@@ -305,3 +305,36 @@ func TestChatStreamCutAfterWholeEventKeepsIt(t *testing.T) {
 		t.Fatalf("the last whole event was dropped: %q", body)
 	}
 }
+
+// A connection lost mid-reply is a moment's failure: the error event says
+// the 502 it stands for and that the request may be retried, where the
+// protocol's error event carries no status of its own — a client that
+// judges by the text alone (ZCode, Pi) failed the turn otherwise (#2372).
+// Responses' server_error code and Gemini's own 502 stay as they were.
+func TestCutMidReplySaysItMayBeRetried(t *testing.T) {
+	for _, c := range []struct {
+		proto provider.Protocol
+		want  string
+	}{
+		{provider.Chat, "(502: you can retry your request)"},
+		{provider.Anthropic, "(502: you can retry your request)"},
+		{provider.Responses, `"code":"server_error"`},
+		{provider.Gemini, `"code":502`},
+	} {
+		got := string(streamFailure(c.proto, "UP: connection lost mid-reply (read tcp: reset)"))
+		if !strings.Contains(got, c.want) {
+			t.Errorf("%v: %q lacks %q", c.proto, got, c.want)
+		}
+		if c.proto == provider.Gemini && strings.Contains(got, "you can retry") {
+			t.Errorf("Gemini's event took the hint: %q", got)
+		}
+	}
+}
+
+// The words are not said twice when the message already says it.
+func TestCutMidReplyHintNotDoubled(t *testing.T) {
+	got := string(streamFailure(provider.Chat, "UP: connection reset by peer"))
+	if strings.Contains(got, "you can retry") {
+		t.Errorf("a message that already said it got the hint again: %q", got)
+	}
+}

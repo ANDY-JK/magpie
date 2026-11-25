@@ -125,3 +125,35 @@ func TestPluginCutShortLeavesOtherErrorsAlone(t *testing.T) {
 		t.Errorf("the contract's cut-short error is %s, want %s", got, failCut)
 	}
 }
+
+// The cut event reaches a client that judges by the text alone with what it
+// must know: that the request may be asked again. magpie acts on the cut
+// itself (asked again, nobody rests), and a client that stopped on the bare
+// words ended the turn instead (ZCode).
+func TestPluginCutShortSaysItMayBeRetried(t *testing.T) {
+	fresh(t)
+	a := &scripted{replies: []reply{{200, "text/event-stream", cutShortStream}}}
+	scriptedOn(t, "a", provider.Chat, a)
+	s := New()
+	code, body := postAs(t, s, "", `{"model":"a/m","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	if code != 200 {
+		t.Fatalf("%d %s", code, body)
+	}
+	if !strings.Contains(body, "(502: you can retry your request)") {
+		t.Fatalf("the cut event says no retry: %s", body)
+	}
+	// the event is still one the client can parse, and says the same words
+	if !strings.Contains(body, cutShortSaid) {
+		t.Errorf("the plugin's words left out: %s", body)
+	}
+	if strings.Contains(body, "cut short (502: you can retry your request) (502") {
+		t.Errorf("the hint came twice: %s", body)
+	}
+	// an event that isn't a cut is left alone
+	b := &scripted{replies: []reply{{200, "text/event-stream", chatStreamSaid("plain")}}}
+	scriptedOn(t, "b", provider.Chat, b)
+	_, body2 := postAs(t, s, "", `{"model":"b/m","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	if strings.Contains(body2, "you can retry") {
+		t.Errorf("an ordinary answer took the hint: %s", body2)
+	}
+}

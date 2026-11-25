@@ -6661,6 +6661,7 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			if thinkSigs != nil {
 				out = thinkSigs.write(out)
 			}
+			out = cutHints.write(out)
 			if _, werr := write(out); werr != nil {
 				return res.StatusCode, "", true
 			}
@@ -6832,6 +6833,11 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
 			// its own (TestPassthroughStreamEndsOnLineEnd); the half
 			// event the upstream left is dropped (#2580): a client
 			// reading it dies on its JSON before the error is reached
+			//
+			// A connection lost mid-reply is a moment's failure, not the
+			// reply's, and a client that judges by the text alone (ZCode,
+			// Pi) failed the turn on it (streamFailure says so where the
+			// protocol has no status of its own; #2372).
 			dropHalf()
 			w.Write(append(apart(), streamFailure(proto, failed)...))
 			if proto == provider.Chat && rerr != nil && rerr != io.EOF {
@@ -6865,7 +6871,16 @@ func cutMidReply(name string, err error) string {
 
 // streamFailure is an error event ending a stream in proto, as each
 // protocol's own server sends one mid-reply.
+//
+// Chat's error object and Anthropic's carry no status, and a client that
+// judges by their text alone (ZCode, Pi) failed the turn on a connection
+// lost mid-reply: there the message says the 502 it stands for and that
+// the request may be retried, as streamError does (#2372). Responses'
+// server_error code and Gemini's 502/UNAVAILABLE already say it.
 func streamFailure(proto provider.Protocol, msg string) []byte {
+	if proto == provider.Chat || proto == provider.Anthropic {
+		msg = saysPassing(http.StatusBadGateway, msg)
+	}
 	var name string
 	var v map[string]any
 	switch proto {
@@ -6891,6 +6906,57 @@ func streamFailure(proto provider.Protocol, msg string) []byte {
 	out = append(out, "data: "...)
 	out = append(out, b...)
 	return append(out, "\n\n"...)
+}
+
+// cutHints adds the retry hint to a plugin's own "the tool call, written as
+// text, was cut short" event as it is relayed (cutWords, plugins#38). The
+// cut is nobody's fault and the next answer mostly isn't one, which magpie
+// acts on by asking again; a client that judges by the text alone (ZCode)
+// failed the turn on the event instead, so the event says it may be
+// retried, as a cut magpie makes says (#2372). Only an error event's
+// message is touched, and only when it is one of those cuts.
+type cutHintFilter struct{}
+
+var cutHints cutHintFilter
+
+func (cutHintFilter) write(b []byte) []byte {
+	if !bytes.Contains(b, []byte("cut short")) && !bytes.Contains(b, []byte("can't be run")) {
+		return b
+	}
+	var out []byte
+	for _, line := range bytes.SplitAfter(b, []byte("\n")) {
+		trimmed := bytes.TrimSpace(line)
+		payload, isData := bytes.CutPrefix(trimmed, []byte("data:"))
+		if !isData {
+			out = append(out, line...)
+			continue
+		}
+		var v map[string]any
+		if json.Unmarshal(bytes.TrimSpace(payload), &v) != nil {
+			out = append(out, line...)
+			continue
+		}
+		e, ok := v["error"].(map[string]any)
+		if !ok {
+			out = append(out, line...)
+			continue
+		}
+		msg, _ := e["message"].(string)
+		if msg == "" || !cutWords.MatchString(msg) {
+			out = append(out, line...)
+			continue
+		}
+		e["message"] = saysPassing(http.StatusBadGateway, msg)
+		rebuilt, err := json.Marshal(v)
+		if err != nil {
+			out = append(out, line...)
+			continue
+		}
+		out = append(out, "data: "...)
+		out = append(out, rebuilt...)
+		out = append(out, '\n')
+	}
+	return out
 }
 
 // eventStream reports whether a reply is server-sent events. The header
