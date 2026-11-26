@@ -309,23 +309,24 @@ func sweepRelayProbes(now time.Time) {
 	if !capProbes.looping.Load() || !settings.Shared().AutoCapProbeOn() {
 		return
 	}
-	var offered int
+	var relays, due, offered int
 	for _, p := range provider.All() {
 		if !relayProbes(p) {
 			continue
 		}
+		relays++
 		for _, m := range p.Models {
 			if !needsProbing(p, m, now) {
 				continue
 			}
+			due++
 			if capProbeOffer(p.ID, m) {
 				offered++
 			}
 		}
 	}
-	if offered > 0 {
-		log.Printf("cap probe: %d model(s) of this computer's relays are due; asked from the queue", offered)
-	}
+	// once a day, whatever came of it: the one line that says the sweep ran
+	log.Printf("cap probe: the day's sweep of this computer's relays: %d relay(s), %d model(s) due, %d offered", relays, due, offered)
 }
 
 // capProbeOffer offers model of id to the background probes, and says
