@@ -7877,24 +7877,22 @@ function routingPage(part) {
   function pDraw() {
     if (!pBox || !pStage.isConnected) return;
     if (document.hidden) { pStale = true; return; }
+    // The stage is one request, not a collage: the newest one under way if
+    // there is one, else the newest finished. Every earlier version took
+    // the flying requests' tries and topped them up from older requests,
+    // so one picture held tries from several turns — and named a provider
+    // "answering" in one turn and "done" in another at once.
     const recent = [...routes.values()].sort((a, b) => b.id - a.id);
-    const flying = recent.filter((r) => pPlays.has(r.id));
+    const r = recent.find((x) => pPlays.has(x.id)) || recent[0];
     const ags = [], dst = new Map(); // seat key → { name, sub, how }
-    for (const r of flying) {
+    if (r) {
       if (!ags.includes(r.agent)) ags.push(r.agent);
-      for (const tr of r.tries) { const s = pSeat(r, tr); if (!dst.has(s.key)) dst.set(s.key, s); }
-    }
-    for (const r of recent) {
-      if (ags.length < P_SIDE && !ags.includes(r.agent)) ags.push(r.agent);
-      const tr = r.tries[r.tries.length - 1];
-      if (tr) { const s = pSeat(r, tr); if (!dst.has(s.key) && dst.size < P_SIDE) dst.set(s.key, s); }
-    }
-    // each provider on the stage names the account its latest try went
-    // to, and says how that went
-    for (const r of recent) {
-      for (const x of r.tries.slice().reverse()) {
-        const s = pSeat(r, x), d = dst.get(s.key);
-        if (d && !d.how) { d.how = !x.done ? "wait" : tryOk(x) ? "ok" : "bad"; d.sub = s.sub; }
+      for (const tr of r.tries) {
+        const s = pSeat(r, tr), had = dst.get(s.key);
+        const how = !tr.done ? "wait" : tryOk(tr) ? "ok" : "bad";
+        // a seat asked more than once in this turn keeps its first name but
+        // the last state it reached
+        if (!had || how !== "wait") dst.set(s.key, { ...s, how });
       }
     }
     pAg = pPlace(pAg, ags.slice(0, P_SIDE));

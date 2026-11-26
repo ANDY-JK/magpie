@@ -7,6 +7,8 @@ with no binding generator and no bundler. `magpie web` serves the same page
 to a browser for a machine with no desktop. Package `internal/gui` hosts all
 three.
 
+The tray panel's Routing tab draws one request on its stage: the newest one under way, otherwise the newest finished. Its left is that request's agent and its right the seats that request actually tried, in order; a seat asked twice keeps the last state it reached. An earlier drawing mixed the tries of every in-flight request and topped them up from older ones, so one picture named a provider both answering and done (`internal/gui/assets/plugins/routing/client.js`, `pDraw`).
+
 ## Responsibilities and sources of truth
 
 | Part | Responsibility | Source |
