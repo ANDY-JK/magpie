@@ -42,8 +42,10 @@ import (
 )
 
 const (
-	// capProbeStale is how old settled letters may get before the model is
-	// asked again: seven days.
+	// capProbeStale is the age at which letters from before the ladder are
+	// asked again: seven days. A record written then has no interval of its
+	// own and reads as this — not as zero, which would ask every settled
+	// model at once on the first start after the upgrade.
 	capProbeStale = 7 * 24 * time.Hour
 	// capProbeAtOnce is how many probes may be under way at the same time.
 	capProbeAtOnce = 2
@@ -61,6 +63,37 @@ const (
 	capProbeWait = 2 * time.Minute
 )
 
+// capProbeLadder is how long a model that keeps its letters is left alone
+// before it is asked again: a day, then three, then a week, then a
+// fortnight. A relay that answers the same way each time is asked less and
+// less; one that fails drops to the bottom of the ladder.
+var capProbeLadder = []time.Duration{
+	24 * time.Hour,
+	3 * 24 * time.Hour,
+	7 * 24 * time.Hour,
+	15 * 24 * time.Hour,
+}
+
+// capProbeEvery is how long after r's last success the model is asked
+// again: its own interval up the ladder, the oldest rung at the top, and
+// capProbeStale for a record from before the ladder had one (its interval
+// reads zero, and zero would mean "now").
+func capProbeEvery(r capProbeRecord) time.Duration {
+	if r.Interval <= 0 {
+		return capProbeStale
+	}
+	return r.Interval
+}
+
+// capProbeRung is how long a model with streak successes in a row is left
+// alone: the ladder's rung, the last one at the top.
+func capProbeRung(streak int) time.Duration {
+	if streak < 1 {
+		return capProbeLadder[0]
+	}
+	return capProbeLadder[min(streak, len(capProbeLadder))-1]
+}
+
 // capProbeBackoff is how long after the n-th failed attempt (the first an
 // hour, then six of them, then a day) the next may go.
 func capProbeBackoff(fails int) time.Duration {
@@ -77,15 +110,17 @@ func capProbeBackoff(fails int) time.Duration {
 type capProbeKey struct{ id, model string }
 
 // capProbeRecord is what one model's last probe made, kept in caps.json
-// beside providers.json so the seven days and the backoff survive a
-// restart: when it was asked, what came of it, and — a failure — how many
-// it has failed in a row and when the next may go.
+// beside providers.json so the ladder and the backoff survive a restart:
+// when it was asked, what came of it, how long it is left alone, and — a
+// failure — how many it has failed in a row and when the next may go.
 type capProbeRecord struct {
-	At    time.Time `json:"at,omitzero"`
-	OK    bool      `json:"ok"`
-	Said  string    `json:"said,omitempty"`
-	Fails int       `json:"fails,omitempty"`
-	Next  time.Time `json:"next,omitzero"`
+	At       time.Time     `json:"at,omitzero"`
+	OK       bool          `json:"ok"`
+	Said     string        `json:"said,omitempty"`
+	Fails    int           `json:"fails,omitempty"`
+	Next     time.Time     `json:"next,omitzero"`
+	Streak   int           `json:"streak,omitempty"`
+	Interval time.Duration `json:"interval,omitzero"`
 }
 
 // savedCapProbes is caps.json's shape: the records, and the day's probe
@@ -234,7 +269,7 @@ func capProbeDueNow(r capProbeRecord, has bool, now time.Time) bool {
 		return true
 	}
 	if r.OK {
-		return now.Sub(r.At) >= capProbeStale
+		return now.Sub(r.At) >= capProbeEvery(r)
 	}
 	return !now.Before(r.Next) && !capProbeSameDay(r.At, now)
 }
@@ -247,30 +282,71 @@ func capProbeSameDay(at, now time.Time) bool {
 
 // needsProbing says a pool routed by score saw model of p without the
 // letters it would weigh: none these probes settled yet, or settled longer
-// ago than they re-ask for (capProbeStale). The candidate is held out or
-// scored half for it — the probe asks what the plan missed.
+// ago than their own interval on the ladder (capProbeEvery). The candidate
+// is held out or scored half for it — the probe asks what the plan missed.
 func needsProbing(p provider.Provider, model string, now time.Time) bool {
 	r, ok := capProbeRecordOf(p.ID, model)
 	return capProbeDueNow(r, ok, now)
 }
 
-// capProbeOffer offers model of id to the background probes. Only a place
-// in the queue is taken — one for the same model waits already, a full
-// queue takes none, and a process with no probe loop or AutoCapProbe off
-// takes none at all. The next plan that lacks the model offers it again.
-func capProbeOffer(id, model string) {
+// relayProbes is whether p is a relay this computer added itself — a
+// custom provider, no preset's, no signed-in account's, no plugin's — and
+// has a key and models to ask. Those are the ones swept daily: a
+// subscription's or a preset's models are asked where score routing needs
+// them, not on a timer, so no vendor's terms or plan is probed unasked.
+func relayProbes(p provider.Provider) bool {
+	if p.Preset != "" || p.Account != nil || p.IsPlugin() || p.Off {
+		return false
+	}
+	return (p.Key != "" || len(p.Keys) > 0) && len(p.Models) > 0
+}
+
+// sweepRelayProbes offers every model of every relay whose letters are due,
+// once a day: the day's first turn of the probe loop. A model asked today
+// is not offered again (capProbeDueNow), so the sweep costs one walk of
+// the providers a day.
+func sweepRelayProbes(now time.Time) {
 	if !capProbes.looping.Load() || !settings.Shared().AutoCapProbeOn() {
 		return
+	}
+	var offered int
+	for _, p := range provider.All() {
+		if !relayProbes(p) {
+			continue
+		}
+		for _, m := range p.Models {
+			if !needsProbing(p, m, now) {
+				continue
+			}
+			if capProbeOffer(p.ID, m) {
+				offered++
+			}
+		}
+	}
+	if offered > 0 {
+		log.Printf("cap probe: %d model(s) of this computer's relays are due; asked from the queue", offered)
+	}
+}
+
+// capProbeOffer offers model of id to the background probes, and says
+// whether a place in the queue was taken — one for the same model waits
+// already, a full queue takes none, and a process with no probe loop or
+// AutoCapProbe off takes none at all. The next plan that lacks the model
+// offers it again.
+func capProbeOffer(id, model string) bool {
+	if !capProbes.looping.Load() || !settings.Shared().AutoCapProbeOn() {
+		return false
 	}
 	k := capProbeKey{id, model}
 	capProbes.Lock()
 	defer capProbes.Unlock()
 	if capProbes.queued[k] || len(capProbes.wait) >= capProbeQueueMost {
-		return
+		return false
 	}
 	capProbes.queued[k] = true
 	capProbes.wait = append(capProbes.wait, k)
 	wakeCapProbe()
+	return true
 }
 
 // resetCapProbes empties the queue, the records and the budget's counts: a
@@ -295,13 +371,22 @@ func resetCapProbes() {
 // the next plan that lacks the model offers it again; one whose ten
 // minutes or day are spent waits where it is.
 func capProbesDue(ctx context.Context, asks *sync.WaitGroup, now time.Time) (next time.Time) {
-	capProbes.Lock()
-	defer capProbes.Unlock()
 	if !settings.Shared().AutoCapProbeOn() {
 		return next
 	}
-	if day := now.Format("2006-01-02"); capProbes.day != day {
-		capProbes.day, capProbes.dayN, capProbes.daySaid = day, 0, false
+	// the day's first turn sweeps this computer's relays (sweepRelayProbes),
+	// before the lock: it walks the providers. A model asked today is not
+	// offered again, so this costs one walk a day.
+	capProbes.Lock()
+	rolled := capProbes.day != now.Format("2006-01-02")
+	capProbes.Unlock()
+	if rolled {
+		sweepRelayProbes(now)
+	}
+	capProbes.Lock()
+	defer capProbes.Unlock()
+	if rolled {
+		capProbes.day, capProbes.dayN, capProbes.daySaid = now.Format("2006-01-02"), 0, false
 		capProbes.dirty = true
 	}
 	capProbes.tenMin = slices.DeleteFunc(capProbes.tenMin, func(t time.Time) bool { return now.Sub(t) >= 10*time.Minute })
@@ -451,14 +536,22 @@ func capCapsOf(said map[string]string) provider.ModelCaps {
 // turn.
 func capProbesDone(k capProbeKey, ok bool, said string) {
 	now := time.Now()
+	capProbes.Lock()
+	was := capProbes.recs[k]
+	capProbes.Unlock()
 	r := capProbeRecord{At: now, OK: ok, Said: said}
 	if ok {
-		log.Printf("cap probe: %s/%s settled %s", k.id, k.model, said)
+		// a model that keeps its letters is asked less and less often: a
+		// day, then three, then a week, then a fortnight (capProbeLadder)
+		r.Streak = was.Streak + 1
+		r.Interval = capProbeRung(r.Streak)
+		log.Printf("cap probe: %s/%s settled %s; asked again in %s", k.id, k.model, said, r.Interval)
 	} else {
-		capProbes.Lock()
-		r.Fails = capProbes.recs[k].Fails + 1
+		// a failure drops it back to the bottom of the ladder, and its own
+		// backoff on top of that
+		r.Fails = was.Fails + 1
 		r.Next = now.Add(capProbeBackoff(r.Fails))
-		capProbes.Unlock()
+		r.Interval = capProbeLadder[0]
 		log.Printf("cap probe: %s/%s failed: %s; asked again in %s", k.id, k.model, said, capProbeBackoff(r.Fails))
 	}
 	capProbes.Lock()
