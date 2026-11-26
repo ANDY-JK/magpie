@@ -36,5 +36,8 @@ magpie.strings({
     "Copy model IDs": "复制模型 ID",
     "Model IDs": "模型 ID",
     "Parsing steps": "解析步骤",
+    "Model checks": "模型体检",
+    "{n} models": "{n} 个模型",
+    "checked every {n} day(s)": "每 {n} 天检查一次",
   },
 });

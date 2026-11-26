@@ -32,6 +32,8 @@ magpie.plugin("doctor", (ctx) => {
   <div class="row-head"><span class="label" id="drFailHead"></span><span class="grow"></span><span class="dr-count" id="drFailCount"></span></div>
   <div class="list" id="drFails"></div>
   <p class="hint dr-none" id="drNoFails" hidden></p>
+  <div class="row-head" id="drProbeHeadRow" hidden><span class="label" id="drProbeHead"></span><span class="grow"></span><span class="dr-count" id="drProbeCount"></span></div>
+  <div class="list" id="drProbe"></div>
   <p class="hint dr-note" id="drNote"></p>
   <div class="row-head" id="drModelsHeadRow" hidden><span class="label" id="drModelsHead"></span><span class="grow"></span><button class="text action" id="drCopySteps" type="button" hidden></button></div>
   <div class="list" id="drModels"></div>
@@ -46,6 +48,7 @@ magpie.plugin("doctor", (ctx) => {
       main.querySelector("#drTryAll").textContent = t("Try all");
       main.querySelector("#drIdleHead").textContent = t("Not in use");
       main.querySelector("#drFailHead").textContent = t("Failed lately");
+      main.querySelector("#drProbeHead").textContent = t("Model checks");
       main.querySelector("#drNoRests").textContent = t("Nothing is resting now.");
       main.querySelector("#drNoFails").textContent = t("Nothing failed lately.");
       main.querySelector("#drNote").textContent = t("Resting is magpie passing a key or account over until its time. Try now asks it again at once; refused again, it rests again.");
@@ -165,6 +168,10 @@ magpie.plugin("doctor", (ctx) => {
     const rest = providers.flatMap(restLines);
     const idle = idleLines(providers);
     const fails = failsOf(rows);
+    const probes = providers.flatMap((p) => {
+      if (!p.capProbe?.models) return [];
+      return Object.entries(p.capProbe.models).map(([model, at]) => ({ p, model, at }));
+    }).sort((a, b) => new Date(b.at.at || 0) - new Date(a.at.at || 0));
     const on = providers.filter((p) => !p.off);
     page.querySelector("#drCards").replaceChildren(
       card(on.length, t("providers")),
@@ -177,6 +184,23 @@ magpie.plugin("doctor", (ctx) => {
     page.querySelector("#drFailCount").textContent = rows.length ? t("{n} requests", { n: rows.length }) : "";
     page.querySelector("#drIdleHeadRow").hidden = !idle.length;
     page.querySelector("#drIdle").hidden = !idle.length;
+    page.querySelector("#drProbeHeadRow").hidden = !probes.length;
+    page.querySelector("#drProbeCount").textContent = probes.length ? t("{n} models", { n: probes.length }) : "";
+    const probeList = page.querySelector("#drProbe");
+    probeList.replaceChildren();
+    for (const x of probes) {
+      const row = el("div", "row dr-rest" + (x.at.ok ? "" : " bad"));
+      const who = el("div", "who");
+      who.append(el("div", "name", x.p.name + " · " + x.model));
+      who.append(el("div", "sub", x.at.ok ? (x.at.said || t("settled")) : (x.at.said || t("failed"))));
+      const when = el("div", "dr-when", x.at.at ? new Date(x.at.at).toLocaleString(intlLang()) : "");
+      if (x.at.interval) {
+        const days = Math.round(x.at.interval / 86400000);
+        when.append(el("div", "hint", t("checked every {n} day(s)", { n: days })));
+      }
+      row.append(who, when);
+      probeList.append(row);
+    }
     const none = page.querySelector("#drNoRests"), noFail = page.querySelector("#drNoFails");
     none.hidden = !!rest.length;
     noFail.hidden = !!fails.length;

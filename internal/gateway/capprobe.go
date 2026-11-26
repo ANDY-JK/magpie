@@ -620,9 +620,11 @@ type CapProbeState struct {
 // CapProbeAt is one model's last probe: when it was asked, whether it
 // settled letters, and what they say.
 type CapProbeAt struct {
-	At   time.Time `json:"at,omitzero"`
-	OK   bool      `json:"ok"`
-	Said string    `json:"said,omitempty"`
+	At       time.Time     `json:"at,omitzero"`
+	OK       bool          `json:"ok"`
+	Said     string        `json:"said,omitempty"`
+	Streak   int           `json:"streak,omitempty"`
+	Interval time.Duration `json:"interval,omitzero"`
 }
 
 // CapProbeOf is the state above for id.
@@ -642,7 +644,7 @@ func CapProbeOf(id string) CapProbeState {
 		if out.Models == nil {
 			out.Models = map[string]CapProbeAt{}
 		}
-		out.Models[k.model] = CapProbeAt{At: r.At, OK: r.OK, Said: r.Said}
+		out.Models[k.model] = CapProbeAt{At: r.At, OK: r.OK, Said: r.Said, Streak: r.Streak, Interval: r.Interval}
 	}
 	return out
 }
