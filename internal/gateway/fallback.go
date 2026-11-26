@@ -1522,6 +1522,20 @@ var unservedWords = provider.ModelUnserved
 // ZCode as "turn execution failed ... retryable=false").
 var modalityRefused = regexp.MustCompile(`(?i)unsupported input or output modalit|require[sd]? .{0,40}modalit`)
 
+// messageCapRefused is a member's own cap on the messages (or items) one
+// request may hold, counted not tokens: Capy's 400 "messages 最多 200 条".
+// The conversation is no fault of that member's, and the next member counts
+// its own, so the request fails over rather than ending the turn. Not a
+// conversation too long for the model's window (overflowed), which is as
+// long at the next and is the agent's to compact.
+var messageCapRefused = regexp.MustCompile(`(?i)messages?.{0,24}(最多|at most|maximum|max\.?)|最多\s*\d+\s*条`)
+
+// fundingWords say an account's own pot of money is spent: scnet's 433 "The
+// team's funding limit has reached the maximum". Another account of the
+// provider, or another member, may still be paid for; the account rests out
+// of credit, as a spent balance does.
+var fundingWords = regexp.MustCompile(`(?i)funding limit|budget (limit|exceeded|exhausted)|spending (limit|cap) (reached|exceeded)|经费.{0,8}(上限|用完|耗尽)|额度.{0,6}(用完|耗尽|超)`)
+
 // vendorSideError is a relay's own "our side failed, try again", with the
 // vendor's name in it: Coarena's sentence under a 200 in a group's reply.
 var vendorSideError = regexp.MustCompile(`(?i)something went wrong on .{1,80}?side`)
@@ -1807,7 +1821,10 @@ func retryable(status int, body []byte) bool {
 			reasoningBackRefused(body) ||
 			// the model can't take what the request asks for, its own
 			// modalities or the request's: another member may
-			modalityRefused.Match(body)
+			modalityRefused.Match(body) ||
+			// the member's own cap on the messages one request holds counts
+			// its own (Capy's 200): another member may take the conversation
+			messageCapRefused.Match(body)
 	}
 	return false
 }

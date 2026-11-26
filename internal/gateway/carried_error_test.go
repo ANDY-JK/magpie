@@ -235,3 +235,22 @@ func TestModalityRefusalFailsOver(t *testing.T) {
 		t.Error("a malformed request became retryable")
 	}
 }
+
+// A member's own cap on the messages one request holds counts its own: the
+// conversation is no fault of that member's, and the next member counts its
+// own. Capy answered 400 "messages 最多 200 条" and the turn ended there.
+func TestMessageCapRefusedFailsOver(t *testing.T) {
+	body := []byte("Capy: messages 最多 200 条")
+	if !retryable(http.StatusBadRequest, body) {
+		t.Error("a member's message cap is not retryable: the next member is never asked")
+	}
+	// scnet's pot of money is the account's, not the request's: it rests
+	// out of credit, and the next is asked
+	fund := []byte("超算互联网: The team's funding limit has reached the maximum")
+	if got := failure(http.StatusBadGateway, fund); got != failCredit {
+		t.Errorf("failure = %q, want %q", got, failCredit)
+	}
+	if !retryable(http.StatusBadGateway, fund) {
+		t.Error("a funding limit is not retryable: the next member is never asked")
+	}
+}

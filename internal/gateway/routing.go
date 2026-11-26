@@ -578,6 +578,12 @@ func failure(status int, body []byte) string {
 		// answer mostly isn't one — so the request is asked again, and
 		// nobody rests (#2873)
 		return failCut
+	case fundingWords.Match(body):
+		// an account's own pot of money is spent (scnet's 433 "The team's
+		// funding limit has reached the maximum"): another account of the
+		// provider may still be paid for, so the account rests out of
+		// credit and the next key, account or member is asked
+		return failCredit
 	case restrictedSaid(status, body):
 		return failRestricted
 	case overflowed(status, body):
