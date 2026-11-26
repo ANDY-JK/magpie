@@ -962,6 +962,37 @@ func thinkingEffort(body []byte) []byte {
 	return withFields(body, map[string]any{"reasoning_effort": effort, "thinking": v.Thinking})
 }
 
+// oneEffortField is a Chat body with effort named once: reasoning_effort,
+// the level magpie and every Chat API read it by. A client that also sends
+// reasoning.effort (a vendor's own shape, which ZCode copies from the model
+// it last used) had both sent upstream, and AMD's answers 400 "Cannot
+// specify both reasoning_effort and reasoning.effort. Use one or the
+// other" — in a routing group, the whole turn failed there. The value from
+// reasoning_effort wins; only the duplicate is dropped, everything else in
+// reasoning is kept. A body that names no reasoning_effort, or has no
+// reasoning object, goes as it came.
+func oneEffortField(body []byte) []byte {
+	if !bytes.Contains(body, []byte(`"reasoning_effort"`)) || !bytes.Contains(body, []byte(`"reasoning"`)) {
+		return body
+	}
+	var v struct {
+		Reasoning       map[string]json.RawMessage `json:"reasoning"`
+		ReasoningEffort json.RawMessage            `json:"reasoning_effort"`
+	}
+	if decodeJSON(body, &v) != nil || v.Reasoning == nil || len(v.ReasoningEffort) == 0 {
+		return body
+	}
+	if _, ok := v.Reasoning["effort"]; !ok {
+		return body
+	}
+	delete(v.Reasoning, "effort")
+	fields := map[string]any{"reasoning": v.Reasoning}
+	if len(v.Reasoning) == 0 {
+		fields["reasoning"] = nil
+	}
+	return withFields(body, fields)
+}
+
 // thinkingConfigField is Gemini's thinking_config as unfit remembers a
 // provider that refused it.
 const thinkingConfigField = "thinking_config"
