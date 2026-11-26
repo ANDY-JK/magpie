@@ -1374,6 +1374,7 @@ func (s *Server) restAfter(c candidate, status int, header http.Header, body []b
 // limit's minute to half hour, a proxy the user must start (no time set),
 // a content filter and the request's own cut (By "off") are not.
 func (s *Server) restAfterMarked(c candidate, status int, header http.Header, body []byte, sharedPool bool) Rest {
+	noteSaidLimit(c, status, body)
 	r := s.restAfterFailure(c, status, header, body, sharedPool)
 	noteHardRest(r, time.Now())
 	return r
