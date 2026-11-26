@@ -31,6 +31,25 @@ and when a quota runs out, it quietly moves on to your next account.
 
 <br>
 
+## This repository is a fork
+
+- **Upstream:** [yetone/magpie](https://github.com/yetone/magpie) (MIT). magpie itself, its releases and its documentation live there; this repository is a branch of it, not the official build.
+- **This repository:** [ANDY-JK/magpie](https://github.com/ANDY-JK/magpie) — work on top of upstream's `main`, committed under the name 唯心.
+
+**What this fork adds** (by theme; each line is a run of commits, not a file list):
+
+- **Score routing** — a strategy that weighs five things about a seat: health, first-token latency, throughput, allowance left, and what the model can do. It has its own switches and weights; a swapped seat counts toward fidelity and stability, and a demoted one comes back after its cooldown.
+- **Automatic capability probes** — every model of a relay (a custom provider with its own key: no preset's, no signed-in account's, no plugin's) is asked, in the background, whether it can call a tool, read a picture and stream. The answers are kept on the provider, weighed by Score, and used to hold a member out of a request that needs what it lacks; the interval grows as the model holds (a day → 3 → 7 → 15), and a failure drops it back.
+- **Failure classification and failover** — the bulk of this fork's gateway work. A vendor's error carried under a 200, its own "something went wrong on our side", a request turned away over its modalities, a member's cap on the number of messages, a team's funding limit, two SSE events packed onto one line, a stream cut mid-reply: each is read for what it is, failed over to the next member where one may serve it, and told to the client as retryable where a status can no longer be sent.
+- **A proxy that is down is excluded before the request** — a candidate whose proxy can't be reached is not tried at all (asking it would come from another address, which a vendor reads as someone else); a model with no candidate left answers 503 saying so.
+- **Usage and limits** — batched appends and a rotation of `usage.jsonl` that keeps what readers use, a per-provider cap on requests a day, balance and allowance reads.
+- **GUI** — the Score pick on the Routing page, a routing group's card that names the members nothing serves, and the Doctor page's *Model checks* (each relay model's letters, when it was last asked, and the interval it is on).
+- **Plugins** — `contrib/magpie-plugin-codar`, kept here with the `/v1` fix it needs.
+
+**Working with upstream:** `git remote add upstream https://github.com/yetone/magpie.git`, then `git fetch upstream && git rebase upstream/main`. Conflicts land mostly in `internal/gateway` and `internal/gui`, where this fork's work is densest.
+
+**Licence:** upstream's MIT, see [LICENSE](LICENSE).
+
 ## Is magpie for you?
 
 Each agent keeps its model in its own file, in its own format, with its own keys and base URLs. A subscription you pay for works in one agent and nowhere else. magpie puts all of that behind one app and one local gateway:
