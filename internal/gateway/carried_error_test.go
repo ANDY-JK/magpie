@@ -217,3 +217,21 @@ func TestVendorSideErrorCarriedInA200(t *testing.T) {
 		t.Errorf("an answer's status became %d", got)
 	}
 }
+
+// A vendor that turns a request away over its modalities fails over: the
+// model can't serve it, another member of the group may. Numes answered
+// zcode's group/never-stuck 400 "request requires unsupported input or
+// output modalities", and the turn ended there instead.
+func TestModalityRefusalFailsOver(t *testing.T) {
+	body := []byte("Numes: request requires unsupported input or output modalities; change the input or requested output modalities")
+	if !retryable(http.StatusBadRequest, body) {
+		t.Error("a request turned away over its modalities is not retryable: the next member is never asked")
+	}
+	if got := failure(http.StatusBadRequest, body); got != failOther {
+		t.Errorf("failure = %q, want %q", got, failOther)
+	}
+	// a plain bad request is not
+	if retryable(http.StatusBadRequest, []byte("invalid json in messages")) {
+		t.Error("a malformed request became retryable")
+	}
+}

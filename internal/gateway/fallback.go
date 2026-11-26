@@ -1514,6 +1514,14 @@ func quotaSaid(msg string) bool {
 // mark the account's sign-in either.
 var unservedWords = provider.ModelUnserved
 
+// modalityRefused is a vendor turning a request away over the input or
+// output modalities it asks for: Numes' 400 "request requires unsupported
+// input or output modalities; change the input or requested output
+// modalities". The model can't serve that request and another member of
+// the group may, so it fails over rather than ending the turn (it reached
+// ZCode as "turn execution failed ... retryable=false").
+var modalityRefused = regexp.MustCompile(`(?i)unsupported input or output modalit|require[sd]? .{0,40}modalit`)
+
 // vendorSideError is a relay's own "our side failed, try again", with the
 // vendor's name in it: Coarena's sentence under a 200 in a group's reply.
 var vendorSideError = regexp.MustCompile(`(?i)something went wrong on .{1,80}?side`)
@@ -1796,7 +1804,10 @@ func retryable(status int, body []byte) bool {
 			upstreamFailedWords.Match(body) ||
 			// a model's demand for an earlier turn's reasoning (EDwinpzy):
 			// another member's model may not make it
-			reasoningBackRefused(body)
+			reasoningBackRefused(body) ||
+			// the model can't take what the request asks for, its own
+			// modalities or the request's: another member may
+			modalityRefused.Match(body)
 	}
 	return false
 }
