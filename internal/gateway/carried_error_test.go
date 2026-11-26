@@ -254,3 +254,13 @@ func TestMessageCapRefusedFailsOver(t *testing.T) {
 		t.Error("a funding limit is not retryable: the next member is never asked")
 	}
 }
+
+// A vendor that takes only text content says so in its own words:
+// TeleAgent's "messages.content.type 参数非法，取值范围 ['text']" when the
+// request carried a picture. That is the model turning the image away.
+func TestTextOnlyContentTypeRefusalIsAnImageRefusal(t *testing.T) {
+	body := []byte("TeleAgent: messages.content.type 参数非法，取值范围 ['text']")
+	if !imageRefused(http.StatusBadRequest, body) {
+		t.Fatal("a text-only content refusal is not read as one")
+	}
+}
