@@ -34,7 +34,7 @@ func init() {
 			for _, l := range kiroLogins() {
 				// with a key, the built-in used nothing else: the accounts
 				// go along off, the key alone in use
-				m := Moving{User: l.User, First: l.Active && key == "", On: l.On && key == "", Lapsed: l.Lapsed != "", Plan: l.Plan}
+				m := Moving{User: l.User, Order: l.Order, First: l.Active && key == "", On: l.On && key == "", Lapsed: l.Lapsed != "", Plan: l.Plan}
 				if l.Home == "" {
 					m.Own = true
 					m.Auth = map[string]any{"type": "oauth", "source": "kiro", "access": "", "refresh": "", "expires": 0, "accountId": l.User}

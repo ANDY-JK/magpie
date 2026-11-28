@@ -26,7 +26,7 @@ func fakeMover(t *testing.T) {
 		out: func() ([]Moving, error) {
 			var out []Moving
 			for _, l := range sideLogins("fakeco", "", func(l savedLogin) bool { return fakeToken(l) != "" }) {
-				out = append(out, Moving{User: l.User, First: l.Active, On: l.On, Lapsed: l.saved.Lapsed != "", Plan: l.Plan, Auth: map[string]any{
+				out = append(out, Moving{User: l.User, Order: l.saved.Order, First: l.Active, On: l.On, Lapsed: l.saved.Lapsed != "", Plan: l.Plan, Auth: map[string]any{
 					"type": "oauth", "refresh": fakeToken(l.saved), "access": "a", "expires": 9e15, "accountId": l.User,
 				}})
 			}

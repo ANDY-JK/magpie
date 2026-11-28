@@ -46,6 +46,7 @@ import (
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/plugin"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/update"
 )
@@ -234,7 +235,11 @@ type Moving struct {
 	User string
 	// ID is the vendor's id of the account, where the built-in kept one
 	// (WorkBuddy's uid).
-	ID        string
+	ID string
+	// Order is the user-arranged routing order the built-in kept
+	// (savedLogin.Order): it goes along, so a moved account isn't dropped
+	// back to name order (D4).
+	Order     int
 	First, On bool
 	// Lapsed is an account the vendor already refused: it goes along, but
 	// isn't tried.
@@ -359,7 +364,17 @@ func MoveCandidates() []MoveCandidate {
 		if m, ok := MigrationOf(id); ok && m.State == MoveRemoved {
 			continue
 		}
-		if accts, err := mv.out(); err == nil && len(accts) > 0 {
+		accts, err := mv.out()
+		if err != nil {
+			// the accounts' read failed: unknown, not none (a token file
+			// unreadable for a moment, Kiro's), so the built-in stays on
+			// the page with why, its Move to hand, and the next run asks
+			// the read again
+			log.Printf("reading %s's accounts for its move: %s", id, err)
+			out = append(out, MoveCandidate{ID: id, Name: nameOf(id), Package: mv.pkg, Error: err.Error()})
+			continue
+		}
+		if len(accts) > 0 {
 			c := MoveCandidate{ID: id, Name: nameOf(id), Package: mv.pkg, Accounts: len(accts)}
 			if m, ok := MigrationOf(id); ok && m.State == MoveFailed {
 				c.Error, c.Why = m.Err, m.Why
@@ -406,9 +421,11 @@ func readMigrationsFile() map[string]Migration {
 	return m
 }
 
+// parseMigrations reads a sealed or a plain generation alike (seal.Plain,
+// the last good reader): the file holds the built-in's whole sign-ins.
 func parseMigrations(b []byte) (map[string]Migration, error) {
 	var m map[string]Migration
-	err := json.Unmarshal(b, &m)
+	err := json.Unmarshal(seal.Plain(b), &m)
 	return m, err
 }
 
@@ -484,7 +501,18 @@ func setMigration(id string, f func(m *Migration)) error {
 	if err := lastgood.Keep(migrationsPath(), validMigrations, 0o600); err != nil {
 		return err
 	}
-	return writePrivate(migrationsPath(), append(b, '\n'))
+	// the backup holds the built-in's whole sign-ins (savedLogin.Auth,
+	// Kiro's key, a plugin's auth before the move), so it is sealed for
+	// the user as logins.json is: a copy another account of the machine
+	// reads is unknown. A seal that fails is not a write failure: the
+	// generation goes plain, at the file's permissions, as logins.json's
+	plain := append(b, '\n')
+	sealed, err := seal.Seal(plain)
+	if err != nil {
+		sealFellBack("migrations.json", err)
+		sealed = plain
+	}
+	return writePrivate(migrationsPath(), sealed)
 }
 
 // lockMoves keeps two magpies (the app and a CLI, a dev build beside a
@@ -781,7 +809,7 @@ func keepOrder(pp plugin.Provider, accts []Moving, moved []movedAccount) error {
 			continue
 		}
 		ls = slices.DeleteFunc(ls, func(l savedLogin) bool { return l.Agent == agent && l.Home == ma.Key })
-		l := savedLogin{Agent: agent, User: a.User, Plan: a.Plan, Home: ma.Key, On: a.On || a.First, First: ma.Key == first, Seen: time.Now().UTC().Truncate(time.Second)}
+		l := savedLogin{Agent: agent, User: a.User, Plan: a.Plan, Order: a.Order, Home: ma.Key, On: a.On || a.First, First: ma.Key == first, Seen: time.Now().UTC().Truncate(time.Second)}
 		if a.Lapsed {
 			l.Lapsed = lapsedText(pp, a.User)
 		}
@@ -1021,7 +1049,16 @@ func MoveRetiring(ctx context.Context) map[string]error {
 		case ok && m.State == MoveFailed && !retryDue(id, m.At):
 			continue
 		}
-		if accts, err := movers[id].out(); err != nil || len(accts) == 0 {
+		accts, err := movers[id].out()
+		if err != nil {
+			// the accounts' read failed: unknown, not none — a retired
+			// built-in's would be gone from every page for good. Said in
+			// the run's log, and returned, so the next run asks again
+			log.Printf("reading %s's accounts for its move: %s", id, err)
+			out[id] = err
+			continue
+		}
+		if len(accts) == 0 {
 			continue
 		}
 		out[id] = Move(ctx, id)

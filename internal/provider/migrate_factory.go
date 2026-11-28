@@ -27,7 +27,7 @@ func init() {
 					// an API key (fk-…) is the plugin's api account, as its
 					// own "Factory API key" sign-in saves one: an oauth one
 					// would be renewed with no refresh token and lapse
-					out = append(out, Moving{User: l.User, First: l.Active, On: l.On, Lapsed: l.Lapsed != "", Plan: l.Plan, Auth: map[string]any{
+					out = append(out, Moving{User: l.User, Order: l.Order, First: l.Active, On: l.On, Lapsed: l.Lapsed != "", Plan: l.Plan, Auth: map[string]any{
 						"type": "api",
 						"key":  c.Access,
 						"metadata": map[string]any{
@@ -39,7 +39,7 @@ func init() {
 					}})
 					continue
 				}
-				out = append(out, Moving{User: l.User, First: l.Active, On: l.On, Lapsed: l.Lapsed != "", Plan: l.Plan, Auth: map[string]any{
+				out = append(out, Moving{User: l.User, Order: l.Order, First: l.Active, On: l.On, Lapsed: l.Lapsed != "", Plan: l.Plan, Auth: map[string]any{
 					"type":                 "oauth",
 					"access":               c.Access,
 					"refresh":              c.Refresh,

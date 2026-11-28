@@ -37,7 +37,7 @@ func qoderMover(id string) *mover {
 				if !ok {
 					continue
 				}
-				out = append(out, Moving{User: l.User, First: l.Active, On: l.On, Lapsed: l.Lapsed != "", Plan: l.Plan, Auth: map[string]any{
+				out = append(out, Moving{User: l.User, Order: l.Order, First: l.Active, On: l.On, Lapsed: l.Lapsed != "", Plan: l.Plan, Auth: map[string]any{
 					"type":          "oauth",
 					"access":        c.Token,
 					"refresh":       c.RefreshToken,

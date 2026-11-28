@@ -47,6 +47,10 @@ type Login struct {
 	Seen   time.Time `json:"seen"`
 	Active bool      `json:"active"` // the agent is signed in to this one now
 	On     bool      `json:"on"`     // in use: the active one, or next in line
+	// Order is the user-arranged routing order within this agent
+	// (savedLogin.Order), kept on the accounts a move carries onto its
+	// plugin, so one moved isn't dropped back to name order (D4).
+	Order int `json:"order,omitempty"`
 	// Lapsed says the vendor refused to refresh a saved account's sign-in:
 	// it has to be signed in again before it can be used.
 	Lapsed string `json:"lapsed,omitempty"`
