@@ -108,7 +108,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const more = page.locator("#view-library .lib-headmore");
         assert.equal((await more.textContent()).trim(), word("More"));
         assert.equal(await more.getAttribute("aria-label"), (await more.textContent()).trim());
-        for (const cls of [".lib-more", ".lib-backups", ".lib-exportdir", ".lib-export", ".lib-import"]) {
+        // the menu is the tab's own: on Instructions its instruction-sets
+        // folder stands in for the library's, never beside it
+        assert.equal(await act(page, ".lib-more").count(), 0, "no library folder beside the tab's own");
+        assert.equal(await act(page, ".lib-setsdir").count(), 1, "the tab's own folder is in the menu");
+        for (const cls of [".lib-setsdir", ".lib-backups", ".lib-exportdir", ".lib-export", ".lib-import"]) {
           const b = act(page, cls);
           const label = await b.locator("span:not(.lib-mini)").textContent();
           assert.ok(label && label.trim().length > 0, cls + " is named");
@@ -120,16 +124,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.ok((await xp.getAttribute("title")).length > 0);
 
         // a menu of the app's own, not a native select; opening it and
-        // clicking Library folder reveals the library folder once
-        const item = await openAct(page, ".lib-more");
-        assert.equal(await page.locator(".row-menu .rm-item").count(), 6, "the actions are menu items");
+        // clicking the tab's folder reveals it once
+        const item = await openAct(page, ".lib-setsdir");
+        assert.equal(await page.locator(".row-menu .rm-item").count(), 5, "the actions are menu items");
         assert.equal(await page.locator("select").count(), 0);
         const top = await page.locator("#view-library").evaluate((e) => e.scrollTop);
         await Promise.all([
           page.waitForRequest((r) => r.url().endsWith("/api/library/reveal")),
           item.click(),
         ]);
-        assert.deepEqual(opened, [{ path: view.dir }]);
+        assert.deepEqual(opened, [{ path: view.setsDir }]);
         assert.equal(await page.locator("#view-library").evaluate((e) => e.scrollTop), top, "the click did not scroll the page");
         assert.deepEqual(errors, []);
         await ctx.close();

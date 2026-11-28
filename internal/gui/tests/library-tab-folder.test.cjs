@@ -89,7 +89,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await head.waitFor();
         await v.locator(".lib-body").first().waitFor({ state: "attached" }).catch((e) => { throw new Error(where + ": " + e.message); });
         // Library folder is on every tab; the two folder buttons only on their own
-        assert.equal(await act(page, ".lib-more").count(), 1, `${where}: Library folder is on every tab`);
+        // Library folder is in the menu on tabs without a folder of their own;
+          // on skills and instructions its own folder stands in for it
+          assert.equal(await act(page, ".lib-more").count(), ["skills", "instructions"].includes(tab) ? 0 : 1, `${where}: Library folder only where the tab has none`);
         assert.equal(await act(page, ".lib-skillsdir").count(), tab === "skills" ? 1 : 0, `${where}: the skills' folder button is on the Skills tab alone`);
         assert.equal(await act(page, ".lib-setsdir").count(), tab === "instructions" ? 1 : 0, `${where}: the instruction sets' folder button is on the Instructions tab alone`);
         if (cls) {

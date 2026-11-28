@@ -897,7 +897,10 @@ magpie.plugin("library", (ctx) => {
     // not the library's files. The popover uses the app's own menu, not a
     // native select, and the buttons in it are the very ones the page made,
     // so no action's behavior or hover text is changed.
-    const fileActs = [more, ...tabDirs, back, xp, exp, imp];
+    // the menu is the tab's own: a tab whose resources are a folder of the
+    // library's (skills, instruction sets) opens that folder, never the
+    // library's own beside it, which would read as the same thing twice
+    const fileActs = [...(tabDirs.length ? tabDirs : [more]), back, xp, exp, imp];
     const menuHost = el("span", "lib-headmenu");
     fileActs.forEach((b) => { b.hidden = true; menuHost.append(b); });
     const menuBtn = button("", "lib-headmore", (e) => {

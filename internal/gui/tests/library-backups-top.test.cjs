@@ -117,7 +117,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert.equal(got.side, 0, `${where}: the view scrolls sideways`);
           assert(got.pageSide <= 1, `${where}: the page scrolls sideways`);
           assert.equal(got.foot, 0, `${where}: something is left at the foot`);
-          assert.equal(await act(page, ".lib-more").count(), 1, `${where}: Library folder by its name`);
+          assert.equal(await act(page, ".lib-more").count(), ["skills", "instructions"].includes(tab) ? 0 : 1, `${where}: Library folder only where the tab has none`);
 
           // it opens the backups folder from the menu, and the page stays put
           const top = await v.evaluate((e) => e.scrollTop);
