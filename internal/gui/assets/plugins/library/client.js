@@ -17,7 +17,10 @@ magpie.plugin("library", (ctx) => {
   let tab = "instructions";
   let shown = "";        // the tab the page last drew, which fades in only when it changes
   let fits = [];         // textareas to fit before the page is painted
-  try { tab = localStorage.getItem("magpie.libTab") || tab; } catch {}
+  try {
+    const saved = localStorage.getItem("magpie.libTab");
+    tab = saved && saved !== "plugins" ? saved : tab;
+  } catch {}
   const texts = {};      // set → its shared instructions as typed, while not saved
   let openSet = null;    // the set of instructions opened to edit
   let addingSet = false; // a new set being named
@@ -764,6 +767,10 @@ magpie.plugin("library", (ctx) => {
   }
 
   function openTab(id) {
+    // "Plugins" is a tab in name only: it is the Plugins page's own entry,
+    // and leaves this page for it, as the head button did before. It is
+    // never remembered as the Library tab, which has nothing to render.
+    if (id === "plugins") { show("plugins"); return; }
     tab = id;
     try { localStorage.setItem("magpie.libTab", id); } catch {}
     // RTK's count read afresh each time its tab is opened: an agent run
@@ -785,6 +792,7 @@ magpie.plugin("library", (ctx) => {
       ["hooks", t("Hooks") + n("hooks")],
       ["subagents", t("Subagents") + n("subagents")],
       ["rtk", "RTK"],
+      ["plugins", t("Plugins")],
     ], tab, openTab);
     tabs.classList.add("lib-tabs");
     head.append(tabs);
@@ -887,12 +895,36 @@ magpie.plugin("library", (ctx) => {
     imp.append(glyph(GLYPH.up, "lib-mini"), el("span", "", t("Load from files")));
     imp.setAttribute("aria-label", t("Load from files"));
     imp.title = t("Read the export folder back into the library: files changed by hand update their entries, new ones are added; nothing in the library is removed");
-    // the Plugins page: a plugin that gives tools is a server of the
-    // library's own, installed or removed there (plugin_tools.go)
-    const plg = button("", "lib-plugins", () => show("plugins"));
-    plg.append(glyph(GLYPH.plugin, "lib-mini"), el("span", "", t("Plugins")));
-    plg.setAttribute("aria-label", t("Plugins"));
-    acts.append(more, ...tabDirs, back, xp, exp, imp, plg);
+    // All the file/backup actions above keep their buttons, names, titles,
+    // disabled states and clicks. They sit under one More button rather than
+    // across the head: eight buttons on every tab crowded the tabs and each
+    // other. Discover stays out, being about the list under the current tab,
+    // not the library's files. The popover uses the app's own menu, not a
+    // native select, and the buttons in it are the very ones the page made,
+    // so no action's behavior or hover text is changed.
+    const fileActs = [more, ...tabDirs, back, xp, exp, imp];
+    const menuHost = el("span", "lib-headmenu");
+    fileActs.forEach((b) => { b.hidden = true; menuHost.append(b); });
+    const menuBtn = button("", "lib-headmore", (e) => {
+      if (!fileActs.some((b) => !b.disabled)) return;
+      if (!window.openRowMenu) return;
+      window.openRowMenu(menuBtn, fileActs.map((b) => ({
+        name: b.getAttribute("aria-label") || b.textContent.trim(), literal: true,
+        icon: b.classList.contains("lib-more") || b.classList.contains("lib-skillsdir") || b.classList.contains("lib-setsdir") ? GLYPH.folder
+          : b.classList.contains("lib-backups") ? GLYPH.backup
+          : b.classList.contains("lib-import") ? GLYPH.up : GLYPH.doc,
+        off: b.disabled,
+        // the reason stays in the title, set with t() when the button was
+        // made: openRowMenu shows `why` under the name as well, which made a
+        // disabled Export folder read its name twice
+        tip: b.title,
+        run: (ev) => b.onclick?.(ev, b),
+      })));
+    });
+    menuBtn.append(glyph(GLYPH.folder, "lib-mini"), el("span", "", t("More")));
+    menuBtn.setAttribute("aria-label", t("More"));
+    menuBtn.title = t("The library's folders, backups and files");
+    acts.append(menuBtn, menuHost);
     head.append(acts);
     return head;
   }

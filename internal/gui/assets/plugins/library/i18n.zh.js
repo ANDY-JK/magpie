@@ -829,6 +829,7 @@ magpie.strings({
     "The instruction sets besides the first are kept here, one file to a set.": "除第一套外的每套指令都以文件保存在这里，一套一个文件。",
     "There is no export folder yet: Save as files writes one, with a README that says how Load from files reads it back": "还没有导出目录：另存为文件会创建一个，并附一份 README 说明从文件载入如何读回",
     "The export folder has {mcp} MCP servers, {hooks} hooks and {subagents} subagents as files, and a README that says how Load from files reads them back": "导出目录里有 {mcp} 个 MCP 服务器、{hooks} 个 Hook 和 {subagents} 个子代理的文件，以及一份 README 说明从文件载入如何读回",
+    "The library's folders, backups and files": "资源库的文件夹、备份和文件",
     "Filter {n} agents…": "筛选 {n} 个 Agent…",
     "No agent matches “{q}”.": "没有匹配「{q}」的 Agent。",
   },

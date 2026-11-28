@@ -829,6 +829,7 @@ magpie.strings({
     "The instruction sets besides the first are kept here, one file to a set.": "最初のセット以外の指示セットはここにファイルとして保存され、1セット1ファイルです。",
     "There is no export folder yet: Save as files writes one, with a README that says how Load from files reads it back": "書き出しフォルダーはまだありません。「ファイルとして保存」が作成し、ファイルから読み込む方法を説明する README も一緒に書き出します",
     "The export folder has {mcp} MCP servers, {hooks} hooks and {subagents} subagents as files, and a README that says how Load from files reads them back": "書き出しフォルダーには {mcp} 個の MCP サーバー、{hooks} 個のフック、{subagents} 個のサブエージェントがファイルとして入っており、ファイルから読み込む方法を説明する README もあります",
+    "The library's folders, backups and files": "ライブラリのフォルダー、バックアップ、ファイル",
     "Filter {n} agents…": "{n} 個のエージェントを絞り込む…",
     "No agent matches “{q}”.": "「{q}」に一致するエージェントはありません。",
   },
