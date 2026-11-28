@@ -924,6 +924,13 @@ at 100, 110 and 125% and in magpie web on a phone, nothing running off to
 the side. Chromium and WebKit, English and Chinese; ARTIFACT_DIR gets a
 screenshot of each size:
 
+`settings-tabs-look.test.cjs` checks that Settings' nine parts use the page's
+own segmented control (A2): `#setTabs` is `.segs`, each part an `.opt`, and a
+`.thumb` sits under the picked part and slides with the pick. The labels are
+the app's 12px text in their own case, not the third level's 22px uppercase
+11px small capitals; `#warmTabs`, under Allowances, keeps `.warm-tabs` and its
+look, and is no `.segs`. Chromium and WebKit; the API is faked.
+
 ```sh
 node --test --test-concurrency=1 internal/gui/tests/settings-sections.test.cjs internal/gui/tests/settings-groups.test.cjs
 ```
@@ -2565,6 +2572,21 @@ unimportable entries, unreadable sources, stable fingerprints despite ID
 collisions, changed configuration fingerprints, excluding unticked collision and
 disabled Alma entries while preserving the add-key case, and keeping credentials
 server-side.
+
+## Doctor Models and Ranking
+
+`doctor-models-rank.test.cjs` covers the Doctor page's Models and Ranking
+tabs in Chromium and WebKit. The Models tab lists each provider's models with
+their settled T/V/S capability badges and `capProbe` words in English,
+Simplified and Traditional Chinese, Japanese and German; it checks Test models
+and Test capabilities posting `provider/test`, Stop posting
+`provider/teststop`, the classifier's reason for not offering a test, and that
+the caps result changes only the page. The Ranking tab checks the standings'
+shared read-only cards, the By provider/By model switch, a period pick's
+`period` and `tz` on `usage/rank`, the absence of Remove, and the empty
+providers and empty standings. All API answers are fixtures; run it with
+`node --test internal/gui/tests/doctor-models-rank.test.cjs` and the Playwright
+environment described in this file.
 
 ## Filters typed through an IME
 

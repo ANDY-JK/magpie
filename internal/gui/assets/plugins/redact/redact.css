@@ -129,7 +129,7 @@
 .msk-none.err { color: var(--red); }
 .msk-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 12px; padding: 0 2px; font-size: 11.5px; color: var(--muted); }
 .msk-foot > span { flex: 1; min-width: 0; }
-.msk-vhead { display: flex; align-items: baseline; gap: 10px; margin: 12px 2px 5px; font-size: 11.5px; color: var(--muted); }
+.msk-vhead { display: flex; align-items: baseline; gap: 10px; margin: 9px 2px 4px; font-size: 11.5px; color: var(--muted); }
 .msk-vhead span:first-child { font-weight: 600; }
 .msk-vals { overflow: hidden; }
 .msk-vrow { display: flex; align-items: center; gap: 12px; width: 100%; height: 38px; padding: 0 12px; border: 0; background: none; color: var(--fg); font: inherit; font-size: 12.5px; text-align: left; cursor: default; outline: none; }
@@ -180,7 +180,7 @@ body.window .msk-onebar::before { inset: -6px calc(var(--bar, 0px) - 16px) -6px 
 .msk-btools { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .msk-onegrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 280px); gap: 14px; align-items: start; margin-top: 12px; }
 .msk-content, .msk-how { min-width: 0; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); }
-.msk-chead { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 10px; }
+.msk-chead { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
 .msk-chead h2 { margin: 0; font-size: 13px; font-weight: 600; }
 .msk-hint { font-size: 11.5px; color: var(--faint); }
 .msk-gone { margin: 0 0 10px; font-size: 12px; line-height: 1.55; color: var(--muted); }

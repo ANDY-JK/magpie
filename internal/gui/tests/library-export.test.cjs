@@ -11,6 +11,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 const { strings } = require("./strings.cjs");
+const { act, openAct } = require("./library-head-menu.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/owner";
@@ -81,15 +82,15 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.route("http://magpie.test/**", server(lang, posts));
       await page.goto("http://magpie.test/");
       await page.locator('[data-view="library"]').click();
-      const save = page.locator(".lib-export");
-      await save.waitFor();
+      const save = act(page, ".lib-export");
+      await save.waitFor({ state: "attached" });
       assert.equal((await save.textContent()).trim(), w.btn);
       assert.equal(await save.getAttribute("aria-label"), w.btn);
-      await save.click();
+      await (await openAct(page, ".lib-export")).click();
       await page.waitForFunction((said) => document.querySelector("#status")?.textContent === said, w.said);
       assert.deepEqual(posts, ["export", { reveal: `${HOME}/.magpie/library/export` }], "written, then opened");
       // a second export says what it wrote over
-      await save.click();
+      await (await openAct(page, ".lib-export")).click();
       await page.waitForFunction((said) => document.querySelector("#status")?.textContent === said, w.over);
       assert.deepEqual(posts, ["export", { reveal: `${HOME}/.magpie/library/export` }, "export", { reveal: `${HOME}/.magpie/library/export` }]);
       const missing = KEYS.filter((k) => !strings().I18N.zh[k]);
@@ -123,20 +124,20 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       };
       // the folder is there: the button says what is in it, and opens it
       const a = await open({ ...lib, exported: true, export: `${HOME}/.magpie/library/export` });
-      const xp = a.page.locator(".lib-exportdir");
-      await xp.waitFor();
+      const xp = act(a.page, ".lib-exportdir");
+      await xp.waitFor({ state: "attached" });
       assert.equal((await xp.textContent()).trim(), w.xp);
       assert.equal(await xp.isDisabled(), false);
       assert.equal(await xp.getAttribute("title"), w.xpTip);
       const revealed = a.page.waitForRequest((r) => r.url().endsWith("/api/library/reveal"));
-      await xp.click();
+      await (await openAct(a.page, ".lib-exportdir")).click();
       await revealed;
       assert.deepEqual(a.posts, [{ reveal: `${HOME}/.magpie/library/export` }], "opened the export folder itself, nothing written");
       assert.deepEqual(a.errors, []);
       // a library never saved as files: greyed, saying what makes one
       const b = await open({ ...lib, exported: false });
-      const xpNone = b.page.locator(".lib-exportdir");
-      await xpNone.waitFor();
+      const xpNone = act(b.page, ".lib-exportdir");
+      await xpNone.waitFor({ state: "attached" });
       assert.equal(await xpNone.getAttribute("title"), w.xpNone);
       assert.equal(await xpNone.isDisabled(), true);
       assert.deepEqual(b.posts, []);

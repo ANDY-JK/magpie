@@ -9,6 +9,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 const { strings } = require("./strings.cjs");
+const { act, openAct } = require("./library-head-menu.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/owner";
@@ -62,10 +63,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.route("http://magpie.test/**", serve(lang, { servers: [server("one")] }, posts));
       await page.goto("http://magpie.test/");
       await page.locator('[data-view="library"]').click();
-      const imp = page.locator(".lib-import");
-      await imp.waitFor();
+      const imp = act(page, ".lib-import");
+      await imp.waitFor({ state: "attached" });
       assert.equal((await imp.textContent()).trim(), w.btn);
-      await imp.click();
+      await (await openAct(page, ".lib-import")).click();
       const dialog = page.locator("dialog.action-confirm");
       await dialog.waitFor();
       assert.equal((await dialog.locator("h2").textContent()).trim(), w.ask);
@@ -94,9 +95,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.route("http://magpie.test/**", serve(lang, { servers: [server("one")], dry: { dir: `${HOME}/.magpie/library/export`, adds: 0, updates: 0, same: 1 } }, posts));
       await page.goto("http://magpie.test/");
       await page.locator('[data-view="library"]').click();
-      const imp = page.locator(".lib-import");
-      await imp.waitFor();
-      await imp.click();
+      const imp = act(page, ".lib-import");
+      await imp.waitFor({ state: "attached" });
+      await (await openAct(page, ".lib-import")).click();
       // the files match, so nothing is asked and nothing is loaded: the
       // status says where the files it compared are
       let said = "";

@@ -13,6 +13,7 @@ const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 const { strings } = require("./strings.cjs");
+const { act, openAct } = require("./library-head-menu.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/tester";
@@ -88,11 +89,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await head.waitFor();
         await v.locator(".lib-body").first().waitFor({ state: "attached" }).catch((e) => { throw new Error(where + ": " + e.message); });
         // Library folder is on every tab; the two folder buttons only on their own
-        assert.equal(await head.locator(".lib-more").count(), 1, `${where}: Library folder is on every tab`);
-        assert.equal(await head.locator(".lib-skillsdir").count(), tab === "skills" ? 1 : 0, `${where}: the skills' folder button is on the Skills tab alone`);
-        assert.equal(await head.locator(".lib-setsdir").count(), tab === "instructions" ? 1 : 0, `${where}: the instruction sets' folder button is on the Instructions tab alone`);
+        assert.equal(await act(page, ".lib-more").count(), 1, `${where}: Library folder is on every tab`);
+        assert.equal(await act(page, ".lib-skillsdir").count(), tab === "skills" ? 1 : 0, `${where}: the skills' folder button is on the Skills tab alone`);
+        assert.equal(await act(page, ".lib-setsdir").count(), tab === "instructions" ? 1 : 0, `${where}: the instruction sets' folder button is on the Instructions tab alone`);
         if (cls) {
-          const b = head.locator(cls);
+          const b = act(page, cls);
           assert.equal((await b.textContent()).trim(), word(key), `${where}: the button is named`);
           assert.equal(await b.getAttribute("aria-label"), word(key), `${where}: named by its label`);
           assert.equal(await b.isDisabled(), false, `${where}: a folder not made yet is no matter`);
@@ -102,7 +103,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           const top = await v.evaluate((e) => e.scrollTop);
           await Promise.all([
             page.waitForResponse((r) => new URL(r.url()).pathname === "/api/library/reveal"),
-            b.click(),
+            (await openAct(page, cls)).click(),
           ]);
           assert.deepEqual(opened, [{ path: dir }], `${where}: it opens the folder of its own`);
           assert.equal(await v.evaluate((e) => e.scrollTop), top, `${where}: the click moved the page`);

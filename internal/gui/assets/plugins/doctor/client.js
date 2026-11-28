@@ -7,23 +7,61 @@
 // again every 45 seconds while it is in sight. A second list says which keys
 // and accounts are signed out, paused or off, so every one's state is here.
 // A page the Doctor plugin adds to the window (kernel.js), its words in
-// i18n.js beside this file. Nothing here changes a provider by itself. A
-// third list shows the real model lists the desktop apps on this computer
-// keep, read from their own configs (doctor_models.go), with the IDs to
-// copy and the parsing steps for an app no catalog here knows.
+// i18n.js beside this file. Its Models tab lists each provider's models,
+// their settled capability letters and last automatic check, with Test
+// models / Test capabilities buttons that send real provider/test requests
+// without saving anything; its Rank tab shows Usage's standings read-only
+// through the shared rank-view.js renderer. The Exceptions tab also lists
+// the real model lists the desktop apps on this computer keep, read from
+// their own configs (doctor_models.go), with the IDs to copy and the parsing
+// steps for an app no catalog here knows.
 magpie.plugin("doctor", (ctx) => {
   let page = null, reading = null;
+  let lastProviders = []; // the last providers read, for a tab switched to after its read
   ctx.slots.add("page", {
     key: "doctor",
     title: "Doctor",
     html: `
+  <div class="dr-tabs segs" id="drTabs" role="tablist" aria-label="Doctor">
+    <button type="button" role="tab" class="opt on" data-dr="overview"></button>
+    <button type="button" role="tab" class="opt" data-dr="masking"></button>
+    <button type="button" role="tab" class="opt" data-dr="models"></button>
+    <button type="button" role="tab" class="opt" data-dr="rank"></button>
+    <button type="button" role="tab" class="opt" data-dr="unrest"></button>
+  </div>
+  <div class="dr-part" id="drPart-overview" data-dr-part="overview">
+    <div class="dr-cards" id="drCards"></div>
+    <div id="drMetricsHost"></div>
+    <p class="hint dr-note" id="drOverviewNote"></p>
+  </div>
+  <div class="dr-part" id="drPart-masking" data-dr-part="masking" hidden>
+    <div id="drMaskHost"></div>
+  </div>
+  <div class="dr-part" id="drPart-models" data-dr-part="models" hidden>
+    <div class="dr-head">
+      <div class="dr-title"><b id="drModelTitle"></b><span class="hint" id="drModelSub"></span></div>
+      <span class="grow"></span>
+      <button class="text action" id="drModelReload" type="button"></button>
+    </div>
+    <div class="dr-model-list" id="drModelList"></div>
+    <p class="hint dr-none" id="drNoProviders" hidden></p>
+  </div>
+  <div class="dr-part" id="drPart-rank" data-dr-part="rank" hidden>
+    <div class="dr-head">
+      <div class="dr-title"><b id="drRankTitle"></b><span class="hint" id="drRankSub"></span></div>
+      <span class="grow"></span>
+      <button class="text action" id="drRankReload" type="button"></button>
+    </div>
+    <div class="dr-rank-period segs" id="drRankPeriod" role="tablist"></div>
+    <div id="drRankPane"></div>
+  </div>
+  <div class="dr-part" id="drPart-unrest" data-dr-part="unrest" hidden>
   <div class="dr-head">
     <div class="dr-title"><b id="drTitle"></b><span class="hint" id="drSub"></span></div>
     <span class="grow"></span>
     <span class="dr-read" id="drRead"></span>
     <button class="text action" id="drReload" type="button"></button>
   </div>
-  <section class="dr-cards" id="drCards"></section>
   <div class="row-head"><span class="label" id="drRestHead"></span><span class="grow"></span><button class="text action dr-all" id="drTryAll" type="button" hidden></button><span class="dr-count" id="drRestCount"></span></div>
   <div class="list" id="drRests"></div>
   <p class="hint dr-none" id="drNoRests" hidden></p>
@@ -38,9 +76,23 @@ magpie.plugin("doctor", (ctx) => {
   <div class="row-head" id="drModelsHeadRow" hidden><span class="label" id="drModelsHead"></span><span class="grow"></span><button class="text action" id="drCopySteps" type="button" hidden></button></div>
   <div class="list" id="drModels"></div>
   <p class="hint dr-none" id="drNoModels" hidden></p>
+  </div>
   <div class="plugin-slot" data-slot="doctor" hidden></div>`,
     mount(main) {
       page = main;
+      const tabNames = {
+        overview: "Doctor tab: Overview", masking: "Doctor tab: Masking", models: "Doctor tab: Models",
+        rank: "Doctor tab: Ranking", unrest: "Doctor tab: Exceptions",
+      };
+      for (const b of main.querySelectorAll("#drTabs button")) b.textContent = t(tabNames[b.dataset.dr]);
+      main.querySelector("#drOverviewNote").textContent = t("Health at a glance. The other tabs hold masking, model checks, ranking and exceptions.");
+      main.querySelector("#drModelTitle").textContent = t("Doctor tab: Models");
+      main.querySelector("#drModelSub").textContent = t("Each provider's models, their answers and capabilities; test buttons send real requests.");
+      main.querySelector("#drModelReload").textContent = t("Read again");
+      main.querySelector("#drNoProviders").textContent = t("No provider has models to show.");
+      main.querySelector("#drRankTitle").textContent = t("Doctor tab: Ranking");
+      main.querySelector("#drRankSub").textContent = t("Which providers and models answered best, by period. The full list lives in Usage.");
+      main.querySelector("#drRankReload").textContent = t("Read again");
       main.querySelector("#drTitle").textContent = t("Doctor");
       main.querySelector("#drSub").textContent = t("Who is resting, why, and what failed lately");
       main.querySelector("#drReload").textContent = t("Read again");
@@ -56,12 +108,89 @@ magpie.plugin("doctor", (ctx) => {
       main.querySelector("#drCopySteps").textContent = t("Copy the parsing steps");
       main.querySelector("#drNoModels").textContent = t("No local model list was found.");
       main.querySelector("#drReload").onclick = () => load();
+      main.querySelector("#drModelReload").onclick = () => load();
+      main.querySelector("#drRankReload").onclick = () => loadRank(true);
+      for (const b of main.querySelectorAll("#drTabs button")) b.onclick = () => switchPart(b.dataset.dr);
     },
-    open() { load(); },
-    // the window came back: read again, quietly (an answer that hasn't
-    // changed draws the same page)
-    refresh() { if (page && !document.hidden) load(true); },
+    open() {
+      load();
+      const wanted = window.doctorPartWanted;
+      window.doctorPartWanted = null;
+      switchPart(wanted || currentPart || "overview");
+    },
+    // the window came back: read the part in sight again, quietly (an answer
+    // that hasn't changed draws the same page); the 45-second beat stays on
+    // unrest alone, so neither new tab adds a poll
+    refresh() {
+      if (!page || document.hidden) return;
+      if (currentPart === "unrest") load(true);
+      else if (currentPart === "models") load(true);
+      else if (currentPart === "rank") loadRank(true);
+    },
+    leave() {
+      // Masking and Metrics are borrowed into our tabs; put their views back
+      // where the window expects them so show()'s own hiding works again
+      unhostAll();
+    },
   });
+
+  // ---- the unified Doctor's parts ----------------------------------------
+  let currentPart = "overview";
+  // view id -> { home, hosted }: Masking and Metrics live as their own views
+  // but are borrowed into our tabs, keeping their hooks and variables intact.
+  const borrowed = { masking: { home: null, hosted: false }, metrics: { home: null, hosted: false } };
+
+  function hostView(key, hostId) {
+    const view = document.getElementById("view-" + key);
+    const host = document.getElementById(hostId);
+    const b = borrowed[key];
+    if (!view || !host || b.hosted) return;
+    magpie.ready(key).then(() => {
+      if (!view.isConnected || b.hosted) return;
+      b.home = view.parentNode;
+      view.classList.add("dr-embedded");
+      host.append(view);
+      view.hidden = false;
+      b.hosted = true;
+      magpie.call(key, "open");
+    });
+  }
+  function unhostView(key) {
+    const view = document.getElementById("view-" + key);
+    const b = borrowed[key];
+    if (!view || !b.hosted) return;
+    magpie.call(key, "leave");
+    view.classList.remove("dr-embedded");
+    if (b.home && b.home.isConnected) b.home.append(view);
+    else document.body.append(view);
+    view.hidden = true;
+    b.hosted = false;
+  }
+  function unhostAll() {
+    for (const key of Object.keys(borrowed)) unhostView(key);
+  }
+  function switchPart(name) {
+    if (!page) return;
+    if (currentPart === "masking" && name !== "masking") unhostView("masking");
+    if (currentPart === "overview" && name !== "overview") unhostView("metrics");
+    currentPart = name;
+    for (const b of page.querySelectorAll("#drTabs button")) {
+      const on = b.dataset.dr === name;
+      b.classList.toggle("on", on);
+      if (on) b.setAttribute("aria-selected", "true"); else b.removeAttribute("aria-selected");
+    }
+    for (const part of page.querySelectorAll(".dr-part")) part.hidden = part.dataset.drPart !== name;
+    if (name === "masking") hostView("masking", "drMaskHost");
+    else if (name === "overview") hostView("metrics", "drMetricsHost");
+    else if (name === "unrest") load(true);
+    else if (name === "models") { drawModelTab(lastProviders); load(true); }
+    else if (name === "rank") loadRank();
+    // neither new tab polls; a rank read already on the way when we leave
+    // is cancelled so a stale answer can't redraw a hidden tab
+    if (name !== "rank") cancelRank();
+  }
+
+  window.showDoctorPart = (name) => { if (page) switchPart(name); };
 
   const kindWords = (kind) => t(kind === "key" ? "Key" : kind === "account" ? "account" : "Provider");
 
@@ -158,6 +287,25 @@ magpie.plugin("doctor", (ctx) => {
     return c;
   };
 
+  // probeLine: one model's last capability check, as the Exceptions' Model
+  // checks row and the Models tab's per-model line both say it — what the
+  // check settled, when and how often it is asked again. The DOM is the one
+  // the Model checks list has always had (.name/.sub/.hint), so its words
+  // and date stay the same in both places.
+  function probeLine(p, model, at) {
+    const row = el("div", "row dr-rest" + (at.ok ? "" : " bad"));
+    const who = el("div", "who");
+    who.append(el("div", "name", p.name + " · " + model));
+    who.append(el("div", "sub", at.ok ? (at.said || t("Probe answered, no detail")) : (at.said || t("failed"))));
+    const when = el("div", "dr-when", at.at ? new Date(at.at).toLocaleString(intlLang()) : "");
+    if (at.interval) {
+      const days = Math.round(at.interval / 86400000);
+      when.append(el("div", "hint", t("checked every {n} day(s)", { n: days })));
+    }
+    row.append(who, when);
+    return row;
+  }
+
   const idleCount = (lines) => ["Signed out", "Paused", "turned off"]
     .map((w) => [t(w), lines.filter((x) => x.state === w).length])
     .filter(([, n]) => n)
@@ -188,19 +336,7 @@ magpie.plugin("doctor", (ctx) => {
     page.querySelector("#drProbeCount").textContent = probes.length ? t("{n} models", { n: probes.length }) : "";
     const probeList = page.querySelector("#drProbe");
     probeList.replaceChildren();
-    for (const x of probes) {
-      const row = el("div", "row dr-rest" + (x.at.ok ? "" : " bad"));
-      const who = el("div", "who");
-      who.append(el("div", "name", x.p.name + " · " + x.model));
-      who.append(el("div", "sub", x.at.ok ? (x.at.said || t("settled")) : (x.at.said || t("failed"))));
-      const when = el("div", "dr-when", x.at.at ? new Date(x.at.at).toLocaleString(intlLang()) : "");
-      if (x.at.interval) {
-        const days = Math.round(x.at.interval / 86400000);
-        when.append(el("div", "hint", t("checked every {n} day(s)", { n: days })));
-      }
-      row.append(who, when);
-      probeList.append(row);
-    }
+    for (const x of probes) probeList.append(probeLine(x.p, x.model, x.at));
     const none = page.querySelector("#drNoRests"), noFail = page.querySelector("#drNoFails");
     none.hidden = !!rest.length;
     noFail.hidden = !!fails.length;
@@ -350,6 +486,209 @@ magpie.plugin("doctor", (ctx) => {
     steps.onclick = () => copy(DR_STEPS, t("Parsing steps"), steps);
   }
 
+  // ---- the Models tab ---------------------------------------------------
+  // The provider's own models, their settled capabilities and the last
+  // automatic check, with Test models / Test capabilities here on the doctor
+  // page. The buttons call the same provider/test API as the provider editor
+  // but change no saved configuration: Test capabilities shows what this
+  // answer settled in the row; it does not POST provider/caps, so the saved
+  // badges stay as they were. A decide/own-api provider says why some models
+  // can't be tested — the same rule as the editor (decidesModel/decideTest).
+  const DR_CAP_WORDS = {
+    tools: "T — tools answered yes", vision: "V — vision answered yes", stream: "S — streaming answered yes",
+  };
+  const drDecides = (p, id) => !!p.decide && (p.decideOnly || (p.deciders ? p.deciders.includes(id) : id.split("/").some((s) => /^jev(?:-|$)/i.test(s))));
+  const drNoTest = (p) => {
+    if (p.modelTest === "decide") return t("A classifier's models aren't sent test requests: Test under Endpoints asks Jev's endpoint for them.");
+    if (p.modelTest === "own-api") return t("{name} is reached through its own API, which magpie translates each agent request for, so a test request can't be sent to it on its own. Ask the model from an agent to try it.", { name: p.name });
+    return "";
+  };
+  const drTestIds = (p) => {
+    const ids = (p.chosen?.length ? p.chosen : (p.models || []).filter((m) => m.on).map((m) => m.id));
+    return ids.filter((id) => p.decideTest || !drDecides(p, id));
+  };
+  const drCapBadges = (caps) => {
+    const out = [];
+    for (const [k, letter] of [["tools", "T"], ["vision", "V"], ["stream", "S"]]) {
+      const v = caps?.[k];
+      if (!v) continue;
+      const b = el("span", "badge cap " + (v === "yes" ? "ok" : "bad"), letter);
+      b.title = t(v === "yes" ? DR_CAP_WORDS[k] : DR_CAP_WORDS[k].replace("yes", "no"));
+      out.push(b);
+    }
+    return out;
+  };
+
+  let modelTesting = 0; // a Test models run in flight: don't redraw its card
+  function drawModelTab(providers) {
+    if (modelTesting) return;
+    const list = page.querySelector("#drModelList");
+    const none = page.querySelector("#drNoProviders");
+    list.replaceChildren();
+    const rows = (providers || []).filter((p) => (p.models || []).length);
+    none.hidden = !!rows.length;
+    if (!rows.length) return;
+    for (const p of rows) {
+      const card = el("section", "dr-model-card");
+      const head = el("div", "dr-head");
+      const name = el("b", "", p.name || p.id);
+      const open = el("button", "text action dr-open", t("Open provider"));
+      open.onclick = () => openProvider(p.id);
+      head.append(name, el("span", "grow"), open);
+      card.append(head);
+      const ids = drTestIds(p);
+      const why = drNoTest(p);
+      if (ids.length && !why) {
+        const acts = el("div", "dr-acts dr-model-acts");
+        const controls = [];
+        let run = "";
+        const say = el("div", "hint dr-model-result");
+        const stop = () => {
+          // as the editor does: stop the ask here and on the server; a failed
+          // stop is swallowed, the test's own catch says why it failed
+          for (const ctl of controls.splice(0)) ctl.abort();
+          api("provider/teststop", { run }).catch(() => {});
+        };
+        const button = (label, caps) => {
+          const b = el("button", "text action", label);
+          b.type = "button";
+          b.dataset.label = label;
+          b.onclick = () => (controls.length ? stop() : runTest(b, caps));
+          return b;
+        };
+        const tm = button(t("Test models"), false), tc = button(t("Test capabilities"), true);
+        acts.append(tm, tc);
+        const runTest = async (btn, caps) => {
+          run = Math.random().toString(36).slice(2);
+          const ctl = new AbortController();
+          controls.push(ctl);
+          modelTesting++;
+          modelTesting++;
+          // as in the provider editor, the buttons stay clickable: their
+          // label becomes Stop, and either one ends the run
+          for (const b of [tm, tc]) b.textContent = t("Stop");
+          say.textContent = "";
+          try {
+            const body = { id: p.id, test: ids, run };
+            if (caps) body.caps = true;
+            const r = await api("provider/test", body, null, ctl.signal);
+            // only this tab's rows change; saved caps and localStorage stay
+            const byModel = new Map((r.results || []).map((x) => [x.model, x]));
+            for (const m of (p.models || [])) {
+              const row = card.querySelector(`[data-dr-model="${CSS.escape(m.id)}"] .dr-model-caps`);
+              if (!row) continue;
+              const got = byModel.get(m.id);
+              if (got?.caps) row.replaceChildren(...drCapBadges(got.caps));
+            }
+            say.textContent = t("Read {time}", { time: new Date().toLocaleTimeString(intlLang()) });
+          } catch (e) {
+            if (!ctl.signal.aborted) statusErr(e);
+          } finally {
+            const i = controls.indexOf(ctl);
+            if (i >= 0) controls.splice(i, 1);
+            modelTesting--;
+            if (!controls.length) {
+              tm.textContent = tm.dataset.label;
+              tc.textContent = tc.dataset.label;
+            }
+          }
+        };
+        card.append(acts, say);
+      } else if (why) {
+        card.append(el("p", "hint dr-model-why", why));
+      }
+      const list = el("div", "list dr-model-rows");
+      for (const m of p.models) {
+        const row = el("div", "row dr-model-row");
+        row.setAttribute("data-dr-model", m.id);
+        const who = el("div", "who");
+        who.append(el("div", "name", m.name || m.id));
+        if (m.name && m.name !== m.id) who.append(el("div", "sub", m.id));
+        row.append(who);
+        const caps = el("div", "dr-model-caps");
+        caps.append(...drCapBadges(p.caps?.[m.id]));
+        row.append(caps);
+        const at = p.capProbe?.models?.[m.id];
+        if (at) row.append(probeLine(p, m.id, at));
+        else row.append(el("div", "dr-when"));
+        list.append(row);
+      }
+      card.append(list);
+      page.querySelector("#drModelList").append(card);
+    }
+  }
+
+  // ---- the Rank tab -----------------------------------------------------
+  // The standings' cards come from the same read-only renderer Usage uses
+  // (plugins/usage/rank-view.js); only its read and its period strip live
+  // here. No Remove button is drawn (no onRemove) and nothing is written:
+  // not localStorage, not a provider. The period follows the reader's own
+  // magpie.period when set, as Usage's does, but a pick here does not write
+  // it back; the time zone is the reader's, omitted when there is none.
+  const DR_PERIODS = [["today", "Today"], ["7d", "7 days"], ["30d", "30 days"], ["all", "All"]];
+  let rankPeriod = "today";
+  try { const k = localStorage.getItem("magpie.period"); if (DR_PERIODS.some(([id]) => id === k)) rankPeriod = k; } catch {}
+  let rankBy = "provider";
+  let rankCtl = null, rankSeq = 0, rankData = null;
+  function cancelRank() { rankCtl?.abort(); rankCtl = null; }
+  const drZone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
+  function renderRankStrip() {
+    const seg = page.querySelector("#drRankPeriod");
+    seg.replaceChildren();
+    for (const [id, name] of DR_PERIODS) {
+      const b = el("button", "opt" + (id === rankPeriod ? " on" : ""), t(name));
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(id === rankPeriod));
+      b.onclick = () => { if (id !== rankPeriod) { rankPeriod = id; renderRankStrip(); loadRank(true); } };
+      seg.append(b);
+    }
+  }
+  function drawRank(next) {
+    rankData = next;
+    const pane = page.querySelector("#drRankPane");
+    pane.replaceChildren();
+    const tier = next?.tier || {};
+    if (next?.models?.length) {
+      const seg = el("div", "segs dr-rank-by");
+      seg.setAttribute("role", "tablist");
+      seg.setAttribute("aria-label", t("Provider standings"));
+      for (const [id, name] of [["provider", "Rank by provider"], ["model", "Rank by model"]]) {
+        const on = rankBy === id;
+        const b = el("button", "opt" + (on ? " on" : ""), t(name));
+        b.type = "button";
+        b.setAttribute("role", "tab");
+        b.setAttribute("aria-selected", String(on));
+        b.onclick = () => { if (rankBy !== id) { rankBy = id; drawRank(rankData); } };
+        seg.append(b);
+      }
+      pane.append(seg);
+    }
+    const list = el("div", "rank-list");
+    const byModel = rankBy === "model" && !!next?.models?.length;
+    if (byModel) for (const m of next.models) list.append(rankModel(m, tier.still));
+    else for (const x of next?.providers || []) list.append(rankCard(x, tier.still));
+    if (!list.childElementCount) pane.append(el("p", "rank-empty", t("No provider has enough gateway calls here in this period.")));
+    else pane.append(list);
+  }
+  async function loadRank(quiet = false) {
+    if (!page) return;
+    renderRankStrip();
+    const seq = ++rankSeq;
+    cancelRank();
+    const ctl = rankCtl = new AbortController();
+    if (!quiet) page.querySelector("#drRankPane").replaceChildren(el("div", "rank-sk skeleton"));
+    let q = "usage/rank?period=" + encodeURIComponent(rankPeriod);
+    const zone = drZone();
+    if (zone) q += "&tz=" + encodeURIComponent(zone);
+    try {
+      const next = await api(q, undefined, undefined, ctl.signal);
+      if (seq === rankSeq && currentPart === "rank") drawRank(next);
+    } catch (e) {
+      if (seq === rankSeq && !ctl.signal.aborted) statusErr(e);
+    } finally { if (rankCtl === ctl) rankCtl = null; }
+  }
+
   async function load(quiet) {
     if (!page) return reading;
     if (reading) return reading;
@@ -364,6 +703,10 @@ magpie.plugin("doctor", (ctx) => {
         ]);
         draw(pv.providers || [], led.rows || []);
         drawModels(cats.catalogs || [], pv.providers || []);
+        lastProviders = pv.providers || [];
+        // the Models tab holds its own test results: a background unrest
+        // read must not redraw it mid-test
+        if (currentPart === "models") drawModelTab(lastProviders);
         say.textContent = t("Read {time}", { time: new Date().toLocaleTimeString(intlLang()) });
       } catch (e) {
         say.textContent = e.message || String(e);
@@ -385,5 +728,9 @@ magpie.plugin("doctor", (ctx) => {
   // so a mount again after the error boundary's Try again adds no second.
   const beat = setInterval(() => { if (page && !page.hidden && !document.hidden) load(true); }, 45000);
   ctx.onDispose(() => clearInterval(beat));
-  document.addEventListener("visibilitychange", () => { if (!document.hidden && page && !page.hidden) load(true); });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !page || page.hidden) return;
+    if (currentPart === "rank") loadRank(true);
+    else load(true); // unrest and the Models tab share the providers read
+  });
 });

@@ -224,7 +224,7 @@
 .rt-accts:where(.max560) .bar { grid-column: 2; }
 :where(.rt.max560) .rt-stats { gap: 14px; }
 /* the Routing view */
-#view-routing .row-head { margin: 14px 0 6px; padding: 0 2px; gap: 0; }
+#view-routing .row-head { margin: 10px 0 5px; padding: 0 2px; gap: 0; }
 #view-routing .row-head .note { font-size: 11px; color: var(--faint); margin-left: 8px; }
 #view-routing .row-head .rt-livedot + .note { margin-left: 8px; }
 .rt-newgroup, .rt-gogroups { display: inline-flex; align-items: center; gap: 5px; }
@@ -474,7 +474,7 @@ button.rt-session { cursor: pointer; }
 /* the groups filtered by name and model, beside Select and New group */
 .rt-gsec .rt-gfilter { width: 190px; min-width: 0; flex: 0 1 190px; height: 24px; margin: 0 6px 0 4px; }
 .rt-gsec .rt-pools { margin-bottom: 0; }
-.rt-gsec .row-head + .list + .row-head { margin-top: 8px; }
+.rt-gsec .row-head + .list + .row-head { margin-top: 6px; }
 .rt-groups > *, .rt-pools > * { border-top: 1px solid var(--line-2); }
 .rt-groups > :first-child, .rt-pools > :first-child { border-top: 0; }
 .rt-group { display: flex; align-items: center; gap: 12px; padding: 10px 12px 10px 14px; cursor: pointer; transition: background .12s; }
@@ -1006,5 +1006,5 @@ body.window .rt-gedit > .bar { --vfoot: 8px; }
 
 /* the page's own tabs: Live, Groups, Pools, History — a jump to each part,
    which with dozens of requests is screens below (the owner, 11-10) */
-.rt-tabs { margin: 2px 0 10px; flex-wrap: wrap; }
+.rt-tabs { margin: 2px 0 8px; flex-wrap: wrap; }
 .rt-tabs[hidden] { display: none; }

@@ -17,7 +17,7 @@
 .pm-find input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--fg); font: inherit; font-size: 12.5px; }
 .pm-find input::placeholder { color: var(--faint); }
 .pm-find input::-webkit-search-cancel-button { cursor: default; }
-.pm-body { gap: 18px; padding: 10px 0 18px; }
+.pm-body { gap: 18px; padding: 8px 0 14px; }
 
 /* the opening: what plugins are, and a few of the subscriptions they bring */
 .pm-intro {
@@ -217,7 +217,7 @@ body.window .pm-manual { --bleed-l: 16px; }
 .pm-browse:disabled { opacity: .5; cursor: default; }
 
 /* Installed */
-.pm-listhead { margin: 0 0 -10px; padding: 0 2px; }
+.pm-listhead { margin: 0 0 -8px; padding: 0 2px; }
 /* the plugins with an update, above the list: the sidebar's dot, named */
 .pm-updates { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; padding: 9px 10px 9px 12px; border-radius: 10px; background: var(--accent-soft); font-size: 12px; line-height: 1.35; }
 .pm-updates .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }

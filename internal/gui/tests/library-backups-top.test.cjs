@@ -12,6 +12,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { act, openAct } = require("./library-head-menu.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const HOME = "/Users/tester";
@@ -26,11 +27,11 @@ const view = {
 };
 
 const words = {
-  en: { backups: "Backups", folder: "Library folder", note: "magpie keeps a copy of every file before it writes it." },
-  zh: { backups: "备份", folder: "资源库文件夹", note: "magpie 写入任何文件前都会先备份一份。" },
-  "zh-TW": { backups: "備份", folder: "資源庫資料夾", note: "magpie 寫入任何檔案前都會先備份一份。" },
-  ja: { backups: "バックアップ", folder: "ライブラリフォルダ", note: "magpie はファイルに書き込む前に必ずコピーを保存します。" },
-  de: { backups: "Backups", folder: "Bibliotheksordner", note: "magpie sichert jede Datei, bevor es sie schreibt." },
+  en: { backups: "Backups", more: "More", folder: "Library folder", note: "magpie keeps a copy of every file before it writes it." },
+  zh: { backups: "备份", more: "多", folder: "资源库文件夹", note: "magpie 写入任何文件前都会先备份一份。" },
+  "zh-TW": { backups: "備份", more: "多", folder: "資源庫資料夾", note: "magpie 寫入任何檔案前都會先備份一份。" },
+  ja: { backups: "バックアップ", more: "多", folder: "ライブラリフォルダ", note: "magpie はファイルに書き込む前に必ずコピーを保存します。" },
+  de: { backups: "Backups", more: "Mehr", folder: "Bibliotheksordner", note: "magpie sichert jede Datei, bevor es sie schreibt." },
 };
 
 function serve(lang, web, opened, held) {
@@ -79,58 +80,50 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await page.goto("http://magpie.test/?view=library");
           const v = page.locator("#view-library");
           const head = v.locator(".lib-head");
-          const back = head.locator(".lib-backups");
+          const back = act(page, ".lib-backups");
+          const more = head.locator(".lib-headmore");
 
-          // it waits for the library, as Library folder does
-          await back.waitFor();
+          // it waits for the library, as the other file actions do
+          await back.waitFor({ state: "attached" });
           assert.ok(await back.isDisabled(), `${where}: Backups waits for the library`);
           release();
-          await head.locator(".lib-backups:not([disabled])").waitFor();
+          await page.waitForFunction(() => !document.querySelector("#view-library .lib-backups")?.disabled);
           await v.locator(".lib-body").first().waitFor({ state: "attached" }).catch((e) => { throw new Error(where + ": " + e.message); });
-          // the page can draw itself again just after (the RTK tab's count,
-          // read again once it answers, redraws the whole page): the head
-          // read below must be the one of that last drawing
-          await head.locator(".lib-backups:not([disabled])").evaluate((b) => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
 
-          const got = await head.evaluate((h) => {
-            const b = h.querySelector(".lib-backups"), f = h.querySelector(".lib-more"), vw = h.closest(".view");
-            const r = b.getBoundingClientRect(), fr = f.getBoundingClientRect();
-            const c = getComputedStyle(b);
-            // the tab's own folder button (Skills', or the instruction sets')
-            // may sit between the two on its tab
-            const prev = b.previousElementSibling;
+          const got = await page.evaluate(() => {
+            const h = document.querySelector("#view-library .lib-head");
+            const b = h.querySelector(".lib-backups"), m = h.querySelector(".lib-headmore"), vw = document.querySelector("#view-library");
+            const mb = m.getBoundingClientRect(), c = getComputedStyle(b), mc = getComputedStyle(m);
             return {
-              label: b.textContent, title: b.title,
-              after: prev === f || prev?.classList.contains("lib-skillsdir") || prev?.classList.contains("lib-setsdir"),
-              sameRow: Math.abs(r.top - fr.top) < 2,
-              look: ["fontSize", "height", "color"].every((k) => getComputedStyle(f)[k] === c[k]),
-              inView: r.left >= 0 && r.right <= innerWidth + 0.5 && r.width > 0,
-              wrapped: b.querySelector("span:last-child").getClientRects().length > 1 || b.scrollWidth > b.clientWidth + 1,
+              label: b.textContent.trim(), title: b.title,
+              icon: !!b.querySelector(".lib-mini svg"),
               stripe: c.borderLeftWidth !== c.borderRightWidth || c.borderLeftColor !== c.borderRightColor,
+              moreLabel: m.textContent.trim(),
+              moreInView: mb.left >= 0 && mb.right <= innerWidth + 0.5 && mb.width > 0,
+              moreWrapped: m.querySelector("span:last-child").getClientRects().length > 1 || m.scrollWidth > m.clientWidth + 1,
+              moreStripe: mc.borderLeftWidth !== mc.borderRightWidth || mc.borderLeftColor !== mc.borderRightColor,
               side: vw.scrollWidth - vw.clientWidth, pageSide: document.scrollingElement.scrollWidth - innerWidth,
               foot: document.querySelectorAll("#view-library .lib-foot, #view-library .lib-link").length,
-              icon: !!b.querySelector(".lib-mini svg"),
             };
           });
           assert.equal(got.label, w.backups, where);
-          assert.equal(got.title, w.note + "\n~/.magpie/backups", where);
-          assert(got.after, `${where}: Backups comes right after ${w.folder}`);
-          assert(got.sameRow, `${where}: Backups sits on Library folder's line`);
-          assert(got.look, `${where}: Backups looks like Library folder`);
+                    assert.equal(got.title, w.note + "\n~/.magpie/backups", where);
           assert(got.icon, `${where}: Backups has its glyph`);
-          assert(got.inView, `${where}: Backups runs out of the window`);
-          assert(!got.wrapped, `${where}: Backups' label wraps`);
           assert(!got.stripe, `${where}: Backups has a left border`);
+          assert.equal(got.moreLabel, w.more, where);
+          assert(got.moreInView, `${where}: the More button runs out of the window`);
+          assert(!got.moreWrapped, `${where}: the More button's label wraps`);
+          assert(!got.moreStripe, `${where}: the More button has a left border`);
           assert.equal(got.side, 0, `${where}: the view scrolls sideways`);
           assert(got.pageSide <= 1, `${where}: the page scrolls sideways`);
           assert.equal(got.foot, 0, `${where}: something is left at the foot`);
-          assert.equal(await head.getByRole("button", { name: w.folder, exact: true }).count(), 1, `${where}: Library folder by its name`);
+          assert.equal(await act(page, ".lib-more").count(), 1, `${where}: Library folder by its name`);
 
-          // it opens the backups folder, and the page stays where it was
+          // it opens the backups folder from the menu, and the page stays put
           const top = await v.evaluate((e) => e.scrollTop);
           await Promise.all([
             page.waitForResponse((r) => new URL(r.url()).pathname === "/api/library/reveal"),
-            head.getByRole("button", { name: w.backups, exact: true }).click(),
+            (await openAct(page, ".lib-backups")).click(),
           ]);
           assert.deepEqual(opened, [{ path: view.backups }], where);
           assert.equal(await v.evaluate((e) => e.scrollTop), top, `${where}: the click moved the page`);

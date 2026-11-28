@@ -76,9 +76,7 @@
     <button data-view="gateway" data-feature="gateway"><svg class="nav-ic" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="14" height="5" rx="1.5"/><rect x="3" y="11" width="14" height="5" rx="1.5"/><path d="M6 6.5h.01M6 13.5h.01"/></g></svg><span data-t>Gateway</span></button>
     <span class="nav-gl" data-t>Insights</span>
     <button data-view="usage" data-feature="usage"><svg class="nav-ic" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16V9M8 16V5M12 16v-5M16 16V7"/></g></svg><span data-t>Usage</span></button>
-    <button data-view="masking" data-feature="redact"><svg class="nav-ic" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.8 13 3.6v4.1c0 3-2.1 5.4-5 6.5-2.9-1.1-5-3.5-5-6.5V3.6Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span data-t>Masking</span></button>
     <button data-view="doctor" data-feature="doctor"><svg class="nav-ic" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7"/><path d="M10 6.5v7M6.5 10h7"/></g></svg><span data-t>Doctor</span></button>
-    <button data-view="metrics" data-feature="metrics"><svg class="nav-ic" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 14a6.5 6.5 0 1 1 13 0"/><path d="M10 13l3.2-4.2"/><circle cx="10" cy="13" r="1"/></g></svg><span data-t>Metrics</span></button>
     <span class="nav-gl" data-t>Extend</span>
     <button data-view="plugins"><svg class="nav-ic" viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5h4v2.5a1.5 1.5 0 0 0 3 0V3.5h1.5v13H4v-4h2.5a1.5 1.5 0 0 0 0-3H4v-6z"/></g></svg><span data-t>Plugins</span></button>
   </nav>
@@ -155,16 +153,16 @@
 <main class="view" id="view-plugins" hidden></main>
 
 <main class="view" id="view-settings" hidden>
-  <div class="row-head set-head"><div class="warm-tabs set-tabs" id="setTabs" role="tablist" aria-label="Settings">
-    <button type="button" role="tab" id="setTab-general" data-set="general" aria-controls="setPage-general" data-t>General</button>
-    <button type="button" role="tab" id="setTab-usage" data-set="usage" aria-controls="setPage-usage" data-t>Allowances</button>
-    <button type="button" role="tab" id="setTab-network" data-set="network" aria-controls="setPage-network" data-t>Network and sharing</button>
-    <button type="button" role="tab" id="setTab-models" data-set="models" aria-controls="setPage-models" data-t>Models</button>
-    <button type="button" role="tab" id="setTab-privacy" data-set="privacy" aria-controls="setPage-privacy" data-t>Privacy</button>
-    <button type="button" role="tab" id="setTab-otel" data-set="otel" aria-controls="setPage-otel" data-feature="otel" data-t>Observability</button>
-    <button type="button" role="tab" id="setTab-sync" data-set="sync" aria-controls="setPage-sync" data-t>Sync and backup</button>
-    <button type="button" role="tab" id="setTab-plugins" data-set="plugins" aria-controls="setPage-plugins" data-t hidden>Plugins</button>
-    <button type="button" role="tab" id="setTab-about" data-set="about" aria-controls="setPage-about" data-t>About</button>
+  <div class="row-head set-head"><div class="segs set-tabs" id="setTabs" role="tablist" aria-label="Settings">
+    <button type="button" role="tab" class="opt" id="setTab-general" data-set="general" aria-controls="setPage-general" data-t>General</button>
+    <button type="button" role="tab" class="opt" id="setTab-usage" data-set="usage" aria-controls="setPage-usage" data-t>Allowances</button>
+    <button type="button" role="tab" class="opt" id="setTab-network" data-set="network" aria-controls="setPage-network" data-t>Network and sharing</button>
+    <button type="button" role="tab" class="opt" id="setTab-models" data-set="models" aria-controls="setPage-models" data-t>Models</button>
+    <button type="button" role="tab" class="opt" id="setTab-privacy" data-set="privacy" aria-controls="setPage-privacy" data-t>Privacy</button>
+    <button type="button" role="tab" class="opt" id="setTab-otel" data-set="otel" aria-controls="setPage-otel" data-feature="otel" data-t>Observability</button>
+    <button type="button" role="tab" class="opt" id="setTab-sync" data-set="sync" aria-controls="setPage-sync" data-t>Sync and backup</button>
+    <button type="button" role="tab" class="opt" id="setTab-plugins" data-set="plugins" aria-controls="setPage-plugins" data-t hidden>Plugins</button>
+    <button type="button" role="tab" class="opt" id="setTab-about" data-set="about" aria-controls="setPage-about" data-t>About</button>
   </div><input class="sess-filter set-q" id="setQ" type="search" spellcheck="false" autocomplete="off" placeholder="Find a setting" aria-label="Find a setting" data-tp></div>
   <p class="set-none" id="setNone" role="status" hidden></p>
   <section class="set-page" id="setPage-general" role="tabpanel" aria-labelledby="setTab-general">
@@ -566,6 +564,7 @@
 <script src="plugins/routing/shared.js"></script>
 <script src="plugins/usage/i18n.js"></script>
 <script src="plugins/usage/client.js"></script>
+<script src="plugins/usage/rank-view.js"></script>
 <script src="plugins/doctor/i18n.js"></script>
 <script src="plugins/doctor/client.js"></script>
 <script src="plugins/metrics/i18n.js"></script>

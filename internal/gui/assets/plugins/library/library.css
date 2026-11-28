@@ -10,7 +10,7 @@
 .lib-head {
   position: sticky; top: 0; z-index: 5;
   display: flex; align-items: center; gap: 8px; flex: none;
-  margin: 0; padding: 6px 0 4px;
+  margin: 0; padding: 4px 0 3px;
   --bleed-l: 12px; --bleed-r: 12px;
 }
 .lib-head::before {
@@ -21,11 +21,11 @@
   box-shadow: 0 1px 0 transparent; transition: box-shadow .18s var(--ease);
 }
 /* the window's view is padded 2px at the top: the strip reaches over it */
-body.window .lib-head { top: -2px; margin: -2px 0 0; padding: 8px 0 4px; --bleed-l: 16px; --bleed-r: 16px; }
+body.window .lib-head { top: -2px; margin: -2px 0 0; padding: 6px 0 3px; --bleed-l: 16px; --bleed-r: 16px; }
 @media (max-width: 760px), (pointer: coarse) and (max-width: 1024px) {
   body.web .lib-head {
     flex-wrap: wrap;
-    margin: -2px 0 0; padding: 8px 0 4px;
+    margin: -2px 0 0; padding: 6px 0 3px;
     --bleed-l: var(--view-left); --bleed-r: var(--view-right);
   }
   body.web .lib-tabs { max-width: 100%; flex-wrap: wrap; }
@@ -44,6 +44,11 @@ body.window .lib-head { top: -2px; margin: -2px 0 0; padding: 8px 0 4px; --bleed
 .lib-head.stuck::before { box-shadow: 0 1px 0 var(--line-2); }
 .lib-tabs .opt { height: 24px; padding: 0 12px; font-size: 12.5px; }
 .lib-more, .lib-discover, .lib-backups, .lib-exportdir { display: inline-flex; align-items: center; gap: 5px; }
+/* the file/backup buttons now live under one More menu: their callbacks,
+   names, titles and disabled states are unchanged, only the row of eight
+   is folded away. The holder is zero-sized and never in the pointer's way. */
+.lib-headmenu { position: absolute; width: 0; height: 0; overflow: hidden; visibility: hidden; }
+.lib-headmore { display: inline-flex; align-items: center; gap: 5px; flex: none; }
 .lib-mini { display: inline-grid; place-items: center; color: var(--muted); }
 .lib-mini svg { width: 13px; height: 13px; }
 .lib-body { display: flex; flex-direction: column; flex: none; }
@@ -140,6 +145,7 @@ button.row.lib-hubfolded:hover { background: var(--pill); }
   .lib-hubtag { display: none; }
   /* the file buttons go icon-only, so the sticky head keeps its height */
   .lib-headacts .lib-more span, .lib-headacts .lib-backups span, .lib-headacts .lib-exportdir span, .lib-headacts .lib-export span, .lib-headacts .lib-import span { display: none; }
+  .lib-headacts .lib-headmore > span:not(.lib-mini) { display: none; }
 }
 
 /* the glyph at the front of a row: drawn, in the text colour */
@@ -501,7 +507,7 @@ input.lib-setname:focus { border-color: var(--accent); box-shadow: 0 0 0 3px col
 }
 
 /* a list's heading: its label, and a quiet line of what it does */
-#view-library .row-head { height: auto; min-height: 26px; margin: 18px 0 6px; padding: 0 2px; gap: 12px; }
+#view-library .row-head { height: auto; min-height: 26px; margin: 13px 0 5px; padding: 0 2px; gap: 12px; }
 #view-library .row-head .note { min-width: 0; font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #view-library .row-head .lib-updall { height: 24px; padding: 0 9px; font-size: 12px; }
 /* every skill out of the library at once (#449): red from the start */

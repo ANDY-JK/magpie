@@ -1,7 +1,15 @@
-/* The Doctor page: who is resting, why, and what failed lately. Cards for
-   the counts, a row for each resting key or account and each provider's
-   failures, with Try now and Open. */
-.dr-head { display: flex; align-items: center; gap: 10px; margin: 2px 0 12px; flex-wrap: wrap; }
+/* The Doctor page: one place for health, masking, model checks, ranking and
+   exceptions. Cards for the counts, a row for each resting key or account
+   and each provider's failures, with Try now and Open. */
+.dr-tabs { margin: 2px 0 10px; }
+.dr-part[hidden] { display: none; }
+/* the masking page is borrowed into our tab; it keeps its own scroll (the
+   reader, reach() and deep links ask for #view-masking), so give its host a
+   height and let that box scroll. Metrics is short, so it needs no bound. */
+#drMaskHost { height: calc(100vh - 150px); min-height: 320px; }
+#drMaskHost > .view.dr-embedded { height: 100%; overflow-y: auto; padding: 0; }
+#drMetricsHost > .view.dr-embedded { padding: 0; }
+.dr-head { display: flex; align-items: center; gap: 10px; margin: 2px 0 10px; flex-wrap: wrap; }
 .dr-title { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .dr-title b { font-size: 15px; }
 .dr-read { font-size: 11.5px; color: var(--faint); font-variant-numeric: tabular-nums; }
@@ -23,6 +31,19 @@
 .dr-idle .dr-why { background: var(--card-2); color: var(--muted); }
 .dr-none { margin: 4px 0 12px; color: var(--muted); }
 .dr-note { margin-top: 14px; color: var(--faint); }
+/* Models and Ranking tabs: cards for each provider's models and the shared
+   rank cards. Both reuse app.css's .badge/.rank-*; only the Doctor's own
+   boxes and spacing are here, with no new breakpoint. */
+.dr-model-list { display: flex; flex-direction: column; gap: 10px; }
+.dr-model-card { padding: 10px 12px; border-radius: 10px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
+.dr-model-card .dr-head { margin-bottom: 6px; }
+.dr-model-acts { margin-left: 0; margin-bottom: 4px; }
+.dr-model-result { margin-top: 4px; }
+.dr-model-why { color: var(--faint); }
+.dr-model-rows .dr-model-row { align-items: center; gap: 8px; flex-wrap: wrap; }
+.dr-model-caps { display: inline-flex; gap: 4px; flex: none; }
+.dr-rank-period { margin-bottom: 10px; }
+.dr-rank-by { margin-bottom: 6px; }
 @media (max-width: 560px) {
   .dr-why { max-width: 45%; }
   .dr-when { display: none; }

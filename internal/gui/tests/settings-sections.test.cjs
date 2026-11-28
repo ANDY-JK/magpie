@@ -228,8 +228,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert.deepEqual(await overflow(page), [], what + ": nothing runs off to the side");
           assert.equal(await page.locator("#setTabs [role=tab]:visible").count(), TABS.length, what + ": every tab shown");
           // the tabs take a few lines at most, and the part starts under them
-          const h = await page.locator("#setTabs").evaluate((e) => e.getBoundingClientRect().height);
-          assert(h <= 3 * 26, what + `: the tabs ${h}px tall`);
+          const lines = await page.locator("#setTabs [role=tab]:visible").evaluateAll((bs) => new Set(bs.map((b) => Math.round(b.getBoundingClientRect().top))).size);
+          assert(lines <= 3, what + `: the tabs ${lines} lines tall`);
           const under = await page.evaluate(() => document.querySelector("#setPage-general").getBoundingClientRect().top - document.querySelector("#setTabs").getBoundingClientRect().bottom);
           assert(under >= 0, what + ": the part under the tabs");
           // the last tab, on the last line, reached with one click, moving nothing

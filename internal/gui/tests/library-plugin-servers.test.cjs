@@ -102,14 +102,17 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const filesRow = page.locator("#view-library .lib-server").filter({ has: page.locator('.lib-health[data-server="files"]') });
         assert.equal(await filesRow.locator(".lib-tag.lib-plugin").count(), 0, "the user's own server says nothing of a plugin");
 
-        // the header's Plugins button opens the Plugins page: app.js's own
-        // show, watched here so the click is the only thing judged
-        const plg = page.locator("#view-library .lib-headacts .lib-plugins");
-        assert.equal(await plg.textContent(), w.plugins);
-        assert.equal(await plg.getAttribute("aria-label"), w.plugins);
+        // the seventh tab is the Plugins page's entry: it opens the page
+        // with the app's own show, watched so the click is only thing judged
+        const plg = page.locator("#view-library .lib-tabs .opt").filter({ hasText: w.plugins });
+        assert.equal((await plg.textContent()).trim(), w.plugins);
         await page.evaluate(() => { window.__shownViews = []; window.show = (v) => { window.__shownViews.push(v); return true; }; });
         await plg.click();
         assert.deepEqual(await page.evaluate(() => window.__shownViews), ["plugins"]);
+        // the duplicate entry is gone from the header, and the tab is not
+        // remembered as the Library tab (there is nothing to render there)
+        assert.equal(await page.locator("#view-library .lib-plugins").count(), 0);
+        assert.notEqual(await page.evaluate(() => localStorage.getItem("magpie.libTab")), "plugins");
         await ctx.close();
       });
     }

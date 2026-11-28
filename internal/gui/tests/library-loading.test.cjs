@@ -73,9 +73,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert.equal(await skel.getAttribute("aria-busy"), "true");
 
     const tabs = v.locator(".lib-head .lib-tabs .opt");
-    assert.deepEqual(await tabs.allTextContents(), ["Instructions", "MCP servers", "Skills", "Hooks", "Subagents", "RTK"]);
+    assert.deepEqual(await tabs.allTextContents(), ["Instructions", "MCP servers", "Skills", "Hooks", "Subagents", "RTK", "Plugins"]);
     assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Skills");
-    assert.ok(await v.locator(".lib-head .lib-more").isDisabled(), "the folder waits for the library");
+    assert.ok(await v.locator(".lib-headmenu .lib-more").isDisabled(), "the folder waits for the library");
     // Skills in outline: rows with a switch, no section heading
     assert.equal(await skel.locator(".row-head").count(), 0);
     assert.ok(await skel.locator(".lib-sk-switch").count() >= 3);
@@ -88,11 +88,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
     const before = await v.locator(".lib-tabs").boundingBox();
     open();
-    await v.locator(".lib-head .lib-more:not([disabled])").waitFor();
+    await v.locator(".lib-headmenu .lib-more:not([disabled])").waitFor({ state: "attached" });
     assert.equal(await v.locator(".lib-skel").count(), 0, "the outline goes");
-    assert.deepEqual(await v.locator(".lib-tabs .opt").allTextContents(), ["Instructions", "MCP servers · 1", "Skills · 1", "Hooks", "Subagents", "RTK"]);
+    assert.deepEqual(await v.locator(".lib-tabs .opt").allTextContents(), ["Instructions", "MCP servers · 1", "Skills · 1", "Hooks", "Subagents", "RTK", "Plugins"]);
     assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Instructions");
-    assert.equal(await v.locator(".lib-head .lib-more").getAttribute("title"), "~/.magpie/library");
+    assert.equal(await v.locator(".lib-headmenu .lib-more").getAttribute("title"), "~/.magpie/library");
     const after = await v.locator(".lib-tabs").boundingBox();
     assert.deepEqual([after.x, after.y], [before.x, before.y], "the tabs don't move");
     await v.getByText("Write it once", { exact: false }).waitFor();
@@ -135,7 +135,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.goto("http://magpie.test/");
       await page.locator('button[data-view="library"]').click();
       const v = page.locator("#view-library");
-      await v.locator(".lib-head .lib-more:not([disabled])").waitFor();
+      await v.locator(".lib-headmenu .lib-more:not([disabled])").waitFor({ state: "attached" });
       assert.equal(await v.locator(".lib-skel").count(), 0, "drawn from the glance, no outline");
       const wait = v.locator(".lib-found-wait");
       await wait.waitFor();

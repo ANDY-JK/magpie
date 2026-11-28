@@ -6,8 +6,8 @@
 // button posts), Probe and recover (gateway/probe, which asks the vendor
 // first) and Try all, a fifth of a second apart. The page reads itself again
 // every 45 seconds while it is in sight. Nothing is changed by the page
-// itself. English and Chinese, Chromium and WebKit; no backend, the API is
-// faked.
+// itself. English and Chinese, and the model checks in Traditional Chinese,
+// Japanese and German too, Chromium and WebKit; no backend, the API is faked.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -28,6 +28,12 @@ const relay = {
     { id: "k5", name: "Locked", masked: "sk-…5", on: true, rest: { why: "restricted", status: 403, until: soon(600), key: "relay#k5", error: "This account was restricted" } },
   ],
   balanceToken: { takes: false, set: false }, proxy: "",
+  // the model checks: a relay's models, one settled and one failed, each
+  // asked every 7 days
+  capProbe: { models: {
+    "model-text": { at: new Date(Date.now() - 60e3).toISOString(), ok: true, interval: 7 * 86400000 },
+    "model-vision": { at: new Date(Date.now() - 120e3).toISOString(), ok: false, interval: 7 * 86400000 },
+  } },
 };
 const CATS = [
   { app: "DuMate", provider: "relay", source: "C:/Users/me/AppData/Roaming/qianfan-desktop-app/qianfan_desk_xdg/acct/config/opencode/opencode.json", count: 3,
@@ -170,6 +176,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.goto("http://magpie.test/");
       await page.locator('[data-view="doctor"]').click();
       await page.locator("#view-doctor").waitFor();
+      // the Doctor is now one page with tabs; its lists live in Exceptions
+      await page.locator('#drTabs button[data-dr="unrest"]').click();
       await page.waitForFunction(() => document.querySelector("#drRestCount")?.textContent.includes("5"));
       // what the page is, and the counts
       assert.equal((await page.locator("#drTitle").textContent()).trim(), w.title);
@@ -276,4 +284,48 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(errors, []);
     });
   }
+
+  // the model checks say what each relay model's last answer settled, and
+  // how often it is asked again, in the page's own language: "settled" was
+  // English in Chinese, and the heading and interval were English in
+  // Traditional Chinese, Japanese and German
+  test(`${engine}: the model checks say their words in every language`, async (t) => {
+    const W = {
+      zh: { head: "模型体检", count: "2 个模型", settled: "已探明", failed: "失败", every: "每 7 天检查一次" },
+      "zh-TW": { head: "模型檢查", count: "2 個模型", settled: "已探明", failed: "失敗", every: "每 7 天檢查一次" },
+      ja: { head: "モデルの確認", count: "2 件のモデル", settled: "確認済み", failed: "失敗", every: "7 日ごとに確認" },
+      de: { head: "Modellprüfungen", count: "2 Modelle", settled: "Geprüft", failed: "fehlgeschlagen", every: "Alle 7 Tage geprüft" },
+    };
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    for (const [lang, w] of Object.entries(W)) await t.test(lang, async () => {
+      const state = { unrest: [], probes: [], lifted: new Set(), reads: 0 };
+      const page = await (await browser.newContext({ viewport: { width: 1000, height: 700 }, reducedMotion: "reduce", locale: lang })).newPage();
+      const errors = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await page.route("http://magpie.test/**", server(lang, state));
+      await page.goto("http://magpie.test/");
+      await page.locator('[data-view="doctor"]').click();
+      await page.locator('#drTabs button[data-dr="unrest"]').click();
+      await page.waitForFunction(() => !document.querySelector("#drProbeHeadRow")?.hidden
+        && document.querySelectorAll("#drProbe .dr-rest").length === 2, null, { timeout: 5000 });
+      const got = await page.evaluate(() => {
+        const rows = [...document.querySelectorAll("#drProbe .dr-rest")];
+        return {
+          head: document.querySelector("#drProbeHead").textContent.trim(),
+          count: document.querySelector("#drProbeCount").textContent.trim(),
+          subs: rows.map((r) => r.querySelector(".sub").textContent.trim()),
+          hints: rows.map((r) => r.querySelector(".hint").textContent.trim()),
+          names: rows.map((r) => r.querySelector(".name").textContent.trim()),
+        };
+      });
+      assert.equal(got.head, w.head, "Model checks at " + JSON.stringify(got));
+      assert.equal(got.count, w.count, "the number of checks at " + JSON.stringify(got));
+      assert.deepEqual(got.subs, [w.settled, w.failed], "what each check settled at " + JSON.stringify(got));
+      assert.deepEqual(got.hints, [w.every, w.every], "how often each is asked at " + JSON.stringify(got));
+      assert.deepEqual(got.names, ["Relay · model-text", "Relay · model-vision"]);
+      assert.deepEqual(errors, []);
+      await page.context().close();
+    });
+  });
 }

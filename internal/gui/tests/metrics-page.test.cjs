@@ -141,7 +141,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.addInitScript(ticker);
       await page.route("http://magpie.test/**", server(lang, state));
       await page.goto("http://magpie.test/");
-      await page.locator('[data-view="metrics"]').click();
+      // Metrics moved into the Doctor page's Overview tab (its nav link is gone)
+      await page.locator('[data-view="doctor"]').click();
+      await page.locator('#drTabs button[data-dr="overview"]').click();
       await page.locator("#view-metrics").waitFor();
       await page.waitForFunction(() => document.querySelectorAll("#mtLive .kpi").length === 2);
       // what the page is
@@ -222,7 +224,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       page.on("pageerror", (e) => errors.push(e.message));
       await page.route("http://magpie.test/**", server(lang, state));
       await page.goto("http://magpie.test/");
-      await page.locator('[data-view="metrics"]').click();
+      // Metrics moved into the Doctor page's Overview tab (its nav link is gone)
+      await page.locator('[data-view="doctor"]').click();
+      await page.locator('#drTabs button[data-dr="overview"]').click();
       await page.locator("#view-metrics").waitFor();
       // busy's placeholder is drawn where its numbers would be; the page as
       // a whole is there, and the reads that worked still show

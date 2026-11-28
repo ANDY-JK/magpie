@@ -20020,9 +20020,10 @@ function tabKeys(tabs, sel) {
 }
 
 // The Settings page is a page per part (#471: one long scroll of some 45
-// rows): a tab for each over them, in the warm-ups' look, its rows alone
-// under it. The part is kept in the address (?view=settings&tab=privacy) so
-// a reload comes back to it, and remembered for the window opened again.
+// rows): a tab for each over them, the page's segmented control (.segs/.opt)
+// with its thumb, its rows alone under it. The part is kept in the address
+// (?view=settings&tab=privacy) so a reload comes back to it, and remembered
+// for the window opened again.
 // A part with no row to show here (every one hidden on this system) has no
 // tab. A click on a tab leaves the page where it is: the tabs at the top
 // stay where they were and the part comes in under them. Picked in the
@@ -20064,6 +20065,9 @@ function setSetTab(tab, remember) {
     $("#setPage-" + id).hidden = !on;
   }
   setShown = tab;
+  // the parts' tabs are a segmented control like the pages' own, its
+  // selection the same thumb gliding to the one picked
+  slide($("#setTabs"), "set");
   if (tab === "usage") allowSync();
   // each agent's row is read only where it is shown
   if (view === "settings" && tab === "privacy" && !setQuery) loadSessionReads();
@@ -22971,7 +22975,11 @@ function maskedBadge(m) {
 // tray panel opens the window on it
 function openMaskRecord(key) {
   if (mode !== "window") return void api("window/main?view=masking" + (key ? "&key=" + key : ""), {}).catch(() => {});
-  show("masking").then((went) => { if (went !== false && key && view === "masking") magpie.call("masking", "focus", key); });
+  // Masking is now the Doctor page's tab: show() redirects there and borrows
+  // its view, so ask for the focus once that page's tab has settled.
+  show("masking").then((went) => {
+    if (went !== false && key && (view === "masking" || view === "doctor")) magpie.call("masking", "focus", key);
+  });
 }
 
 // renderRedactRules: the user's own secret rules (#195), all set on their own each time
@@ -24017,6 +24025,12 @@ addEventListener("scroll", () => import("./scrollends.js"), { capture: true, pas
 
 let settingsLoad = Promise.resolve(); // show()'s read of Settings, for openSettingsAt
 async function show(v) {
+  // Masking and Metrics moved into the Doctor page as tabs: an address, a
+  // link or the tray asking for them lands on that tab instead.
+  if (v === "masking" || v === "metrics") {
+    window.doctorPartWanted = v === "masking" ? "masking" : "overview";
+    v = "doctor";
+  }
   // a built-in page a plugin's page replaces (magpie.page.replaces) opens that
   v = magpie.replacing?.(v) || v;
   // a page gateway mode leaves out (a link to it, an address kept) opens Providers
@@ -24065,6 +24079,8 @@ async function show(v) {
   if (v === "settings") $("#prefs").setAttribute("aria-current", "page"); else $("#prefs").removeAttribute("aria-current");
   navSubs();
   for (const id of ["agents", "providers", "plugins", "settings", ...magpie.pages()]) $("#view-" + id).hidden = v !== id;
+  // drawn while the page was hidden, the parts' tab thumb takes its row now
+  if (v === "settings") slide($("#setTabs"), "set");
   // back to where the reader was in it, and again once it has what it loads
   const back = () => backAfterLoad($("#view-" + v));
   requestAnimationFrame(back);

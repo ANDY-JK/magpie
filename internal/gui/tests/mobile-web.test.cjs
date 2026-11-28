@@ -137,7 +137,7 @@ async function go(page, view) {
   // this exercises the phone's horizontal navigation strip too.
   await page.locator(view === "settings" ? "#prefs" : `#nav [data-view="${view}"]`).click();
   await page.locator(`#view-${view}`).waitFor();
-  if (view === "library") await page.locator("#view-library .lib-more:not(:disabled)").waitFor();
+  if (view === "library") await page.waitForFunction(() => [...document.querySelectorAll("#view-library .lib-headmore, #view-library .lib-more")].some((b) => !b.disabled));
   if (view === "plugins") await page.locator("#view-plugins .pm-find").waitFor();
   if (view === "usage") {
     await page.locator("#usageAgents .row.stat").waitFor();
@@ -275,10 +275,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
               if (view === "agents") await agentsFit(page);
               if (view === "usage") await usageFits(page);
               if (view === "library") {
-                await Promise.all([
-                  page.waitForResponse(r => new URL(r.url()).pathname === "/api/library/reveal"),
-                  page.getByRole("button", { name: lang === "en" ? "Library folder" : "资源库文件夹", exact: true }).click(),
-                ]);
+                const folderName = lang === "en" ? "Library folder" : "资源库文件夹";
+                const more = page.locator("#view-library .lib-headmore");
+                const revealed = page.waitForResponse(r => new URL(r.url()).pathname === "/api/library/reveal");
+                if (await more.count()) {
+                  await more.click();
+                  await page.locator(".row-menu .rm-name", { hasText: folderName }).click();
+                } else {
+                  await page.getByRole("button", { name: folderName, exact: true }).click();
+                }
+                await revealed;
                 assert.deepEqual(opened, [{ path: "/test/library" }], "Library folder must be reachable");
               }
               } catch (e) { failures.push(view + ": " + e.message); }

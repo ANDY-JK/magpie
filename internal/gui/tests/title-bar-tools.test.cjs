@@ -109,7 +109,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await page.locator(p.head).waitFor();
           await page.locator("#crumb b").waitFor();
           // the Library's buttons have their tooltips once it has loaded
-          if (p.name.startsWith("library")) await page.locator("#view-library .lib-more:not([disabled])").waitFor();
+          if (p.name.startsWith("library")) await page.locator("#view-library .lib-headmore:not([disabled])").waitFor();
           if (p.name === "library mcp") await page.locator("#view-library .lib-discover").waitFor();
           if (/plugins (discover|installed)/.test(p.name)) await page.locator("#view-plugins .pm-mirror").waitFor();
           // settled: two frames with the same bar
