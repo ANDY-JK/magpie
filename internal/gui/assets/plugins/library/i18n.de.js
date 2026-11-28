@@ -5,6 +5,8 @@
 // English.
 magpie.strings({
   de: {
+    "No plugin from an agent here": "Kein Plugin eines Agenten hier",
+    "magpie lists the plugins Claude Code, Cursor, Zed and the rest install themselves; none is in their folders.": "magpie listet nur die Plugins, die Claude Code, Cursor, Zed und die übrigen selbst installieren; in ihren Ordnern ist keines.",
     "Show more ({n} left)": "Mehr zeigen (noch {n})",
     "Not through the router": "Nicht über den Router",
     "Each agent is given its own entry for it, as with the MCP router off": "Jeder Agent bekommt einen eigenen Eintrag dafür, wie bei ausgeschaltetem MCP-Router",

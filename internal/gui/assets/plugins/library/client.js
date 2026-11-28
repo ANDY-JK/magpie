@@ -757,6 +757,8 @@ magpie.plugin("library", (ctx) => {
       box.append(card, head("60px"), rows(6, true));
     } else if (which === "rtk") {
       box.append(rows(1, false), head("60px"), rows(5, true));
+    } else if (which === "plugins") {
+      box.append(head("60px"), rows(6, false));
     } else {
       box.append(rows(5, true));
     }
@@ -785,6 +787,7 @@ magpie.plugin("library", (ctx) => {
       ["hooks", t("Hooks") + n("hooks")],
       ["subagents", t("Subagents") + n("subagents")],
       ["rtk", "RTK"],
+      ["plugins", t("Plugins")],
     ], tab, openTab);
     tabs.classList.add("lib-tabs");
     head.append(tabs);
@@ -948,6 +951,7 @@ magpie.plugin("library", (ctx) => {
     else if (tab === "rtk") renderRTK(body);
     else if (tab === "hooks") renderHooks(body);
     else if (tab === "subagents") renderSubagents(body);
+    else if (tab === "plugins") renderPlugins(body);
     else renderSkills(body);
     page.append(body);
     for (const n of body.querySelectorAll(".row-head .note")) n.title = n.textContent;
@@ -3506,6 +3510,40 @@ magpie.plugin("library", (ctx) => {
     modal = { save, dirty: () => JSON.stringify(d) !== original };
     openLib(ed);
     if (!s) requestAnimationFrame(() => name.focus());
+  }
+
+  // ---------- the agents' own plugins ----------
+  // The plugins an agent application installed for itself — Claude Code's
+  // under ~/.claude/plugins, Cursor's and Zed's extensions — read from each
+  // app's folder and listed read-only (internal/library/plugins.go). magpie
+  // installs and removes none of them: magpie's own plugins are the Plugins
+  // page, and these are the agent's.
+  function renderPlugins(body) {
+    const list = lib.plugins || [];
+    if (!list.length) {
+      body.append(empty(
+        t("No plugin from an agent here"),
+        t("magpie lists the plugins Claude Code, Cursor, Zed and the rest install themselves; none is in their folders."),
+      ));
+      return;
+    }
+    let agent = "";
+    let group = null;
+    for (const p of list) {
+      if (p.agent !== agent) {
+        agent = p.agent;
+        const rh = el("div", "row-head");
+        rh.append(el("span", "label", p.agentName || p.agent), el("span", "grow"), el("span", "hint", String(list.filter((x) => x.agent === p.agent).length)));
+        body.append(rh);
+        group = el("div", "list lib-list");
+        body.append(group);
+      }
+      const row = el("div", "row lib-row");
+      const who = el("div", "who");
+      who.append(el("div", "name", p.name), el("div", "sub", (p.version ? p.version + " · " : "") + tilde(p.path)));
+      row.append(who, el("span", "grow"));
+      group.append(row);
+    }
   }
 
   // ---------- skills ----------

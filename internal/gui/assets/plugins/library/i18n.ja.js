@@ -5,6 +5,8 @@
 // English.
 magpie.strings({
   ja: {
+    "No plugin from an agent here": "エージェント自身のプラグインはありません",
+    "magpie lists the plugins Claude Code, Cursor, Zed and the rest install themselves; none is in their folders.": "magpie は Claude Code、Cursor、Zed などが自分で入れたプラグインを一覧するだけで、今はどのフォルダーにもありません。",
     "Show more ({n} left)": "さらに表示（残り {n} 件）",
     "Not through the router": "ルーターを通さない",
     "Each agent is given its own entry for it, as with the MCP router off": "各エージェントに個別のエントリを渡します（MCP ルーターがオフのときと同じ）",

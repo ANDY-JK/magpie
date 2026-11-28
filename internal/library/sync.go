@@ -496,7 +496,11 @@ type View struct {
 	FoundSkills    []FoundSkill        `json:"foundSkills"`
 	// NewSkills are skills a check found its skills' repositories to have
 	// added beside them, to add or set aside
-	NewSkills    []NewSkill        `json:"newSkills"`
+	NewSkills []NewSkill `json:"newSkills"`
+	// Plugins are the plugins the agents here have installed of their own,
+	// read from each app's folder (plugins.go): read-only, and none of
+	// magpie's, which live on the Plugins page.
+	Plugins      []PluginView      `json:"plugins"`
 	Projects     []ProjectView     `json:"projects"`
 	Instructions *InstructionsView `json:"instructions"`
 	Dir          string            `json:"dir"`
@@ -590,7 +594,7 @@ func readView(problems []Problem, glance bool) (*View, error) {
 	// through every agent's folders, in WSL too (#1624)
 	targets, asleep := targetsAsleep(false)
 	exp, hasExport := exportThere()
-	v := &View{Agents: []AgentView{}, Servers: []ServerView{}, Skills: []SkillView{}, FoundSkills: []FoundSkill{}, Instructions: l.instructionsView(targets, asleep), Dir: Dir(), Backups: BackupDir(), SkillsDir: skillsDir(), SetsDir: setsDir(), Exported: hasExport, Export: exp, CopySkills: l.CopySkills, SharedSkills: l.SharedSkills, SharedDir: sharedSkillsDir(), MCPHub: l.MCPHub, HubPath: gateway.HubMCPPath, HubNote: settings.Shared().RouterNote, HubName: gateway.HostName(), Partial: glance}
+	v := &View{Plugins: pluginsOf(targets), Agents: []AgentView{}, Servers: []ServerView{}, Skills: []SkillView{}, FoundSkills: []FoundSkill{}, Instructions: l.instructionsView(targets, asleep), Dir: Dir(), Backups: BackupDir(), SkillsDir: skillsDir(), SetsDir: setsDir(), Exported: hasExport, Export: exp, CopySkills: l.CopySkills, SharedSkills: l.SharedSkills, SharedDir: sharedSkillsDir(), MCPHub: l.MCPHub, HubPath: gateway.HubMCPPath, HubNote: settings.Shared().RouterNote, HubName: gateway.HostName(), Partial: glance}
 	for _, t := range targets {
 		av := AgentView{ID: t.Agent.ID, Name: t.Agent.Name, Icon: t.Agent.Icon, Instructions: t.Instructions, Skills: t.Skills,
 			SkillsAlso: t.SkillsAlso, Note: t.Note, MCPVia: t.MCPVia, ProjectSkills: ProjectSkillsDir(t.Agent.ID), ProjectMCP: ProjectMCPFile(t.Agent.ID),

@@ -48,6 +48,12 @@ type Target struct {
 	// Settings is Claude Code's settings.json, whose permissions.deny
 	// leaves out the tools of a server turned off (mcp_tools_off.go)
 	Settings string
+	// Plugins is the folder the agent application keeps its own plugins in,
+	// one folder to a plugin: Claude Code's ~/.claude/plugins, Cursor's and
+	// Zed's extensions. The library lists what is there, read-only
+	// (plugins.go); it neither installs nor removes one, magpie's own
+	// Plugins page being another thing.
+	Plugins string
 	// Gone is an agent no longer installed here that still has what magpie
 	// gave it (held): a sync only takes things out of it, as they are
 	// unticked, and gives it nothing.
@@ -150,6 +156,7 @@ func targetOf(a *agent.Agent) *Target {
 		t.MCP = &mcpFile{Path: claudeJSON(), Format: fmtClaude}
 		t.Skills = filepath.Join(d, "skills")
 		t.Settings = filepath.Join(d, "settings.json")
+		t.Plugins = filepath.Join(d, "plugins")
 	case "codex":
 		d := codexDir()
 		t.Instructions = filepath.Join(d, "AGENTS.md")
@@ -161,6 +168,7 @@ func targetOf(a *agent.Agent) *Target {
 		t.Instructions = filepath.Join(d, "GEMINI.md")
 		t.MCP = &mcpFile{Path: filepath.Join(d, "settings.json"), Format: fmtGemini}
 		t.Skills = filepath.Join(d, "skills")
+		t.Plugins = filepath.Join(d, "extensions")
 	case "agy":
 		// Antigravity — the app and agy alike — reads its user-wide
 		// customizations from ~/.gemini/config: GEMINI.md there (as well as
@@ -249,6 +257,7 @@ func targetOf(a *agent.Agent) *Target {
 		d := filepath.Join(h, ".cursor")
 		t.MCP = &mcpFile{Path: filepath.Join(d, "mcp.json"), Format: fmtCursor}
 		t.Skills = filepath.Join(d, "skills")
+		t.Plugins = filepath.Join(d, "extensions")
 	case "copilot":
 		d := appdir.Getenv("COPILOT_HOME")
 		if d == "" {
@@ -496,6 +505,8 @@ func targetOf(a *agent.Agent) *Target {
 		// ProjectSettingsContent.context_servers, zed-industries/zed
 		// 2c99f547; lc on Discord)
 		t.MCP = &mcpFile{Path: a.Path, Format: fmtZed}
+		// the extensions Zed installed here, one folder each
+		t.Plugins = filepath.Join(filepath.Dir(a.Path), "extensions", "installed")
 	case "kiro-cli":
 		// Kiro CLI — and the Kiro IDE, which reads the same files — finds
 		// its global skills in ~/.kiro/skills, its user-wide MCP servers

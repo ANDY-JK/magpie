@@ -5,6 +5,8 @@
 // English.
 magpie.strings({
   "zh-TW": {
+    "No plugin from an agent here": "這裡沒有 agent 自己的外掛",
+    "magpie lists the plugins Claude Code, Cursor, Zed and the rest install themselves; none is in their folders.": "magpie 只列出 Claude Code、Cursor、Zed 等 agent 應用自己安裝的外掛；它們的資料夾裡現在沒有。",
     "Show more ({n} left)": "顯示更多（還有 {n} 個）",
     "Not through the router": "不經過路由",
     "Each agent is given its own entry for it, as with the MCP router off": "每個 Agent 各自有它的條目，和關掉 MCP 路由時一樣",

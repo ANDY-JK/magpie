@@ -19,6 +19,12 @@ const view = {
   instructions: { agents: [], sets: [] }, servers: [], foundServers: [], skills: [], projects: [], foundSkills: [], problems: [], hooks: [], subagents: [],
   skillsDir: `${HOME}/.magpie/library/skills`, setsDir: `${HOME}/.magpie/library/instruction-sets`,
   exported: false,
+  // the agent applications' own plugins, as internal/library/plugins.go reads
+  // them: read-only, and not magpie's (those are the Plugins page)
+  plugins: [
+    { name: "ecc", version: "1.2.0", agent: "claude", agentName: "Claude Code", path: `${HOME}/.claude/plugins/ecc` },
+    { name: "everything-claude-code", version: "", agent: "claude", agentName: "Claude Code", path: `${HOME}/.claude/plugins/marketplaces/ecc/plugins/everything-claude-code` },
+  ],
 };
 
 function serve(lang, opened) {
@@ -72,11 +78,30 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator('button[data-view="library"]').click();
         await page.locator("#view-library .lib-body:not(.lib-skel)").first().waitFor();
 
-        // six tabs, in order; the labels are the page's language, the last RTK
+        // seven tabs, in order; the last is Plugins, the label the core word
         const tabs = page.locator("#view-library .lib-tabs .opt");
-        assert.equal(await tabs.count(), 6, "six tabs");
+        assert.equal(await tabs.count(), 7, "seven tabs");
         assert.equal((await tabs.first().textContent()).trim(), word("Instructions"));
-        assert.equal((await tabs.last().textContent()).trim(), "RTK");
+        assert.equal((await tabs.nth(5).textContent()).trim(), "RTK");
+        assert.equal((await tabs.last().textContent()).trim(), word("Plugins"));
+
+        // the Plugins tab lists the agents' own plugins, not magpie's:
+        // each agent named, each plugin with its version and path
+        await tabs.last().click();
+        const pane = page.locator("#view-library .lib-body:not(.lib-skel)").first();
+        await pane.locator(".lib-row .name").first().waitFor();
+        assert.equal(await pane.locator(".lib-row").count(), 2, "the two plugins");
+        const names = (await pane.locator(".lib-row .name").allTextContents()).map((x) => x.trim());
+        assert.deepEqual(names, ["ecc", "everything-claude-code"]);
+        assert.ok((await pane.locator(".lib-row .sub").first().textContent()).includes("1.2.0"), "the version");
+        assert.ok((await pane.locator(".lib-row .sub").first().textContent()).includes("~/.claude/plugins/ecc"), "the path, ~ for home");
+        assert.equal(await page.evaluate(() => localStorage.getItem("magpie.libTab")), "plugins", "the tab is remembered");
+        // and no duplicate header entry to magpie's own Plugins page
+        assert.equal(await page.locator("#view-library .lib-plugins").count(), 0, "no header entry");
+
+        // back on Instructions, where the More menu lives
+        await tabs.first().click();
+        await page.locator("#view-library .lib-body:not(.lib-skel)").first().waitFor();
 
         // one More button, its name its own text; each folded action's
         // aria-label is its own visible label, in the page's language
