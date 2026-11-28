@@ -100,3 +100,77 @@ func TestChineseInputTooLongGoesToTheNextMember(t *testing.T) {
 		}
 	}
 }
+
+// relaymoor's free tier caps one request's context under the model's own
+// window: zcode's group/never-stuck got 400 "Free tier context limit is
+// 272K. Shorten your prompt or upgrade to Plus / Pro.（请求编号：…）" and the
+// turn ended there, the group's next member never asked over 932K tokens
+// of history. The tier is the relay's, as B.ai's input cap is (#2445): a
+// paid tier of the same relay, or another member, may hold the request,
+// so it goes the way an overflow goes — the next member with room is
+// asked, nobody rests, another account of the same model isn't. Alone,
+// the agent is told context_length_exceeded, so it compacts, rather than
+// the relay's upsell as a plain invalid request.
+func TestTierContextCapGoesToTheNextMember(t *testing.T) {
+	const tier = "relaymoor: Free tier context limit is 272K. Shorten your prompt or upgrade to Plus / Pro.（请求编号：3b03f8270ec8）"
+	for _, body := range []string{
+		`{"error":{"message":"` + tier + `","type":"invalid_request_error"}}`,
+		"relaymoor: context limit is 400K. Shorten your prompt.",
+		`{"error":{"message":"relaymoor: Free tier context limit is 272K. Shorten your prompt or upgrade to Plus / Pro. (\u8bf7\u6c42\u7f16\u53f7\uff1a3b03f8270ec8)"}}`,
+	} {
+		if !overflowed(400, []byte(body)) {
+			t.Errorf("%s isn't an overflow", body)
+		}
+		if got := failure(400, []byte(body)); got != failOther {
+			t.Errorf("%s is a %s failure, want %q", body, got, failOther)
+		}
+		if retryable(400, []byte(body)) {
+			t.Errorf("%s is asked of another account of the same model", body)
+		}
+	}
+	// a limit on how fast, or on a day's allowance, isn't one on this
+	// request's size: it may pass, and another member holds nothing better
+	for _, msg := range []string{
+		"context limit is 20 requests per minute",
+		"context limit is 20 per minute",
+		"invalid json in messages",
+		"model not found",
+	} {
+		if overflowed(400, []byte(msg)) {
+			t.Errorf("%q is taken for an overflow", msg)
+		}
+	}
+
+	fresh(t)
+	a := &scripted{replies: []reply{{400, "", `{"error":{"message":"` + tier + `","type":"invalid_request_error"}}`}}}
+	b := &scripted{replies: []reply{{200, "", chatOK}}}
+	scriptedOn(t, "a", provider.Chat, a)
+	scriptedOn(t, "b", provider.Chat, b)
+	if err := provider.SaveGroup(provider.Group{Name: "Top", Members: []string{"a/m", "b/m"}, Routing: provider.Ordered}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	code, body := postAs(t, s, "", `{"model":"group/top","messages":[{"role":"user","content":"hi"}]}`)
+	if code != 200 || !strings.Contains(body, "hello") || a.n != 1 || b.n != 1 {
+		t.Fatalf("group: %d %s (a %d, b %d)", code, body, a.n, b.n)
+	}
+	r := s.trace.routes[len(s.trace.routes)-1]
+	if len(r.Tries) != 2 || r.Tries[0].Status != 400 || r.Tries[0].Fail != failOverflow || r.Tries[0].Rest != nil || r.Tries[1].Rest != nil {
+		t.Fatalf("tries %+v", r.Tries)
+	}
+}
+
+// The same relay alone has no member to hand it to: the agent is told
+// context_length_exceeded, the word its own API uses, so it compacts. The
+// relay's "upgrade to Plus / Pro" is not the request's answer.
+func TestTierContextCapAloneTellsTheAgentItOverflowed(t *testing.T) {
+	fresh(t)
+	const tier = "relaymoor: Free tier context limit is 272K. Shorten your prompt or upgrade to Plus / Pro.（请求编号：3b03f8270ec8）"
+	a := &scripted{replies: []reply{{400, "", `{"error":{"message":"` + tier + `","type":"invalid_request_error"}}`}}}
+	scriptedOn(t, "a", provider.Chat, a)
+	s := New()
+	code, body := postAs(t, s, "", `{"model":"a/m","messages":[{"role":"user","content":"hi"}]}`)
+	if code != 400 || !strings.Contains(body, "context_length_exceeded") || a.n != 1 {
+		t.Fatalf("alone: %d %s (asked %d)", code, body, a.n)
+	}
+}
