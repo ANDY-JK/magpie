@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -148,6 +150,166 @@ func TestCarriedErrorBodyRetriedAsRateOnResponses(t *testing.T) {
 	}
 	if try := firstTry(t, s); try.Fail != failRate {
 		t.Errorf("first try failed as %q, want %q", try.Fail, failRate)
+	}
+}
+
+// Nobody is left after a non-streamed 200 whose body is only monater's TPM
+// error: the agent is told that error at the status it stands for, not
+// handed the member's 200 and the error as if it were the answer.
+func TestCarriedErrorBodyWithNoMemberLeftIsAnError(t *testing.T) {
+	fresh(t)
+	clineRestsCleared(t)
+	a := &scripted{replies: []reply{{200, "", carriedTPMBody}}}
+	scriptedOn(t, "a", provider.Chat, a)
+	if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"a/m"}, Routing: provider.Ordered}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	code, body := postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
+	if code != http.StatusTooManyRequests || !strings.Contains(body, "rate_limit_error") ||
+		!strings.Contains(body, "tokens per min") {
+		t.Fatalf("%d %s (asked %d times): want the 429 it stands for as the client's error", code, body, a.n)
+	}
+	if strings.TrimSpace(body) == carriedTPMBody || strings.Contains(body, `"type":"tokens"`) {
+		t.Errorf("the member's 200 error body went back as the answer: %s", body)
+	}
+}
+
+// The same for an agent that asked for a stream but whose member answered
+// in JSON: the agent gets the error status before any stream begins.
+func TestCarriedErrorBodyToAStreamingAgentIsAnError(t *testing.T) {
+	fresh(t)
+	clineRestsCleared(t)
+	a := &scripted{replies: []reply{{200, "", carriedTPMBody}}}
+	scriptedOn(t, "a", provider.Chat, a)
+	if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"a/m"}, Routing: provider.Ordered}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	code, body := postAs(t, s, "", `{"model":"group/g","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+	if code != http.StatusTooManyRequests || !strings.Contains(body, "rate_limit_error") {
+		t.Fatalf("%d %s (asked %d times): want the 429, not a stream of the error", code, body, a.n)
+	}
+	if strings.Contains(body, "data:") {
+		t.Errorf("the error body went as events of a reply: %s", body)
+	}
+}
+
+// Both members answered a 200 with only the error body (the ZCode turn):
+// the agent has an error status and the client's error shape at the end,
+// never a 200 with a member's carried error passed off as the answer.
+func TestBothMembersCarriedErrorBodiesWithNoOneLeftIsAnError(t *testing.T) {
+	fresh(t)
+	clineRestsCleared(t)
+	a := &scripted{replies: []reply{{200, "", carriedTPMBody}}}
+	b := &scripted{replies: []reply{{200, "", carriedQuotaBody}}}
+	scriptedOn(t, "a", provider.Chat, a)
+	scriptedOn(t, "b", provider.Chat, b)
+	if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"a/m", "b/m"}, Routing: provider.Ordered}); err != nil {
+		t.Fatal(err)
+	}
+	s := New()
+	code, body := postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
+	if code < 400 || !strings.Contains(body, `"error"`) || !strings.Contains(body, `"message"`) {
+		t.Fatalf("%d %s (asked a %d, b %d times): want an error status and the client's error shape", code, body, a.n, b.n)
+	}
+	if a.n == 0 || b.n == 0 {
+		t.Errorf("asked a %d, b %d times: both members should have been tried", a.n, b.n)
+	}
+	if strings.Contains(body, `"type":"tokens"`) || strings.Contains(body, `"type":"insufficient_quota"`) {
+		t.Errorf("a member's 200 error body went back as the answer: %s", body)
+	}
+}
+
+// ctypeAnswer serves a 200 with body under ctype; "-" sends it under no
+// Content-Type, as some relays do.
+type ctypeAnswer struct {
+	ctype, body string
+	n           int
+}
+
+func (a *ctypeAnswer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	io.ReadAll(r.Body)
+	a.n++
+	if a.ctype == "-" {
+		w.Header()["Content-Type"] = nil
+	} else if a.ctype != "" {
+		w.Header().Set("Content-Type", a.ctype)
+	}
+	io.WriteString(w, a.body)
+}
+
+func ctypeAnswerOn(t *testing.T, id string, proto provider.Protocol, a *ctypeAnswer) {
+	t.Helper()
+	up := httptest.NewServer(a)
+	t.Cleanup(up.Close)
+	p := provider.Provider{ID: id, Name: strings.ToUpper(id), Key: "k", Models: []string{"m"}}
+	switch proto {
+	case provider.Anthropic:
+		p.Anthropic = up.URL
+	case provider.Responses:
+		p.Responses = up.URL
+	default:
+		p.Chat = up.URL + "/v1"
+	}
+	if err := provider.Save(p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A 200 that carries only an error is read as one whatever type it names:
+// text/plain, RFC 7807's application/problem+json and a relay that sends
+// no Content-Type at all all fail over (C2).
+func TestCarriedErrorBodyFailsOverUnderAnyContentType(t *testing.T) {
+	for _, tc := range []struct{ name, ctype string }{
+		{"json", "application/json"},
+		{"text", "text/plain"},
+		{"problem", "application/problem+json"},
+		{"none", "-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fresh(t)
+			clineRestsCleared(t)
+			a := &ctypeAnswer{ctype: tc.ctype, body: carriedTPMBody}
+			b := &scripted{replies: []reply{{200, "", chatOK}}}
+			ctypeAnswerOn(t, "a", provider.Chat, a)
+			scriptedOn(t, "b", provider.Chat, b)
+			if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"a/m", "b/m"}, Routing: provider.Ordered}); err != nil {
+				t.Fatal(err)
+			}
+			s := New()
+			code, body := postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
+			if code != 200 || !strings.Contains(body, "hello") || a.n != 1 || b.n != 1 {
+				t.Fatalf("a asked %d, b %d: %d %s; want the error read and b's answer", a.n, b.n, code, body)
+			}
+		})
+	}
+}
+
+// The same types, nobody left: the agent has the 429, not the member's 200
+// with its error body.
+func TestCarriedErrorBodyUnderAnyContentTypeWithNoMemberLeftIsAnError(t *testing.T) {
+	for _, tc := range []struct{ name, ctype string }{
+		{"json", "application/json"},
+		{"text", "text/plain"},
+		{"problem", "application/problem+json"},
+		{"none", "-"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fresh(t)
+			clineRestsCleared(t)
+			a := &ctypeAnswer{ctype: tc.ctype, body: carriedTPMBody}
+			ctypeAnswerOn(t, "a", provider.Chat, a)
+			if err := provider.SaveGroup(provider.Group{Name: "G", Members: []string{"a/m"}, Routing: provider.Ordered}); err != nil {
+				t.Fatal(err)
+			}
+			s := New()
+			code, body := postAs(t, s, "", `{"model":"group/g","messages":[{"role":"user","content":"hi"}]}`)
+			if code != http.StatusTooManyRequests || !strings.Contains(body, "rate_limit_error") ||
+				strings.Contains(body, `"type":"tokens"`) {
+				t.Fatalf("%d %s: want the 429, not the member's 200 and error body", code, body)
+			}
+		})
 	}
 }
 

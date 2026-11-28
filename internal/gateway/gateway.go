@@ -2969,6 +2969,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		streams = strings.Contains(r.URL.Path, "streamGenerateContent")
 	}
 	gaveWay := map[string]bool{} // keys and accounts that gave way, full, to one free (laneMate, waitMate)
+	// carriedFail: keys and accounts whose 200 was only an error body
+	// (settle). A retry of one is held whole too, even the last, for its 200
+	// to be read before it is the agent's: unheld, the status would reach
+	// the agent first and the error body would go as the answer (ZCode)
+	carriedFail := map[string]bool{}
 	// the slot a request waiting in a full lane took of the key or account
 	// it went to instead (waitMate), for that one's try; given back if it
 	// isn't the one tried next, or when serve ends with it unused
@@ -3138,7 +3143,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 		// for its allowance running out to be told as that one's error
 		// and once the agent has the stream's headers from an earlier try's
 		// keepalives, for a failure to be told as the stream's error
-		hw := newHoldWriter(w, !last || again < max(lastRetries, rateRetries) || other != nil || kept.sent || autoPicks(c) && repicked < 2 ||
+		hw := newHoldWriter(w, !last || carriedFail[c.who()] || again < max(lastRetries, rateRetries) || other != nil || kept.sent || autoPicks(c) && repicked < 2 ||
 			patience > 0 && rounds < replanRounds && (waitFrom.IsZero() || time.Since(waitFrom) < patience) || wantWhole)
 		// a compaction's summary is held to its end, for a cut or an
 		// error halfway to go to the next candidate (#2274)
@@ -3668,6 +3673,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 					hw.failure, hw.failMsg, outgrew = http.StatusBadRequest, msg, true
 				}
 			}
+		}
+		if !hw.passing && hw.status < 400 && hw.failure != 0 {
+			// the member's 200 was no reply (settle): asked again, its 200 is
+			// held whole too, so the status never goes ahead of the error
+			carriedFail[c.who()] = true
 		}
 		if hw.failure != 0 { // the stream failed before any of it was sent
 			call.Status, call.Error = hw.failure, c.p.Name+": "+hw.failMsg
@@ -4705,6 +4715,13 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			// the vendor said the conversation is past the model's window:
 			// Codex is told in its stream, the one place it compacts on it
 			failTo(w, kept, from, call.Status, call.Error)
+		} else if !hw.passing && !hw.stream && hw.failure != 0 {
+			// nobody is left, and the member's 200 carried only an error as
+			// JSON (settle): the agent is told that error at the status it
+			// stands for, in its own shape, never handed the 200 and the
+			// error as if it were the answer (ZCode). A reply streamed as
+			// SSE still goes as its stream, its error event with it.
+			failTo(w, kept, from, hw.failure, hw.failMsg)
 		} else {
 			hw.release()
 			if hw.passing {

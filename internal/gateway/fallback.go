@@ -1500,12 +1500,21 @@ func restedHere(rests []Rest, c candidate) bool {
 // status code doesn't: some answer 400 or 403 with it.
 var quotaWords = regexp.MustCompile(`(?i)quota|insufficient|balance|credit|billing|out of budget|budget (exceeded|exhausted)|exceeded|rate.?limit|usage.?limit|limit.?reached|hit your .*limit|limit.{0,24}resets|too many requests|overloaded|余额|额度|欠费|限流|频率|频繁|速率|套餐|用量|上限`)
 
+// outputCapWords say a refusal is over the reply's own allowance, not the
+// account's: the max_tokens, max_output_tokens or max_completion_tokens a
+// request asked for is past what the model or the relay serves. "Exceeded"
+// is the same word a spent quota says, and tooLong leaves these messages
+// alone because compacting won't help a longer reply (gateway.go:9643).
+var outputCapWords = regexp.MustCompile(`(?i)\bmax_(output_|completion_)?tokens\b|\bmax\s+(output|completion)\s+tokens?\b|\b(maximum|max|limit|cap)\s+(number\s+of\s+)?output\s+tokens?\b|\boutput\s+tokens?\s+(count\s+)?(maximum|max|limit|cap|exceed(s|ed)?)\b|\boutput\s+tokens?\b[^.]{0,32}\bexceed(s|ed)?\b`)
+
 // quotaSaid is whether an error's words, with no status to go by, say
 // out of quota or slow down: quotaWords, unless they say the conversation
 // is too long for the model, whose "context_length_exceeded" or "exceeds
-// the maximum" holds quotaWords' "exceeded" (#1944).
+// the maximum" holds quotaWords' "exceeded" (#1944), or the reply is
+// longer than the output the model serves, whose max_tokens must be
+// lowered rather than asked again later (C4).
 func quotaSaid(msg string) bool {
-	return quotaWords.MatchString(msg) && !tooLong(http.StatusBadRequest, msg)
+	return quotaWords.MatchString(msg) && !tooLong(http.StatusBadRequest, msg) && !outputCapWords.MatchString(msg)
 }
 
 // unservedWords are how a vendor says the model isn't one it serves this
@@ -1528,7 +1537,7 @@ var modalityRefused = regexp.MustCompile(`(?i)unsupported input or output modali
 // its own, so the request fails over rather than ending the turn. Not a
 // conversation too long for the model's window (overflowed), which is as
 // long at the next and is the agent's to compact.
-var messageCapRefused = regexp.MustCompile(`(?i)messages?.{0,24}(最多|at most|maximum|max\.?)|最多\s*\d+\s*条`)
+var messageCapRefused = regexp.MustCompile(`(?i)messages?.{0,24}(最多|at most|maximum|max\.?)\s*(of\s*)?\d+|最多\s*\d+\s*条`)
 
 // fundingWords say an account's own pot of money is spent: scnet's 433 "The
 // team's funding limit has reached the maximum". Another account of the
@@ -1811,8 +1820,11 @@ func retryable(status int, body []byte) bool {
 		// 6,467 points and the empty one was never rested (#4095,
 		// mycf_711)
 		return true
-	case status == 400, status == 422:
-		return quotaWords.Match(body) || unservedWords.Match(body) || refusedWords.Match(body) || shapeWords.Match(body) || unsaidWords.Match(body) || regionWords.Match(body) || zhipuImageRefusal.Match(body) || wrongEndpoint(status, body) ||
+	case status >= 400 && status < 500:
+		// the status a relay picks for a request of this shape is the
+		// relay's, not the request's: a modality or custom tool it cannot
+		// take is another member's to answer at 409, 413 or 415 as at 400
+		return quotaWords.Match(body) || unservedWords.Match(body) || refusedWords.Match(body) || shapeWords.Match(body) || unsaidWords.Match(body) || regionWords.Match(body) || zhipuImageRefusal.Match(body) || customToolRefusal.Match(body) || wrongEndpoint(status, body) ||
 			// a relay's own word that the provider behind it turned the
 			// request away (#4632): another member may answer
 			upstreamFailedWords.Match(body) ||
@@ -2350,9 +2362,9 @@ type holdWriter struct {
 	// to be read event by event
 	after []byte
 	whole bool // a reply that isn't streamed, held whole until release
-	// wholeUnsure: held whole only as the agent has a stream's headers,
-	// under a type that says neither JSON nor a stream: the reply's first
-	// bytes say whether it streams after all (Write)
+	// wholeUnsure: held whole under a type that doesn't say a stream, or
+	// none, whether the agent has a stream's headers or not: the reply's
+	// first bytes say whether it streams after all (Write)
 	wholeUnsure bool
 
 	// buffered: the vendor said it holds the reply back for safety checks,
@@ -2504,15 +2516,13 @@ func (h *holdWriter) writeHeader(code int) {
 		h.stream, h.since = true, time.Now()
 		return
 	}
-	if h.hold && strings.HasPrefix(h.header.Get("Content-Type"), "application/json") {
-		// read whole for a refusal once the try is over (settle)
-		h.whole = true
-		return
-	}
-	if h.hold && h.alive != nil && h.alive.sent {
-		// any other reply, once the agent has a stream's headers: held
-		// whole for release to send as that stream, unless it begins as
-		// one
+	if h.hold {
+		// a reply under any other type, or none, is read whole for a refusal
+		// once the try is over (settle), and for errorReply: a 200 that is
+		// only an error is as often text/plain or RFC 7807's problem+json as
+		// application/json (C2). Once the agent has a stream's headers it is
+		// held whole for release to send as that stream, unless it begins as
+		// one; Write lets go the first bytes that are SSE after all
 		h.whole, h.wholeUnsure = true, true
 		return
 	}
@@ -4293,6 +4303,10 @@ func streamStatus(msg string) int {
 		// for a Codex conversation past the model's window says
 		// "context_length_exceeded", whose "exceeded" read as a rate
 		// limit, and the same request was sent again and again (#1944)
+		return 400
+	case outputCapWords.MatchString(msg):
+		// the reply's own allowance, not the account's: the agent lowers
+		// max_tokens rather than magpie resting the account as a rate limit
 		return 400
 	case strings.Contains(l, "overloaded"):
 		return 529

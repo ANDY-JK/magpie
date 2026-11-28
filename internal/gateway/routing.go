@@ -620,6 +620,10 @@ func failure(status int, body []byte) string {
 		return failRate
 	case status == 429 && rateWords.Match(body) && !plannedWords.Match(urlWords.ReplaceAll(body, nil)):
 		return failRate
+	case status == http.StatusBadRequest && outputCapWords.Match(body):
+		// the reply's max_tokens, not the account's allowance: "exceeded"
+		// and "limit" in it are the request's to lower (C4)
+		return failOther
 	case status >= 500 && quotaCodes.Match(body), status < 500 && usedUpWords.Match(body), status == 429 && plannedWords.Match(body):
 		return failQuota
 	case status == 429:
