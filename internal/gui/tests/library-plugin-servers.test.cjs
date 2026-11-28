@@ -70,7 +70,7 @@ test("the four languages carry the plugin server's words", () => {
 });
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  test(engine + ": a plugin's server says so, and the header opens the Plugins page", async (t) => {
+  test(engine + ": a plugin's server names the plugin, and the Library has no Plugins entry", async (t) => {
     assert(["chromium", "webkit"].includes(engine), "BROWSER must be chromium or webkit");
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
     const errors = [];
@@ -101,18 +101,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await tag.getAttribute("title"), w.why);
         const filesRow = page.locator("#view-library .lib-server").filter({ has: page.locator('.lib-health[data-server="files"]') });
         assert.equal(await filesRow.locator(".lib-tag.lib-plugin").count(), 0, "the user's own server says nothing of a plugin");
-
-        // the seventh tab is the Plugins page's entry: it opens the page
-        // with the app's own show, watched so the click is only thing judged
-        const plg = page.locator("#view-library .lib-tabs .opt").filter({ hasText: w.plugins });
-        assert.equal((await plg.textContent()).trim(), w.plugins);
-        await page.evaluate(() => { window.__shownViews = []; window.show = (v) => { window.__shownViews.push(v); return true; }; });
-        await plg.click();
-        assert.deepEqual(await page.evaluate(() => window.__shownViews), ["plugins"]);
-        // the duplicate entry is gone from the header, and the tab is not
-        // remembered as the Library tab (there is nothing to render there)
-        assert.equal(await page.locator("#view-library .lib-plugins").count(), 0);
-        assert.notEqual(await page.evaluate(() => localStorage.getItem("magpie.libTab")), "plugins");
+        // the Library has no entry to magpie's own Plugins page: a plugin is
+        // magpie's, and belongs on that page, not among the agent's library
+        assert.equal(await page.locator("#view-library .lib-plugins").count(), 0, "no header entry to the Plugins page");
         await ctx.close();
       });
     }

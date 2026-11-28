@@ -17,10 +17,7 @@ magpie.plugin("library", (ctx) => {
   let tab = "instructions";
   let shown = "";        // the tab the page last drew, which fades in only when it changes
   let fits = [];         // textareas to fit before the page is painted
-  try {
-    const saved = localStorage.getItem("magpie.libTab");
-    tab = saved && saved !== "plugins" ? saved : tab;
-  } catch {}
+  try { tab = localStorage.getItem("magpie.libTab") || tab; } catch {}
   const texts = {};      // set → its shared instructions as typed, while not saved
   let openSet = null;    // the set of instructions opened to edit
   let addingSet = false; // a new set being named
@@ -767,10 +764,6 @@ magpie.plugin("library", (ctx) => {
   }
 
   function openTab(id) {
-    // "Plugins" is a tab in name only: it is the Plugins page's own entry,
-    // and leaves this page for it, as the head button did before. It is
-    // never remembered as the Library tab, which has nothing to render.
-    if (id === "plugins") { show("plugins"); return; }
     tab = id;
     try { localStorage.setItem("magpie.libTab", id); } catch {}
     // RTK's count read afresh each time its tab is opened: an agent run
@@ -792,7 +785,6 @@ magpie.plugin("library", (ctx) => {
       ["hooks", t("Hooks") + n("hooks")],
       ["subagents", t("Subagents") + n("subagents")],
       ["rtk", "RTK"],
-      ["plugins", t("Plugins")],
     ], tab, openTab);
     tabs.classList.add("lib-tabs");
     head.append(tabs);

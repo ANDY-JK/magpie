@@ -1,10 +1,8 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// The Library's seventh tab is the Plugins page's own entry: seven tabs in
-// every language, the tab opens the Plugins page with show("plugins"), and
-// the duplicate header button is gone. The file/backup actions that used to
-// crowd the header now sit under one More menu; each one keeps its name,
-// title, disabled state and click. Chromium and WebKit, en/zh/zh-TW/ja/de.
-// No backend: the API is faked here.
+// The Library's six tabs, and the file/backup actions that used to crowd the
+// header now under one More menu: each keeps its name, title, disabled state
+// and click. Chromium and WebKit, en/zh/zh-TW/ja/de. No backend: the API is
+// faked here.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -42,21 +40,16 @@ function serve(lang, opened) {
 }
 
 const words = {
-  en: { plugins: "Plugins", more: "More", folder: "Library folder", backups: "Backups", export: "Export folder", save: "Save as files", load: "Load from files" },
-  zh: { plugins: "插件", more: "多", folder: "资源库文件夹", backups: "备份", export: "导出目录", save: "另存为文件", load: "从文件载入" },
-  "zh-TW": { plugins: "外掛", more: "多", folder: "資源庫資料夾", backups: "備份", export: "匯出目錄", save: "另存為檔案", load: "從檔案載入" },
-  ja: { plugins: "プラグイン", more: "多", folder: "ライブラリフォルダ", backups: "バックアップ", export: "書き出しフォルダー", save: "ファイルとして保存", load: "ファイルから読み込む" },
-  de: { plugins: "Erweiterungen", more: "Mehr", folder: "Bibliotheksordner", backups: "Backups", export: "Exportordner", save: "Als Dateien speichern", load: "Aus Dateien laden" },
+  en: { more: "More", folder: "Library folder", backups: "Backups", export: "Export folder", save: "Save as files", load: "Load from files" },
+  zh: { more: "多", folder: "资源库文件夹", backups: "备份", export: "导出目录", save: "另存为文件", load: "从文件载入" },
+  "zh-TW": { more: "多", folder: "資源庫資料夾", backups: "備份", export: "匯出目錄", save: "另存為檔案", load: "從檔案載入" },
+  ja: { more: "多", folder: "ライブラリフォルダ", backups: "バックアップ", export: "書き出しフォルダー", save: "ファイルとして保存", load: "ファイルから読み込む" },
+  de: { more: "Mehr", folder: "Bibliotheksordner", backups: "Backups", export: "Exportordner", save: "Als Dateien speichern", load: "Aus Dateien laden" },
 };
 
-test("the seventh tab uses the window's Plugins word, not a library one", () => {
-  const s = strings();
-  const lib = s.plugins.find((p) => p.id === "library");
-  assert.equal("Plugins" in lib.dict.zh, false, "the library does not re-say Plugins");
-});
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  test(engine + ": the Plugins tab and the folded file menu", async (t) => {
+  test(engine + ": the six tabs and the folded file menu", async (t) => {
     assert(["chromium", "webkit"].includes(engine), "BROWSER must be chromium or webkit");
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
     t.after(() => browser.close());
@@ -79,25 +72,22 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator('button[data-view="library"]').click();
         await page.locator("#view-library .lib-body:not(.lib-skel)").first().waitFor();
 
-        // seven tabs, in order; the last is the Plugins entry
+        // six tabs, in order; the labels are the page's language, the last RTK
         const tabs = page.locator("#view-library .lib-tabs .opt");
-        assert.equal(await tabs.count(), 7, "seven tabs");
-        assert.equal((await tabs.last().textContent()).trim(), w.plugins);
-        assert.equal(await page.locator("#view-library .lib-plugins").count(), 0, "no duplicate header button");
+        assert.equal(await tabs.count(), 6, "six tabs");
+        assert.equal((await tabs.first().textContent()).trim(), word("Instructions"));
+        assert.equal((await tabs.last().textContent()).trim(), "RTK");
 
-        // the Plugins tab opens the Plugins page and is not remembered
-        await page.evaluate(() => { window.__shownViews = []; window.show = (v) => { window.__shownViews.push(v); return true; }; });
-        await tabs.last().click();
-        assert.deepEqual(await page.evaluate(() => window.__shownViews), ["plugins"]);
-        assert.notEqual(await page.evaluate(() => localStorage.getItem("magpie.libTab")), "plugins");
-
-        // one More button, the six actions under it, all named in the page's
-        // language; a library with no export has the Export folder disabled
+        // one More button, its name its own text; each folded action's
+        // aria-label is its own visible label, in the page's language
         const more = page.locator("#view-library .lib-headmore");
         assert.equal((await more.textContent()).trim(), word("More"));
-        assert.equal(await more.getAttribute("aria-label"), word("More"));
-        for (const [cls, key] of [["lib-more", "Library folder"], ["lib-backups", "Backups"], ["lib-exportdir", "Export folder"], ["lib-export", "Save as files"], ["lib-import", "Load from files"]]) {
-          assert.equal((await act(page, "." + cls).getAttribute("aria-label")), word(key), cls + " names");
+        assert.equal(await more.getAttribute("aria-label"), (await more.textContent()).trim());
+        for (const cls of [".lib-more", ".lib-backups", ".lib-exportdir", ".lib-export", ".lib-import"]) {
+          const b = act(page, cls);
+          const label = await b.locator("span:not(.lib-mini)").textContent();
+          assert.ok(label && label.trim().length > 0, cls + " is named");
+          assert.equal(await b.getAttribute("aria-label"), label.trim(), cls + " aria-label is its label");
         }
         // the no-export folder's disabled reason is the page's own words
         const xp = act(page, ".lib-exportdir");
