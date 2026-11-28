@@ -1812,6 +1812,10 @@ func retryable(status int, body []byte) bool {
 		// the vendor's firewall blocked this address (Alibaba Cloud's 405
 		// in front of zcode.z.ai): another provider goes another way
 		return true
+	case status >= 400 && status < 500 && failure(status, raw) == failRestricted:
+		// the vendor suspended this account: another key or member may
+		// still serve the request, and this one rests as restricted
+		return true
 	case status >= 400 && status < 500 && failure(status, raw) == failCredit:
 		// out of credit, as failure reads it, whatever the status: another
 		// account may have a balance. SuperMagic's 400 "您的可用积分已不足…

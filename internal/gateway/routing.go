@@ -344,6 +344,13 @@ func creditBackoff(id string, header http.Header, body []byte, now time.Time) (d
 var (
 	// creditWords: the account or key has no money left.
 	creditWords = regexp.MustCompile(`(?i)insufficient.?(balance|credit|fund)|balance|credit|billing|payment|arrear|overdue|suspended|余额|欠费|充值|账户.*(不足|停)`)
+	// accountSuspendedWords: the vendor suspended the account itself, not
+	// the request. scnet's 431 "Account Suspension (request_id: …)" ended
+	// zcode's group/never-stuck on 2026-11-28 with retryable=false, the
+	// group's remaining members never asked. It is like WorkBuddy's 11140
+	// or ZCode's 3012: the key is out until someone lifts it, so it rests
+	// as restricted and the next member answers.
+	accountSuspendedWords = regexp.MustCompile(`(?i)\baccount suspension\b|\baccount suspended\b`)
 	// brokeWords: a 429 that says the balance itself is spent, as Zhipu
 	// answers a GLM Coding Plan's key at the pay-as-you-go endpoint (1113
 	// "余额不足或无可用资源包，请充值") — out of credit, not a rate limit;
@@ -584,6 +591,11 @@ func failure(status int, body []byte) string {
 		// provider may still be paid for, so the account rests out of
 		// credit and the next key, account or member is asked
 		return failCredit
+	case status >= 400 && accountSuspendedWords.Match(body):
+		// the vendor suspended the account rather than refusing this
+		// request: the next member answers, and the key rests as
+		// restricted until someone lifts it at the vendor
+		return failRestricted
 	case restrictedSaid(status, body):
 		return failRestricted
 	case overflowed(status, body):
