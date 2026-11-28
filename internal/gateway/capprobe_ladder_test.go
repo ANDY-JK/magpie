@@ -132,3 +132,26 @@ func TestSweepOffersRelaysOnceADay(t *testing.T) {
 		t.Fatalf("%d offered the next day, want 2", n)
 	}
 }
+
+// A score route weighs every model a vendor lists, but only a model the
+// provider actually serves to agents may be offered to the background
+// probe: one the user left unselected must not spend requests.
+func TestCapProbeWantedOnlySelected(t *testing.T) {
+	fresh(t)
+	resetCapProbes()
+	t.Cleanup(resetCapProbes)
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k",
+		Chat: "http://relay.test/v1", Models: []string{"on"}, Delisted: []string{"off"}}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := provider.Find("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !capProbeWanted(*p, "on", time.Now()) {
+		t.Fatal("a selected model was not wanted")
+	}
+	if capProbeWanted(*p, "off", time.Now()) {
+		t.Fatal("an unselected model was wanted: a score route would spend requests on it")
+	}
+}

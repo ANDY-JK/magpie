@@ -2571,7 +2571,10 @@ func weighRouted(p provider.Provider, cs []candidate, model string, from provide
 		// asking is capprobe.go's own
 		now := time.Now()
 		for _, c := range cs {
-			if needsProbing(c.p, c.model, now) {
+			// a score route sees every model the vendor lists, but only a
+			// model the provider serves to agents may spend requests on a
+			// probe: one the user left unselected stays unasked.
+			if capProbeWanted(c.p, c.model, now) {
 				capProbeOffer(c.p.ID, c.model)
 			}
 		}

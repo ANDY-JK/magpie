@@ -289,6 +289,14 @@ func needsProbing(p provider.Provider, model string, now time.Time) bool {
 	return capProbeDueNow(r, ok, now)
 }
 
+// capProbeWanted says a score route may offer model to the background
+// probe. A model the user left unselected is never asked about: a route
+// weighing everything the vendor lists must not spend requests on one
+// magpie does not serve.
+func capProbeWanted(p provider.Provider, model string, now time.Time) bool {
+	return p.Chosen(model) && needsProbing(p, model, now)
+}
+
 // relayProbes is whether p is a relay this computer added itself — a
 // custom provider, no preset's, no signed-in account's, no plugin's — and
 // has a key and models to ask. Those are the ones swept daily: a
