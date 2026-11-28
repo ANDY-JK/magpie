@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>magpie · 资源库 › 服务器 · 新分类原型</title>
+<link rel="stylesheet" href="style.css">
+<style>
+/* 原型外壳的少量补充，不属于页面本身 */
+#viewSeg,#sizeSeg{display:inline-flex;padding:2px;border-radius:7px;background:var(--pill)}
+#viewSeg button,#sizeSeg button{height:22px;padding:0 9px;border-radius:5px;font-size:11.5px;color:var(--muted)}
+#viewSeg button.on,#sizeSeg button.on{color:var(--fg);background:var(--card);box-shadow:var(--seg-edge);font-weight:500}
+</style>
+</head>
+<body>
+
+<div class="proto">
+  <span class="ptitle">资源库 › 服务器 · 新分类原型</span>
+  <div id="viewSeg" data-seg>
+    <button data-act="view:list" class="on">列表/详情</button>
+    <button data-act="view:matrix">矩阵</button>
+    <button data-act="view:flows">场景</button>
+    <button data-act="view:fields">字段</button>
+  </div>
+  <div id="sizeSeg" data-seg>
+    <button data-act="size:compact" class="on">窄窗</button>
+    <button data-act="size:roomy">宽窗</button>
+  </div>
+  <span class="sep"></span>
+  <button class="tbtn" data-act="annot">标注</button>
+  <button class="tbtn" data-act="theme">明/暗</button>
+  <button class="tbtn" data-act="about">说明</button>
+</div>
+<p class="protofoot">静态原型 · 示意数据 · 贴合 magpie 的真实页面语言 · 点资源行进详情，点「矩阵 / 场景 / 字段」看设计稿</p>
+
+<div id="stage"></div>
+<div class="annpanel" id="annpanel" hidden></div>
+<div class="modal" id="modal" hidden></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="data-all.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
