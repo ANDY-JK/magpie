@@ -14,7 +14,6 @@ magpie.strings({
     "Temporary folders, the disk's root and apps' hidden folders": "临时文件夹、磁盘根目录和应用的隐藏文件夹",
     "Delete all sessions": "删除全部会话",
     "{n} subagent": "{n} 个子代理",
-    "{n} subagents": "{n} 个子代理",
     "{n} branch": "{n} 个分支",
     "{n} branches": "{n} 个分支",
     "Relocate project": "迁移项目会话",

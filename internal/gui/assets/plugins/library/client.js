@@ -31,6 +31,16 @@ magpie.plugin("library", (ctx) => {
   let regrouping = false; // the skills' repositories fetched to group them again
   let modal = null;      // what the library has open in the dialog
 
+  // The Servers tab's ledger (/api/assets). It is read apart from the
+  // library: its own answers, its own writes, and never the library's
+  // change(), whose lock rewrites the agents' files.
+  let assets = null;     // the ledger, as /api/assets gives it
+  let assetsTaken = 0;   // how many times it was set, for a read to drop an older answer
+  let assetsLoading = false;
+  let openAsset = null;  // the ledger row opened, by id
+  let showArchived = false;
+  let assetQuery = "";
+
   const GLYPH = {
     cmd: "M3 4.5h10v7H3z M5.5 7l1.5 1.2-1.5 1.3 M8.5 9.5h2",
     web: "M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z M2.5 8h11 M8 2.5c1.6 1.7 2.3 3.5 2.3 5.5S9.6 11.8 8 13.5 M8 2.5C6.4 4.2 5.7 6 5.7 8s.7 3.8 2.3 5.5",
@@ -50,6 +60,8 @@ magpie.plugin("library", (ctx) => {
     subagent: "M6 3a2.2 2.2 0 1 0 0 4.4A2.2 2.2 0 0 0 6 3z M2 13c.5-2.2 2-3.4 4-3.4s3.5 1.2 4 3.4 M11.5 7.5a1.5 1.5 0 1 0 0 .01 M10.2 12.5c.3-1.3 1.1-2 2.3-2s1.6.5 1.9 1.4",
     // a clock with an arrow going back round it, as macOS draws backups
     backup: "M3.2 8a4.8 4.8 0 1 0 1.4-3.4 M2.8 2.6v2.4h2.4 M8 5.3V8l1.9 1.2",
+    // a rack, for a server in the ledger
+    server: "M3 3.5h10v9H3z M3 6.5h10 M3 9.5h10 M5 5h1.4 M5 8h1.4 M5 11h1.4",
     power: "M8 2.5v5 M4.7 4.6a4.8 4.8 0 1 0 6.6 0",
     // the Plugins page's piece: the sidebar's own icon, at this grid's size
     plugin: "M6.4 2.8h3.2v2a1.2 1.2 0 0 0 2.4 0V2.8h1.2v10.4H3.2v-3.2h2a1.2 1.2 0 0 0 0-2.4H3.2v-4.8z",
@@ -771,6 +783,9 @@ magpie.plugin("library", (ctx) => {
     // RTK's count read afresh each time its tab is opened: an agent run
     // since adds to it (#741); the page keeps the last one until then
     if (id === "rtk" && rtk) loadRTK();
+    // the ledger is read afresh too: another window, or a save made there,
+    // may have changed it
+    if (id === "servers") loadAssets();
     if (!lib) return page.querySelector(":scope > .lib-skel")?.replaceWith(skeleton(id));
     render(); syncLists();
   }
@@ -786,6 +801,7 @@ magpie.plugin("library", (ctx) => {
       ["skills", t("Skills") + n("skills")],
       ["hooks", t("Hooks") + n("hooks")],
       ["subagents", t("Subagents") + n("subagents")],
+      ["servers", t("Servers") + n("servers")],
       ["rtk", "RTK"],
       ["plugins", t("Plugins")],
     ], tab, openTab);
@@ -936,7 +952,7 @@ magpie.plugin("library", (ctx) => {
     const caret = focus ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
     page.replaceChildren();
     fits = [];
-    const head = libHead({ mcp: lib.servers.length, skills: lib.skills.length, hooks: (lib.hooks || []).length, subagents: (lib.subagents || []).length });
+    const head = libHead({ mcp: lib.servers.length, skills: lib.skills.length, hooks: (lib.hooks || []).length, subagents: (lib.subagents || []).length, servers: (assets?.assets || []).filter((a) => a.status !== "archived").length });
     page.append(head);
     head.classList.toggle("stuck", top > 0);
     if (!lib.agents.length) {
@@ -954,6 +970,7 @@ magpie.plugin("library", (ctx) => {
     else if (tab === "rtk") renderRTK(body);
     else if (tab === "hooks") renderHooks(body);
     else if (tab === "subagents") renderSubagents(body);
+    else if (tab === "servers") renderAssets(body);
     else if (tab === "plugins") renderPlugins(body);
     else renderSkills(body);
     page.append(body);
@@ -975,6 +992,536 @@ magpie.plugin("library", (ctx) => {
   }
 
   function intro(text) { return el("p", "lib-intro", text); }
+
+  // ---------- Servers: the ledger of what the user owns ----------
+  //
+  // Not the library. An asset is a server, a key or a credit the user owns,
+  // with what it costs and when it runs out; /api/assets keeps the ledger.
+  // Nothing here probes a vendor, wakes a machine, reads a balance from it
+  // or schedules a check: a balance and a snapshot are what the user typed.
+  // Saving one never rewrites an agent's files (internal/assets has its own
+  // lock and no library change).
+
+  const ASSET_ENUM = {
+    kind: [
+      ["ai-pc", "Kind: AI PC"], ["compute", "Kind: compute"], ["cloud", "Kind: cloud"],
+      ["vm", "Kind: VM"], ["service", "Kind: service"], ["credit", "Kind: credit"],
+    ],
+    status: [
+      ["draft", "Status: draft"], ["verifying", "Status: verifying"], ["active", "Status: active"],
+      ["limited", "Status: limited"], ["sleeping", "Status: sleeping"], ["paused", "Status: paused"],
+      ["expired", "Status: expired"], ["blocked", "Status: blocked"], ["retired", "Status: retired"],
+      ["archived", "Status: archived"], ["unknown", "Status: unknown"],
+    ],
+    auth: [
+      ["oauth", "Auth: OAuth"], ["apikey", "Auth: API key"], ["token", "Auth: token"],
+      ["sshkey", "Auth: SSH key"], ["none", "Auth: none"],
+    ],
+    charge: [
+      ["free", "Charge: free"], ["owned", "Charge: owned"], ["subscription", "Charge: subscription"],
+      ["metered", "Charge: metered"], ["prepaid", "Charge: prepaid"], ["points", "Charge: points"],
+      ["trial", "Charge: trial"],
+    ],
+    term: [
+      ["forever", "Term: forever"], ["periodic", "Term: periodic"], ["fixed", "Term: fixed"],
+      ["balance", "Term: balance"], ["session", "Term: session"],
+    ],
+    unit: [
+      ["hour", "Unit: hour"], ["month", "Unit: month"], ["token", "Unit: token"],
+      ["call", "Unit: call"], ["request", "Unit: request"],
+    ],
+    keepalive: [
+      ["none", "Keepalive: none"], ["ping", "Keepalive: ping"], ["login", "Keepalive: login"],
+      ["monthly", "Keepalive: monthly"], ["request", "Keepalive: request"], ["impossible", "Keepalive: impossible"],
+    ],
+    health: [
+      ["ok", "Health: ok"], ["warn", "Health: warn"], ["bad", "Health: bad"], ["unknown", "Health: unknown"],
+    ],
+  };
+  const enumKey = (axis, v) => ASSET_ENUM[axis].find(([x]) => x === v)?.[1] || "";
+  const enumLabel = (axis, v) => (v ? t(enumKey(axis, v) || v) : "");
+  function healthLabel(v) {
+    if (!v || v === "unknown") return t("Unknown");
+    return t(enumKey("health", v) || v);
+  }
+  function billingLine(a) {
+    const b = a.billing || {}, parts = [];
+    if (b.price) parts.push([b.price, b.currency, b.unit ? enumLabel("unit", b.unit) : ""].filter(Boolean).join(" "));
+    else if (b.charge) parts.push(enumLabel("charge", b.charge));
+    if (b.term) parts.push(enumLabel("term", b.term));
+    if (b.balance) parts.push(t("Balance") + " " + [b.balance, b.balanceUnit].filter(Boolean).join(" "));
+    if (b.expiresAt) parts.push(t("Expires {date}", { date: b.expiresAt.slice(0, 10) }));
+    return parts.filter(Boolean).join(" · ");
+  }
+  function specsLine(a) {
+    const s = a.specs || {};
+    return [s.cpu, s.gpu, s.os, s.runtime, s.memoryGB ? s.memoryGB + " GB" : "", s.diskGB ? s.diskGB + " GB" : "",
+      s.models?.length ? s.models.join(", ") : ""].filter(Boolean).join(" · ");
+  }
+  function assetId(name) {
+    let base = String(name || "").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, "").slice(0, 64);
+    if (!base) base = "server";
+    if (!/^[a-z0-9]/.test(base)) base = "s" + base;
+    let id = base, n = 2;
+    while ((assets?.assets || []).some((x) => x.id === id)) id = base.slice(0, 60) + "-" + n++;
+    return id;
+  }
+
+  async function loadAssets() {
+    if (assetsLoading) return;
+    assetsLoading = true;
+    const at = ++assetsTaken;
+    try {
+      const v = await api("assets");
+      if (at !== assetsTaken) return; // a newer read, or a save, came first
+      assets = v;
+      if (openAsset && !(assets.assets || []).some((x) => x.id === openAsset)) openAsset = null;
+      if (tab === "servers") render();
+    } catch (e) {
+      status(e.message, "err");
+    } finally {
+      assetsLoading = false;
+    }
+  }
+
+  // A write of the ledger. It is not the library's change(): that one takes
+  // the library's lock and rewrites the agents' files, which a snapshot must
+  // never do. Only the busy flag and the buttons are shared with it.
+  async function assetChange(path, body, done, errBox) {
+    if (changing) return null;
+    changing = true;
+    const ev = window.event;
+    const pressed = ev?.type === "click" && ev.target?.closest?.("button:not(.lib-switch):not(.lib-radio)");
+    const held = [...document.querySelectorAll("#view-library button, #modal.lib button")].filter((b) => !b.disabled);
+    for (const b of held) b.disabled = true;
+    page.setAttribute("aria-busy", "true");
+    if (pressed && pressed.textContent.trim()) saving(pressed, t("Saving…"));
+    status(t("Saving…"), "", 120000);
+    let ok = false, v = null;
+    try {
+      v = await api("assets/" + path, body);
+      if (Array.isArray(v?.assets)) { assets = v; assetsTaken++; }
+      status("");
+      if (done) status(done, "ok");
+      ok = true;
+      return v;
+    } catch (e) {
+      if (errBox) errBox.textContent = e.message;
+      else status(e.message, "err", 6000);
+      return null;
+    } finally {
+      changing = false;
+      page.removeAttribute("aria-busy");
+      for (const b of held) b.disabled = false;
+      if (pressed) doneSaving(pressed);
+      if (ok) render();
+    }
+  }
+
+  function assetRow(a) {
+    const isOpen = openAsset === a.id;
+    const row = el("div", "row lib-row click lib-asset" + (isOpen ? " open" : ""));
+    row.dataset.asset = a.id;
+    row.dataset.lib = "asset:" + a.id;
+    row.tabIndex = 0;
+    const dot = el("span", "lib-adot status-" + (a.status || "unknown"));
+    dot.title = enumLabel("status", a.status) || t("Unknown");
+    const who = el("div", "who");
+    who.append(el("div", "name", a.name));
+    const sub = [a.vendor, enumLabel("kind", a.kind)].filter(Boolean).join(" · ");
+    if (sub) who.append(el("div", "sub lib-assetsub", sub));
+    const bill = billingLine(a);
+    if (bill) who.append(el("div", "sub lib-assetbill", bill));
+    row.append(dot, glyph(GLYPH.server), who, el("span", "grow"));
+    if (a.billing?.keepalive && a.billing.keepalive !== "none") {
+      const kp = el("span", "lib-akeep", enumLabel("keepalive", a.billing.keepalive));
+      kp.title = t("Keepalive is metadatum only in this version: nothing pings or signs in.");
+      row.append(kp);
+    }
+    const health = assets?.health?.[a.id];
+    if (health) {
+      const h = el("span", "lib-ahealth " + health, healthLabel(health));
+      h.title = t("Health is what you saw, not a test of whether it answers.");
+      row.append(h);
+    }
+    const chev = el("span", "chev");
+    chev.append(svg(CHEV_R, 11, 1.7));
+    row.append(chev);
+    row.onclick = () => { openAsset = isOpen ? null : a.id; render(); };
+    row.onkeydown = (e) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault();
+      e.stopPropagation();
+      row.onclick();
+    };
+    return row;
+  }
+
+  function renderAssets(body) {
+    body.append(el("h3", "lib-assettitle", t("Server assets")));
+    body.append(intro(t("A ledger of the servers, keys and credits you own: what each costs, when it runs out, and what it is used for. Nothing here probes or signs in.")));
+    if (!assets) {
+      body.append(el("div", "row skeleton"));
+      loadAssets();
+      return;
+    }
+    if (assets.unread) {
+      const card = el("div", "lib-empty lib-assetunread");
+      card.append(el("b", "", t("The server ledger is unknown")), el("p", "", t("magpie couldn't read {why}", { why: assets.unread })));
+      body.append(card);
+      return;
+    }
+    const all = [...(assets.assets || [])].sort((a, b) => a.name.localeCompare(b.name));
+    const shown = all.filter((a) => showArchived || a.status !== "archived");
+    if (!all.length) {
+      body.append(empty(t("No servers in the ledger yet"), t("Add the servers, keys and credits you own, with what they cost and when they run out."),
+        button(t("Add a server"), "action", () => editAsset(null))));
+      return;
+    }
+    const head = el("div", "row-head lib-assethead");
+    head.append(el("span", "label", t("In the ledger")), el("span", "grow"));
+    const arch = toggle(showArchived, t("Show archived"), (on) => { showArchived = on; render(); });
+    arch.classList.add("lib-showarch");
+    head.append(el("span", "sub lib-showarchlabel", t("Show archived")), arch);
+    head.append(button(t("Add a server"), "action", () => editAsset(null)));
+    body.append(head);
+    const list = el("div", "list lib-list");
+    const draw = () => {
+      const q = assetQuery.trim().toLowerCase();
+      const rows = shown.filter((a) => !q || [a.name, a.vendor, a.kind, a.status, a.region, a.desc, ...(a.tags || [])].join(" ").toLowerCase().includes(q));
+      const out = [];
+      for (const a of rows) {
+        out.push(assetRow(a));
+        if (openAsset === a.id) out.push(assetSummary(a));
+      }
+      if (!rows.length) out.push(el("div", "list lib-none", q ? t("No server matches “{q}”.", { q: assetQuery.trim() }) : t("Archived servers are hidden")));
+      list.replaceChildren(...out);
+    };
+    if (all.length > 6) body.append(listFilter(t("Filter {n} servers…", { n: all.length }), assetQuery, (v) => { assetQuery = v; draw(); }));
+    body.append(list);
+    draw();
+  }
+
+  function assetSummary(a) {
+    const det = el("div", "lib-detail lib-assetsum");
+    const cols = el("div", "lib-assetcols");
+    const col = (key, value) => {
+      const c = el("div", "lib-assetcol");
+      c.append(el("div", "lib-lab", t(key)), el("div", "lib-aval", value || t("None")));
+      cols.append(c);
+    };
+    col("Billing profile", billingLine(a));
+    col("Access and key", a.access?.keyRef || t("None"));
+    col("Specifications", specsLine(a));
+    det.append(cols);
+    const acts = el("div", "lib-acts");
+    acts.append(button(t("Edit"), "", () => editAsset(a)), button(t("Details"), "", () => assetDetail(a)),
+      button(t("Record a snapshot"), "", () => snapshotForm(a)));
+    acts.append(button(a.status === "archived" ? t("Restore") : t("Archive"), "", () => archiveAsset(a, a.status === "archived")));
+    det.append(acts);
+    return det;
+  }
+
+  async function archiveAsset(a, restore) {
+    // the row closes as the archive is written: the answer draws it closed
+    if (openAsset === a.id) openAsset = null;
+    await assetChange("archive", { id: a.id, restore: !!restore },
+      restore ? t("{name} is back", { name: a.name }) : t("{name} is archived", { name: a.name }));
+  }
+
+  function assetSection(title) {
+    const sec = el("section", "lib-assetsec");
+    sec.append(el("h4", "", t(title)));
+    return sec;
+  }
+  function assetLine(parent, label, value) {
+    if (!value) return;
+    const r = el("div", "lib-assetrow");
+    r.append(el("span", "lib-lab", t(label)), el("span", "lib-aval", value));
+    parent.append(r);
+  }
+
+  async function assetDetail(a) {
+    const ed = el("div", "editor lib-editor lib-assetdetail");
+    const head = el("div", "ehead");
+    head.append(glyph(GLYPH.server), el("b", "", a.name));
+    ed.append(head);
+
+    const billing = assetSection("Billing profile");
+    assetLine(billing, "Billing charge", enumLabel("charge", a.billing?.charge));
+    assetLine(billing, "Billing term", enumLabel("term", a.billing?.term));
+    assetLine(billing, "Price (decimal, as 5.00)", [a.billing?.price, a.billing?.currency].filter(Boolean).join(" ") + (a.billing?.unit ? " / " + enumLabel("unit", a.billing.unit) : ""));
+    assetLine(billing, "Expires at (with time zone)", a.billing?.expiresAt);
+    assetLine(billing, "Balance", [a.billing?.balance, a.billing?.balanceUnit].filter(Boolean).join(" "));
+    assetLine(billing, "Keepalive", enumLabel("keepalive", a.billing?.keepalive));
+    assetLine(billing, "Snapshot note", a.billing?.note);
+    if (a.statusNote) assetLine(billing, "Status note", a.statusNote);
+    ed.append(billing);
+
+    const access = assetSection("Access and key");
+    assetLine(access, "Authentication method", enumLabel("auth", a.access?.auth));
+    assetLine(access, "Key reference (where the key lives, never the key)", a.access?.keyRef || t("None"));
+    assetLine(access, "Account (masked, as you may show it)", a.access?.account);
+    assetLine(access, "Show the account and sign-in link", a.access?.showLogin ? t("Yes") : t("No"));
+    assetLine(access, "Console URL", a.access?.console);
+    assetLine(access, "API URL", a.access?.api);
+    assetLine(access, "SSH", a.access?.ssh);
+    assetLine(access, "Protocols", (a.access?.protocols || []).join(", "));
+    assetLine(access, "Verified at", a.access?.verifiedAt);
+    ed.append(access);
+
+    const specs = assetSection("Specifications");
+    assetLine(specs, "CPU (cores)", a.specs?.cpu);
+    assetLine(specs, "GPU", a.specs?.gpu);
+    assetLine(specs, "Operating system", a.specs?.os);
+    assetLine(specs, "Runtime", a.specs?.runtime);
+    assetLine(specs, "Memory (GB)", a.specs?.memoryGB ? String(a.specs.memoryGB) : "");
+    assetLine(specs, "Disk (GB)", a.specs?.diskGB ? String(a.specs.diskGB) : "");
+    assetLine(specs, "Models", (a.specs?.models || []).join(", "));
+    assetLine(specs, "Concurrency", a.specs?.concurrency ? String(a.specs.concurrency) : "");
+    ed.append(specs);
+
+    const links = assetSection("Usage links");
+    assetLine(links, "Provider ID", a.links?.providerID);
+    assetLine(links, "Model IDs", (a.links?.modelIDs || []).join(", "));
+    assetLine(links, "Agent IDs", (a.links?.agentIDs || []).join(", "));
+    assetLine(links, "Plugin IDs", (a.links?.pluginIDs || []).join(", "));
+    assetLine(links, "MCP server", a.links?.mcp);
+    ed.append(links);
+
+    const snaps = assetSection("Snapshots");
+    const snapsBox = el("div", "lib-assetsnaps");
+    snapsBox.append(el("p", "lib-assetload", t("Loading…")));
+    snaps.append(snapsBox);
+    const record = button(t("Record a snapshot"), "action", () => snapshotForm(a));
+    snaps.append(el("div", "lib-acts", record));
+    ed.append(snaps);
+
+    const changes = assetSection("Changes");
+    const history = (a.history || []).slice(-8).reverse();
+    if (history.length) {
+      for (const c of history) changes.append(el("div", "lib-assetrow lib-assetchange", `${c.at} · ${c.field}: ${c.from} → ${c.to}`));
+    } else changes.append(el("p", "lib-assetload", t("No changes yet")));
+    ed.append(changes);
+
+    const danger = assetSection("Danger zone");
+    const acts = el("div", "lib-acts");
+    acts.append(button(a.status === "archived" ? t("Restore") : t("Archive"), "", () => archiveAsset(a, a.status === "archived")));
+    acts.append(button(t("Delete record"), "danger", () => deleteAsset(a)));
+    danger.append(acts);
+    ed.append(danger);
+
+    const bar = el("div", "bar");
+    bar.append(el("span", "grow"), button(t("Close"), "", () => closeLibModal()));
+    ed.append(bar);
+    modal = {};
+    openLib(ed);
+
+    try {
+      const r = await api("assets/snapshots?id=" + encodeURIComponent(a.id) + "&days=30");
+      if (!modal || !ed.isConnected) return;
+      snapsBox.replaceChildren();
+      if (!r?.snapshots?.length) snapsBox.append(el("p", "lib-assetload", t("No snapshots yet")));
+      for (const s of [...(r.snapshots || [])].reverse()) {
+        const line = el("div", "lib-assetrow lib-assetsnap");
+        line.append(el("span", "lib-lab", s.day), el("span", "lib-aval", [healthLabel(s.health), s.balance, s.note].filter(Boolean).join(" · ")));
+        snapsBox.append(line);
+      }
+    } catch (e) {
+      if (modal && ed.isConnected) snapsBox.textContent = e.message;
+    }
+  }
+
+  function editAsset(a) {
+    const d = a ? JSON.parse(JSON.stringify(a)) : {
+      schema: 1, id: "", name: "", vendor: "", region: "", kind: "", status: "draft", statusNote: "", desc: "",
+      access: { auth: "none", showLogin: false }, specs: {}, billing: { charge: "free", term: "forever", keepalive: "none" },
+      purposes: [], links: {}, tags: [], local: false,
+    };
+    d.access = d.access || {};
+    d.specs = d.specs || {};
+    d.billing = d.billing || {};
+    d.links = d.links || {};
+    delete d.history;
+    const ed = el("div", "editor lib-editor lib-assetedit");
+    const head = el("div", "ehead");
+    head.append(glyph(GLYPH.server), el("b", "", a ? a.name : t("New server")));
+    ed.append(head);
+    const err = el("div", "editor-error");
+
+    const name = field2(d.name, t("e.g. Oracle Cloud"), (v) => { d.name = v; });
+    ed.append(...field(t("Name"), name, t("The name the ledger shows")));
+    const vendor = field2(d.vendor, t("e.g. Oracle"), (v) => { d.vendor = v; });
+    ed.append(...field(t("Vendor"), vendor, t("Required")));
+    const region = field2(d.region || "", t("e.g. Frankfurt"), (v) => { d.region = v; });
+    ed.append(...field(t("Region"), region));
+    const desc = el("textarea", "lib-text small lib-assetdesc");
+    desc.value = d.desc || "";
+    desc.rows = 2;
+    desc.maxLength = 1000;
+    desc.oninput = () => { d.desc = desc.value; };
+    ed.append(...field(t("Description"), desc, t("What it is for")));
+    const note = field2(d.statusNote || "", t("e.g. trial ends soon"), (v) => { d.statusNote = v; });
+    ed.append(...field(t("Status note"), note));
+
+    const menu = (cls, axis, get, set, headKey, options) => {
+      const b = el("button", "sess-pick lib-menu " + cls);
+      b.type = "button";
+      b.setAttribute("aria-haspopup", "menu");
+      b.setAttribute("aria-expanded", "false");
+      const draw = () => b.replaceChildren(el("span", "", enumLabel(axis, get()) || t("None")), svg(CHEV, 11, 1.6));
+      b.onclick = (e) => {
+        e.stopPropagation();
+        openProtoMenu(b, (options || ASSET_ENUM[axis]).map(([v, key]) => ({ v, name: key, note: "" })), get(), (v) => { set(v); draw(); }, headKey);
+      };
+      draw();
+      return b;
+    };
+    ed.append(...field(t("Kind"), menu("lib-assetkind", "kind", () => d.kind, (v) => { d.kind = v; }, "Kind")));
+    ed.append(...field(t("Status"), menu("lib-assetstatus", "status", () => d.status, (v) => { d.status = v; }, "Status", ASSET_ENUM.status.filter(([v]) => v !== "archived"))));
+
+    const auth = menu("lib-assetauth", "auth", () => d.access.auth, (v) => { d.access.auth = v; }, "Authentication method");
+    ed.append(...field(t("Authentication method"), auth));
+    const keyRef = field2(d.access.keyRef || "", t("e.g. keychain:oracle"), (v) => { d.access.keyRef = v; });
+    keyRef.classList.add("mono");
+    ed.append(...field(t("Key reference (where the key lives, never the key)"), keyRef, t("Never the key itself: the ledger keeps no secret")));
+    const acct = field2(d.access.account || "", t("e.g. me@example.com"), (v) => { d.access.account = v; });
+    ed.append(...field(t("Account (masked, as you may show it)"), acct));
+    const login = toggle(!!d.access.showLogin, t("Show the account and sign-in link"), (on) => { d.access.showLogin = on; });
+    ed.append(...field(t("Show the account and sign-in link"), login));
+
+    const charge = menu("lib-assetcharge", "charge", () => d.billing.charge, (v) => { d.billing.charge = v; }, "Billing charge");
+    ed.append(...field(t("Billing charge"), charge));
+    const term = menu("lib-assetterm", "term", () => d.billing.term, (v) => { d.billing.term = v; }, "Billing term");
+    ed.append(...field(t("Billing term"), term));
+    const price = field2(d.billing.price || "", "5.00", (v) => { d.billing.price = v.trim(); });
+    price.inputMode = "decimal";
+    ed.append(...field(t("Price (decimal, as 5.00)"), price));
+    const currency = field2(d.billing.currency || "", "USD", (v) => { d.billing.currency = v.trim().toUpperCase(); });
+    ed.append(...field(t("Currency"), currency));
+    const expires = field2(d.billing.expiresAt || "", "2027-01-31T00:00:00+01:00", (v) => { d.billing.expiresAt = v.trim(); });
+    expires.classList.add("mono");
+    ed.append(...field(t("Expires at (with time zone)"), expires, t("A fixed term needs one, with its time zone")));
+    const balance = field2(d.billing.balance || "", "8.20", (v) => { d.billing.balance = v.trim(); });
+    balance.inputMode = "decimal";
+    ed.append(...field(t("Balance"), balance));
+    const balanceUnit = field2(d.billing.balanceUnit || "", "USD", (v) => { d.billing.balanceUnit = v.trim(); });
+    ed.append(...field(t("Balance unit"), balanceUnit));
+    const keepalive = menu("lib-assetkeepalive", "keepalive", () => d.billing.keepalive, (v) => { d.billing.keepalive = v; }, "Keepalive");
+    ed.append(...field(t("Keepalive"), keepalive, t("Keepalive is metadatum only in this version: nothing pings or signs in.")));
+    const bnote = field2(d.billing.note || "", t("e.g. includes 2 TB"), (v) => { d.billing.note = v; });
+    ed.append(...field(t("Snapshot note"), bnote));
+
+    const cpu = field2(d.specs.cpu || "", "8 vCPU", (v) => { d.specs.cpu = v; });
+    ed.append(...field(t("CPU (cores)"), cpu));
+    const gpu = field2(d.specs.gpu || "", "RTX 4090", (v) => { d.specs.gpu = v; });
+    ed.append(...field(t("GPU"), gpu));
+    const os = field2(d.specs.os || "", "Ubuntu 24.04", (v) => { d.specs.os = v; });
+    ed.append(...field(t("Operating system"), os));
+    const runtime = field2(d.specs.runtime || "", "Ollama", (v) => { d.specs.runtime = v; });
+    ed.append(...field(t("Runtime"), runtime));
+    const mem = field2(d.specs.memoryGB ? String(d.specs.memoryGB) : "", "64", (v) => { d.specs.memoryGB = parseFloat(v) || 0; });
+    mem.inputMode = "decimal";
+    ed.append(...field(t("Memory (GB)"), mem));
+    const disk = field2(d.specs.diskGB ? String(d.specs.diskGB) : "", "1000", (v) => { d.specs.diskGB = parseFloat(v) || 0; });
+    disk.inputMode = "decimal";
+    ed.append(...field(t("Disk (GB)"), disk));
+    const models = field2((d.specs.models || []).join(", "), "llama3, qwen3", (v) => { d.specs.models = v.split(",").map((x) => x.trim()).filter(Boolean); });
+    ed.append(...field(t("Models, comma separated"), models));
+    const conc = field2(d.specs.concurrency ? String(d.specs.concurrency) : "", "4", (v) => { d.specs.concurrency = parseInt(v, 10) || 0; });
+    conc.inputMode = "numeric";
+    ed.append(...field(t("Concurrency"), conc));
+    ed.append(err);
+
+    const bar = el("div", "bar");
+    bar.append(el("span", "grow"), button(t("Cancel"), "", () => closeLibModal()));
+    const save = async () => {
+      err.textContent = "";
+      const asset = JSON.parse(JSON.stringify(d));
+      asset.name = String(asset.name || "").trim();
+      asset.vendor = String(asset.vendor || "").trim();
+      if (!asset.name || !asset.vendor) { err.textContent = t("Name and vendor are required"); return; }
+      asset.id = asset.id || assetId(asset.name);
+      delete asset.history;
+      const v = await assetChange("save", { old: a ? a.id : "", asset }, t("Server saved"), err);
+      if (v) await closeLibModal(true);
+    };
+    bar.append(button(a ? t("Save") : t("Add"), "primary", save));
+    ed.append(bar);
+    const original = JSON.stringify(d);
+    modal = { save, dirty: () => JSON.stringify(d) !== original };
+    openLib(ed);
+    if (!a) requestAnimationFrame(() => name.focus());
+  }
+
+  function snapshotForm(a) {
+    const health = assets?.health?.[a.id] || "unknown";
+    const d = { balance: a.billing?.balance || "", expiresAt: a.billing?.expiresAt || "", health, note: "" };
+    const ed = el("div", "editor lib-editor lib-assetsnapform");
+    const head = el("div", "ehead");
+    head.append(glyph(GLYPH.backup), el("b", "", t("Record a snapshot")));
+    ed.append(head);
+    const err = el("div", "editor-error");
+    const balance = field2(d.balance, "8.20", (v) => { d.balance = v.trim(); });
+    balance.inputMode = "decimal";
+    ed.append(...field(t("Balance"), balance, t("Empty uses the balance the ledger has")));
+    const expires = field2(d.expiresAt, "2027-01-31T00:00:00+01:00", (v) => { d.expiresAt = v.trim(); });
+    expires.classList.add("mono");
+    ed.append(...field(t("Expires at (with time zone)"), expires, t("Empty uses the expiry the ledger has")));
+    const hb = el("button", "sess-pick lib-menu lib-assetsnaphealth");
+    hb.type = "button";
+    hb.setAttribute("aria-haspopup", "menu");
+    hb.setAttribute("aria-expanded", "false");
+    const draw = () => hb.replaceChildren(el("span", "", healthLabel(d.health)), svg(CHEV, 11, 1.6));
+    hb.onclick = (e) => {
+      e.stopPropagation();
+      openProtoMenu(hb, ASSET_ENUM.health.map(([v, key]) => ({ v, name: key, note: "" })), d.health, (v) => { d.health = v; draw(); }, "Health");
+    };
+    draw();
+    ed.append(...field(t("Health"), hb, t("Health is what you saw, not a test of whether it answers.")));
+    const note = field2("", t("e.g. I saw it answer"), (v) => { d.note = v; });
+    ed.append(...field(t("Snapshot note"), note));
+    ed.append(err);
+    const bar = el("div", "bar");
+    bar.append(el("span", "grow"), button(t("Cancel"), "", () => closeLibModal()));
+    const save = async () => {
+      err.textContent = "";
+      const v = await assetChange("snapshot", { id: a.id, balance: d.balance, expiresAt: d.expiresAt, health: d.health, note: d.note.trim() }, t("Snapshot recorded"), err);
+      if (v) await closeLibModal(true);
+    };
+    bar.append(button(t("Record"), "primary", save));
+    ed.append(bar);
+    const original = JSON.stringify(d);
+    modal = { save, dirty: () => JSON.stringify(d) !== original };
+    openLib(ed);
+  }
+
+  async function deleteAsset(a) {
+    let first;
+    try {
+      first = await api("assets/delete", { id: a.id });
+    } catch (e) {
+      status(e.message, "err", 6000);
+      return;
+    }
+    const links = first?.links || [];
+    const why = links.length
+      ? t("{name} is still named by: {links}", { name: a.name, links: links.join(", ") })
+      : t("The vendor's account is not touched; the snapshots stay.");
+    if (!await confirmAction(t("Delete the record?"), why, t("Delete"))) return;
+    try {
+      const r = await api("assets/delete", { id: a.id, confirm: true });
+      if (!r?.deleted) return;
+      assets.assets = (assets?.assets || []).filter((x) => x.id !== a.id);
+      assetsTaken++;
+      if (openAsset === a.id) openAsset = null;
+      await closeLibModal(true);
+      render();
+      status(t("Server deleted"), "ok");
+    } catch (e) {
+      status(e.message, "err", 6000);
+    }
+  }
 
   // ---------- RTK ----------
 

@@ -203,6 +203,39 @@ button.row.lib-hubfolded:hover { background: var(--pill); }
 .lib-row .chev { flex: none; color: var(--faint); transition: transform .2s var(--ease); display: grid; place-items: center; }
 .lib-row.open .chev { transform: rotate(90deg); }
 .lib-row.open { background: var(--card-2); }
+/* Servers: the ledger of what the user owns. The state is a dot, never a
+   coloured bar down the row; the health is the latest snapshot's. */
+.lib-assettitle { margin: 14px 2px 2px; font-size: 14px; font-weight: 600; }
+.lib-adot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); box-shadow: 0 0 0 3px var(--pill); }
+.lib-adot.status-active { background: var(--green); }
+.lib-adot.status-verified, .lib-adot.status-verifying { background: var(--accent); }
+.lib-adot.status-limited, .lib-adot.status-sleeping, .lib-adot.status-paused, .lib-adot.status-expired { background: var(--amber); }
+.lib-adot.status-blocked, .lib-adot.status-retired { background: var(--red); }
+.lib-adot.status-archived, .lib-adot.status-draft, .lib-adot.status-unknown { background: var(--faint); }
+.lib-akeep { flex: none; font-size: 11px; color: var(--muted); background: var(--pill); border-radius: 6px; padding: 2px 7px; white-space: nowrap; }
+.lib-ahealth { flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.lib-ahealth::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); margin-right: 5px; vertical-align: 1px; }
+.lib-ahealth.ok::before { background: var(--green); }
+.lib-ahealth.warn::before { background: var(--amber); }
+.lib-ahealth.bad::before { background: var(--red); }
+.lib-assetbill { color: var(--faint) !important; }
+.lib-assethead .lib-showarchlabel { margin-left: 8px; margin-right: 4px; }
+.lib-assetcols { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.lib-assetcol { min-width: 0; }
+.lib-assetcol .lib-aval { margin-top: 2px; overflow-wrap: anywhere; font-size: 12px; }
+.lib-assetsum .lib-acts { margin-top: 2px; }
+.lib-assetsec { margin-top: 10px; min-width: 0; }
+.lib-assetsec h4 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: var(--fg); }
+.lib-assetrow { display: grid; grid-template-columns: minmax(120px, 38%) minmax(0, 1fr); gap: 10px; padding: 2px 0; font-size: 12px; }
+.lib-assetrow .lib-lab { color: var(--muted); }
+.lib-assetrow .lib-aval { overflow-wrap: anywhere; }
+.lib-assetsnaps { display: flex; flex-direction: column; gap: 2px; }
+.lib-assetload { margin: 2px 0; font-size: 12px; color: var(--faint); }
+.lib-assetchange { grid-template-columns: 1fr; font: var(--code-style, normal) 11px var(--code-font, var(--code)); font-stretch: var(--code-stretch, 100%); color: var(--fg-2); }
+@media (max-width: 620px) {
+  .lib-assetcols { grid-template-columns: 1fr; }
+  .lib-assetrow { grid-template-columns: 1fr; gap: 0; }
+}
 .lib-skill .sub { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.45; }
 .lib-skill.missing .name { color: var(--muted); text-decoration: line-through; text-decoration-color: var(--faint); }
 .lib-skill.missing .sub { color: var(--amber); }

@@ -1367,6 +1367,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 	uninstallRoutes(mux, w)
 	archiveRoutes(mux)
 	libraryRoutes(mux, w)
+	assetsRoutes(mux)
 	updateRoutes(mux, w)
 	whatsNewRoutes(mux)
 	cliBehindRoutes(mux)

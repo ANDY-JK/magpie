@@ -1,5 +1,5 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// The Library's six tabs, and the file/backup actions that used to crowd the
+// The Library's eight tabs, and the file/backup actions that used to crowd the
 // header now under one More menu: each keeps its name, title, disabled state
 // and click. Chromium and WebKit, en/zh/zh-TW/ja/de. No backend: the API is
 // faked here.
@@ -27,7 +27,7 @@ const view = {
   ],
 };
 
-function serve(lang, opened) {
+function serve(lang, opened, revealed) {
   return async (route) => {
     const req = route.request(), url = new URL(req.url());
     const json = (data) => route.fulfill({ json: data });
@@ -36,7 +36,7 @@ function serve(lang, opened) {
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang } });
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/library") return json(view);
-    if (url.pathname === "/api/library/reveal") { opened.push(req.postDataJSON()); return json({}); }
+    if (url.pathname === "/api/library/reveal") { opened.push(req.postDataJSON()); revealed?.(); return json({}); }
     if (url.pathname === "/api/library/mcp/check") return json({ servers: {} });
     if (url.pathname.startsWith("/api/")) return json({});
     const file = path.join(assets, url.pathname === "/" ? "index.html" : url.pathname);
@@ -55,7 +55,7 @@ const words = {
 
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
-  test(engine + ": the six tabs and the folded file menu", async (t) => {
+  test(engine + ": the eight tabs and the folded file menu", async (t) => {
     assert(["chromium", "webkit"].includes(engine), "BROWSER must be chromium or webkit");
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: process.env.PLAYWRIGHT_CHANNEL || "chromium" }));
     t.after(() => browser.close());
@@ -72,17 +72,20 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         page.setDefaultTimeout(5000);
         page.setDefaultNavigationTimeout(60000);
         const errors = [], opened = [];
+        let revealed;
+        const revealOnce = new Promise((r) => { revealed = r; });
         page.on("pageerror", (e) => errors.push(e.message));
-        await page.route("http://magpie.test/**", serve(lang, opened));
+        await page.route("http://magpie.test/**", serve(lang, opened, revealed));
         await page.goto("http://magpie.test/");
         await page.locator('button[data-view="library"]').click();
         await page.locator("#view-library .lib-body:not(.lib-skel)").first().waitFor();
 
-        // seven tabs, in order; the last is Plugins, the label the core word
+        // eight tabs, in order; the last is Plugins, the label the core word
         const tabs = page.locator("#view-library .lib-tabs .opt");
-        assert.equal(await tabs.count(), 7, "seven tabs");
+        assert.equal(await tabs.count(), 8, "eight tabs");
         assert.equal((await tabs.first().textContent()).trim(), word("Instructions"));
-        assert.equal((await tabs.nth(5).textContent()).trim(), "RTK");
+        assert.equal((await tabs.nth(5).textContent()).trim(), word("Servers"));
+        assert.equal((await tabs.nth(6).textContent()).trim(), "RTK");
         assert.equal((await tabs.last().textContent()).trim(), word("Plugins"));
 
         // the Plugins tab lists the agents' own plugins, not magpie's:
@@ -129,10 +132,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await page.locator(".row-menu .rm-item").count(), 5, "the actions are menu items");
         assert.equal(await page.locator("select").count(), 0);
         const top = await page.locator("#view-library").evaluate((e) => e.scrollTop);
-        await Promise.all([
-          page.waitForRequest((r) => r.url().endsWith("/api/library/reveal")),
-          item.click(),
-        ]);
+        await item.click();
+        // wait on what the faked server recorded, not on a request racing
+        // the click (the old waitForRequest could miss it)
+        await revealOnce;
         assert.deepEqual(opened, [{ path: view.setsDir }]);
         assert.equal(await page.locator("#view-library").evaluate((e) => e.scrollTop), top, "the click did not scroll the page");
         assert.deepEqual(errors, []);

@@ -11,7 +11,10 @@ hook's and a subagent's description sits under its name in one shared style
 (`.lib-desc` in [library.css](../../internal/gui/assets/plugins/library/library.css);
 a skill's own two-line clamp stays), so the four tabs read alike. Package
 `internal/library` also gives agents RTK, a CLI that cuts shell output down
-before the model reads it.
+before the model reads it. The page's Servers tab is not part of this: it is
+the user's own ledger of servers, keys and credits, kept by
+[`internal/assets`](assets.md) with its own lock and no sync, so nothing there
+is written into an agent's files and `change` never touches it.
 
 ## Responsibilities and sources of truth
 

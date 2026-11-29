@@ -20,6 +20,7 @@ const lib = {
   instructions: { agents: [], sets: [] }, foundServers: [], projects: [], foundSkills: [],
   skills: [{ name: "grilling", description: "Grill a plan", kind: "folder", agents: ["codex"], source: `${HOME}/skills/grilling` }],
   servers: [{ name: "fs", transport: "stdio", command: "npx", args: ["fs-mcp"], agents: ["codex"] }],
+  skillsDir: `${HOME}/.magpie/library/skills`, setsDir: `${HOME}/.magpie/library/instruction-sets`,
 };
 
 function server(gate) {
@@ -73,7 +74,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     assert.equal(await skel.getAttribute("aria-busy"), "true");
 
     const tabs = v.locator(".lib-head .lib-tabs .opt");
-    assert.deepEqual(await tabs.allTextContents(), ["Instructions", "MCP servers", "Skills", "Hooks", "Subagents", "RTK"]);
+    assert.deepEqual(await tabs.allTextContents(), ["Instructions", "MCP servers", "Skills", "Hooks", "Subagents", "Servers", "RTK", "Plugins"]);
     assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Skills");
     assert.ok(await v.locator(".lib-headmenu .lib-more").isDisabled(), "the folder waits for the library");
     // Skills in outline: rows with a switch, no section heading
@@ -88,11 +89,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
 
     const before = await v.locator(".lib-tabs").boundingBox();
     open();
-    await v.locator(".lib-headmenu .lib-more:not([disabled])").waitFor({ state: "attached" });
+    // the outline goes before the folder for this tab is added: wait on the
+    // library's own answer, not the More button, which is here from the start
+    await v.locator(".lib-skel").waitFor({ state: "detached" });
+    await v.locator(".lib-headmenu .lib-setsdir").waitFor({ state: "attached" });
     assert.equal(await v.locator(".lib-skel").count(), 0, "the outline goes");
-    assert.deepEqual(await v.locator(".lib-tabs .opt").allTextContents(), ["Instructions", "MCP servers · 1", "Skills · 1", "Hooks", "Subagents", "RTK"]);
+    assert.deepEqual(await v.locator(".lib-tabs .opt").allTextContents(), ["Instructions", "MCP servers · 1", "Skills · 1", "Hooks", "Subagents", "Servers", "RTK", "Plugins"]);
     assert.equal(await v.locator(".lib-tabs .opt.on").textContent(), "Instructions");
-    assert.equal(await v.locator(".lib-headmenu .lib-more").getAttribute("title"), "~/.magpie/library");
+    assert.ok((await v.locator(".lib-headmenu .lib-setsdir").getAttribute("title")).includes("~/.magpie/library/instruction-sets"), "the tab's own folder is named");
     const after = await v.locator(".lib-tabs").boundingBox();
     assert.deepEqual([after.x, after.y], [before.x, before.y], "the tabs don't move");
     await v.getByText("Write it once", { exact: false }).waitFor();
@@ -135,7 +139,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.goto("http://magpie.test/");
       await page.locator('button[data-view="library"]').click();
       const v = page.locator("#view-library");
-      await v.locator(".lib-headmenu .lib-more:not([disabled])").waitFor({ state: "attached" });
+      await v.locator(".lib-headmenu .lib-skillsdir").waitFor({ state: "attached" });
       assert.equal(await v.locator(".lib-skel").count(), 0, "drawn from the glance, no outline");
       const wait = v.locator(".lib-found-wait");
       await wait.waitFor();

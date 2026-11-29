@@ -14,7 +14,6 @@ magpie.strings({
     "Temporary folders, the disk's root and apps' hidden folders": "Temporäre Ordner, das Stammverzeichnis und versteckte Ordner von Apps",
     "Delete all sessions": "Alle Sitzungen löschen",
     "{n} subagent": "{n} Subagent",
-    "{n} subagents": "{n} Subagenten",
     "{n} branch": "{n} Zweig",
     "{n} branches": "{n} Zweige",
     "Relocate project": "Projekt verschieben",
