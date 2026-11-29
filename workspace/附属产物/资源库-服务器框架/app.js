@@ -438,7 +438,7 @@
       '<div class="hlist">' + a.history.slice(0, 6).map((h) =>
         '<div class="hitem ' + h.kind + '"><div class="hd">' + esc(h.d) + ' · ' + esc(h.by) + '</div>' +
         '<div class="hb"><b>' + esc(h.f) + '</b> ' + esc(h.from) + ' → ' + esc(h.to) + '<br><span>' + esc(h.why) + '</span></div></div>').join("") + '</div>' +
-      '<div class="minirow"><button class="minibtn" data-act="allhistory:' + a.id + '">全部 ' + a.history.length + ' 条</button><span class="snote" style="margin-left:auto">计费版本 v3 · 旧账保留</span></div>',
+      '<div class="minirow"><button class="minibtn" data-act="allhistory:' + a.id + '">全部 ' + a.history.length + ' 条</button><span class="snote" style="margin-left:auto">只显示当前计费 · 旧账在历史里</span></div>',
       ' data-a="9" data-an="变更记录|规格、endpoint、密钥引用、计费版本、状态都进时间线；旧值不删。">');
   }
   function dangerSect(a, n) {
