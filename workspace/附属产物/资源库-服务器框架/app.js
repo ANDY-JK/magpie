@@ -59,6 +59,8 @@
     q: qs.get("q") || "",
     sort: ["default", "expiry", "status"].includes(qs.get("sort")) ? qs.get("sort") : "default",
     attention: false,
+    alertsOpen: false,
+    showArchived: false,
     openRow: null,          // 列表里原地展开的那一行（id）
     keepaliveOn: true,      // 自动保活总开关
     keepAliveLog: [],       // 本次原型会话里跑过的保活动作
@@ -77,6 +79,7 @@
   function countBill(tag) { return (S.type === "all" ? ASSET : ASSET.filter((a) => a.kind === S.type)).filter((a) => a.tags.includes(tag)).length; }
   function visible() {
     let list = S.type === "all" ? ASSET.slice() : ASSET.filter((a) => a.kind === S.type);
+    if (!S.showArchived) list = list.filter((a) => a.status !== "archived");
     if (S.bill !== "all") list = list.filter((a) => a.tags.includes(S.bill));
     if (S.attention) list = list.filter((a) => a.issue || a.reminder);
     const q = S.q.trim().toLowerCase();
@@ -158,86 +161,77 @@
   // ---------- list ----------
   function listPage() {
     const list = visible();
-    return '<div data-a="2" data-an="页面头|一句定位与四个统计；统计用 magpie 的 .stats/.kpi 一像素分隔格，不用彩色卡片。">' + head() + '</div>' +
-      '<div class="snapbar" data-a="3" data-an="快照条|手工状态 + 每日自动快照。快照不覆盖你标的状态。">' +
-      '<button class="snapbtn" data-act="snapshot:all">' + ic("camera", 13) + '记录今日快照</button>' +
-      '<span class="snaptext"><b>状态为手工维护口径</b> · 每日 12:00 自动存一份快照</span>' +
-      '<button class="snapbtn keep' + (S.keepaliveOn ? " on" : "") + '" data-act="toggle-keepalive" title="按每台的保活要求定时 ping / 登录 / 请求，防回收；不会扣费、不绕验证">' +
-      ic("refresh", 13) + '自动保活 ' + (S.keepaliveOn ? "开" : "关") + '</button>' +
-      '<span class="snapwhen"><b>' + keepaliveDue().length + '</b> 台今日待保活 · 上次 11/28 12:00</span></div>' +
-      '<div class="toolbar" data-a="4" data-an="工具栏|形态筛选与计费筛选并排；用 magpie 的 .segs/.opt 分段控件。">' + filterBar() + '</div>' +
-      '<div class="toolbar" data-a="5" data-an="搜索与提醒|搜索与提醒各一行，不画大卡片；提醒把异常与待办分开。">' + searchBar() + '</div>' +
+    return '<div data-a="2" data-an="页面头|一句定位、两个关键统计、安静的快照元信息；不把说明文字堆在首屏。">' + head() + '</div>' +
+      '<div class="toolbar toolbar-main" data-a="4" data-an="主工具栏|搜索 + 添加是主操作；筛选和更多收起来，低频操作不占主行。">' + mainToolbar() + '</div>' +
+      '<div class="toolbar toolbar-sub" data-a="5" data-an="形态筛选|单独一行、权重低于搜索；计费/排序等二次筛选进筛选面板。">' + typeToolbar() + '</div>' +
       alertsHTML() +
-      '<div class="rowhead" data-a="6" data-an="列表头|当前分类与统计在左，供应商字母堆叠与活跃数在右。">' +
-      '<h2>' + esc(S.attention ? "需留意" : S.type === "all" ? "全部服务器" : KIND[S.type].name) + '</h2>' +
-      '<span class="note">' + esc(summary(list)) + ' · 只显示账号标识，不显示密码/密钥</span>' +
-      '<span class="stackwrap">' + stackHTML(list) + '</span></div>' +
-      '<div class="list" id="assetlist" data-a="7" data-an="列表|magpie 的 .list/.row：图标 + 名称 + 标签 + 计费脚注 + 状态点；点行进详情。">' +
+      '<div class="list" id="assetlist" data-a="7" data-an="列表|一行一个主信号：名称/用途在左，一个关键状态或数字在右；点行原地展开。">' +
       (list.length ? list.map(cardHTML).join("") : emptyHTML()) + '</div>';
   }
   function head() {
-    const a = active(ASSET), is = issues(ASSET), rem = ASSET.filter((x) => x.reminder).length;
-    return '<div class="pagehead"><div class="htext">' +
-      '<div class="eyebrow">资源库 <span>/</span> 服务器 <span class="newtag">新分类</span></div>' +
-      '<div class="lede"><b>' + ASSET.length + '</b> 个资源 · <b class="ok">' + a + '</b> 活跃 · <b class="warn">' + is + '</b> 状态异常 · <b class="warn">' + rem + '</b> 提醒</div>' +
-      '<p class="intro">主机、AI 算力、云平台、托管服务和额度放在同一张台账。分类只回答「你拿到什么」；钱怎么走、多久失效、要不要保活，是另外六条轴。</p>' +
+    const a = active(ASSET), is = issues(ASSET), rem = ASSET.filter((x) => x.reminder || x.alert).length;
+    const keepDue = keepaliveDue().length;
+    return '<div class="pagehead">' +
+      '<div class="htext">' +
+        '<div class="lede">' + ASSET.length + ' 台资源 · ' + a + ' 台活跃' +
+          (is ? ' · <span class="warn">' + is + ' 台需处理</span>' : '') +
+          (rem ? ' · <span class="warn">' + rem + ' 条提醒</span>' : '') +
+        '</div>' +
       '</div>' +
-      '<div class="stats">' +
-      '<div class="kpi"><small>资源</small><b>' + ASSET.length + '</b><span>6 种形态</span></div>' +
-      '<div class="kpi ok"><small>活跃</small><b>' + a + '</b><span>' + Math.round(a / ASSET.length * 100) + '% 在线</span></div>' +
-      '<div class="kpi warn"><small>状态异常</small><b>' + is + '</b><span>受限 · 休眠 · 到期</span></div>' +
-      '<div class="kpi warn"><small>提醒</small><b>' + rem + '</b><span>保活 · 容量 · 用量</span></div>' +
-      '</div></div>';
+      '<div class="head-meta">' +
+        '<span class="meta-quiet" title="每日 12:00 自动快照，快照不覆盖手工状态">快照 11/28 12:00</span>' +
+        '<button class="meta-link" data-act="snapshot:all">记录快照</button>' +
+        '<span class="meta-sep"></span>' +
+        '<button class="meta-link' + (S.keepaliveOn ? ' on' : '') + '" data-act="toggle-keepalive" title="按每台保活要求做只读保活，不扣费、不绕验证">' +
+          ic("refresh", 12) + '自动保活 ' + (S.keepaliveOn ? '开' : '关') +
+          (keepDue ? '<span class="meta-count">' + keepDue + '</span>' : '') +
+        '</button>' +
+      '</div>' +
+      '</div>';
   }
   function summary(list) {
-    const bits = [list.length + " 个", active(list) + " 个活跃"];
-    const lim = list.filter((a) => a.status === "limited").length;
-    const slp = list.filter((a) => a.status === "sleeping").length;
-    const exp = list.filter((a) => a.status === "expired").length;
-    if (lim) bits.push(lim + " 个受限");
-    if (slp) bits.push(slp + " 个休眠");
-    if (exp) bits.push(exp + " 个到期");
+    const bits = [list.length + " 个"];
+    const is = list.filter((a) => a.issue).length;
+    if (is) bits.push(is + " 个需处理");
     return bits.join(" · ");
   }
-  function filterBar() {
-    const types = [["all", "全部形态", ASSET.length]].concat(Object.keys(KIND).map((id) => [id, KIND[id].name, ASSET.filter((a) => a.kind === id).length]));
-    let out = '<span class="label">形态</span><div class="segs">' + types.map(([id, n, c]) =>
-      '<button class="opt ' + (S.type === id ? "on" : "") + '" data-act="type:' + id + '">' + n + '<span class="n">' + c + '</span></button>').join("") + '</div>';
-    const base = S.type === "all" ? ASSET : ASSET.filter((a) => a.kind === S.type);
-    out += '<span class="label">计费</span><div class="segs">' +
-      '<button class="opt ' + (S.bill === "all" ? "on" : "") + '" data-act="bill:all">全部<span class="n">' + base.length + '</span></button>' +
-      BILLS.map((b) => {
-        const n = base.filter((a) => a.tags.includes(b)).length;
-        if (!n && S.bill !== b) return "";
-        return '<button class="opt ' + (S.bill === b ? "on" : "") + '" data-act="bill:' + b + '">' + b + '<span class="n">' + n + '</span></button>';
-      }).join("") + '</div>';
-    return out;
+  function mainToolbar() {
+    const hasFilter = S.bill !== "all" || S.sort !== "default" || S.attention || S.showArchived;
+    return '<label class="field search">' + ic("search", 13) +
+      '<input id="q" autocomplete="off" spellcheck="false" placeholder="搜索名称、供应商、域名、标签" value="' + esc(S.q) + '">' +
+      '<button class="clear" data-act="clear-q" aria-label="清空" ' + (S.q ? '' : 'hidden') + '>×</button>' +
+      '</label>' +
+      '<button class="text action primary" data-act="add">+ 添加</button>' +
+      '<button class="text action' + (hasFilter ? ' active' : '') + '" data-act="filters">' + ic("filter", 12) + '筛选' + (hasFilter ? '<i class="dot"></i>' : '') + '</button>' +
+      '<button class="iconbtn" data-act="more-menu" aria-label="更多" title="更多">' + ic("more", 14) + '</button>';
   }
-  function searchBar() {
-    return '<label class="field">' + ic("search", 13) +
-      '<input id="q" autocomplete="off" spellcheck="false" placeholder="搜索名称、供应商、endpoint" value="' + esc(S.q) + '">' +
-      '<button class="clear" data-act="clear-q" ' + (S.q ? "" : "hidden") + '>×</button></label>' +
-      '<button class="text action primary" data-act="add">+ 添加并探测</button>' +
-      '<button class="text action" data-act="attention" style="' + (S.attention ? "border-color:var(--accent);color:var(--accent)" : "") + '">' + ic("filter", 12) + '需留意</button>' +
-      '<div class="segs">' + [["default", "默认"], ["expiry", "到期优先"], ["status", "状态优先"]].map(([id, n]) =>
-        '<button class="opt ' + (S.sort === id ? "on" : "") + '" data-act="sort:' + id + '">' + n + '</button>').join("") + '</div>' +
-      '<button class="text" data-act="view:matrix">分类矩阵 →</button>';
+  function typeToolbar() {
+    const types = [["all", "全部", ASSET.length]].concat(Object.keys(KIND).map((id) => [id, KIND[id].name, ASSET.filter((a) => a.kind === id).length]));
+    return '<div class="segs type-segs" role="tablist" aria-label="形态">' + types.map(([id, n, c]) =>
+      '<button class="opt ' + (S.type === id ? "on" : "") + '" data-act="type:' + id + '" role="tab" aria-selected="' + (S.type === id) + '">' +
+      esc(n) + '<span class="n">' + c + '</span></button>').join("") + '</div>' +
+      '<span class="toolbar-note">' + esc(summary(visible())) + '</span>';
   }
   function alertsHTML() {
-    const alerts = ASSET.filter((a) => a.alert).sort((a, b) => a.alertTone === "bad" ? -1 : b.alertTone === "bad" ? 1 : 0);
-    return '<div class="alertwrap"><div class="alertbar">' + alerts.map((a) =>
-      '<button class="alert ' + a.alertTone + '" data-act="open:' + a.id + '">' + ic(a.alertTone === "bad" ? "alert" : "clock", 12) +
-      '<b>' + esc(a.name) + '</b> ' + esc(a.alert) + '</button>').join("") + '</div></div>';
+    const alerts = ASSET.filter((a) => a.alert).sort((a, b) => (a.alertTone === "bad" ? 0 : 1) - (b.alertTone === "bad" ? 0 : 1));
+    if (!alerts.length) return "";
+    const show = S.alertsOpen ? alerts : alerts.slice(0, 1);
+    const rest = alerts.length - show.length;
+    return '<div class="notice" data-a="6" data-an="提醒|默认只露出一条，避免彩色横幅抢列表；严重项优先。">' +
+      '<div class="notice-head">' +
+        '<span class="notice-title">' + ic("alert", 12) + '需要关注 <span class="notice-n">' + alerts.length + '</span></span>' +
+        (rest > 0 ? '<button class="meta-link" data-act="alerts-toggle">展开剩余 ' + rest + ' 条</button>' :
+          alerts.length > 1 ? '<button class="meta-link" data-act="alerts-toggle">收起</button>' : '') +
+      '</div>' +
+      '<div class="notice-list">' + show.map((a) =>
+        '<button class="notice-item ' + esc(a.alertTone || "warn") + '" data-act="open:' + a.id + '">' +
+          '<span class="notice-dot"></span>' +
+          '<b>' + esc(a.name) + '</b>' +
+          '<span class="notice-msg">' + esc(a.alert) + '</span>' +
+          '<span class="notice-go">查看</span>' +
+        '</button>').join("") + '</div></div>';
   }
-  function stackHTML(list) {
-    const seen = new Set(), uniq = [];
-    for (const a of list) if (!seen.has(a.vletter)) { seen.add(a.vletter); uniq.push(a); }
-    const show = uniq.slice(0, 6), rest = uniq.length - show.length;
-    return '<div class="stack">' + show.map((a) => '<span class="av" style="--c:' + a.vcolor + '" title="' + esc(a.vendor) + '">' + esc(a.vletter) + '</span>').join("") +
-      (rest > 0 ? '<span class="av more">+' + rest + '</span>' : "") + '</div>' +
-      '<span class="stacknum"><b>' + active(list) + '/' + list.length + '</b> 活跃</span>';
-  }
-  function emptyHTML() { return '<div class="empty"><b>没有符合条件的资源</b>换个形态、去掉计费标签，或者清空搜索。<div><button data-act="reset">清除筛选</button></div></div>'; }
+  function emptyHTML() { return '<div class="empty"><b>没有符合条件的资源</b><span>换个形态、清空搜索，或调整筛选条件。</span><div><button data-act="reset">清除筛选</button></div></div>'; }
 
   // 保活：需要保活的资源、下一次到点、以及本次原型会话里跑过的动作
   function keepaliveDue() { return ASSET.filter((a) => a.billing.keepalive !== "无" && a.status !== "archived" && a.status !== "expired"); }
@@ -280,22 +274,21 @@
   }
   function expandedCard(a) {
     const k = KIND[a.kind];
-    const axes = AXES.filter((x) => ["charge", "term", "keepalive", "idle", "supply"].includes(x.key)).map((ax) => {
-      const v = a.billing[ax.key] || "—";
-      const warn = (ax.key === "term" && /固定到期|余额用尽/.test(v)) || (ax.key === "keepalive" && v !== "无") || (ax.key === "supply" && v !== "承诺");
-      return '<span class="eaxis' + (warn ? " warn" : "") + '"><i>' + ax.name + '</i><b>' + esc(v) + '</b></span>';
-    }).join("");
+    const keep = a.billing.keepalive;
     const links = [a.links.provider !== "—" ? "网关 " + a.links.provider : "", ...a.links.models.map((m) => "模型 " + m),
       ...a.links.agents.map((x) => "Agent " + x), ...a.links.plugins.map((x) => "插件 " + x),
       a.links.mcp !== "—" ? "MCP " + a.links.mcp : ""].filter(Boolean);
+    const billLine = [a.billing.charge, a.billing.term, keep === "无" ? "无需保活" : keep, a.billing.idle]
+      .filter((x) => x && x !== "—").join(" · ");
     return '<div class="row asset-edit">' +
+      '<div class="ebill"><span class="ebill-k">计费</span><b>' + esc(billLine) + '</b>' +
+        '<span class="ebill-note">' + esc(a.recipe) + (a.billing.expiry !== "—" ? " · 到期 " + esc(a.billing.expiry) : "") + '</span></div>' +
       '<div class="ecol">' +
       '<div class="efact"><span class="ek">形态 / 供应商</span><span class="ev">' + k.name + ' · ' + esc(a.vendor) + ' · ' + esc(a.region) + '</span></div>' +
       '<div class="efact"><span class="ek">规格</span><span class="ev">' + miniSpecs(a) + '</span></div>' +
       '<div class="efact"><span class="ek">用途</span><span class="ev">' + esc(a.purposes.join(" · ") || "—") + '</span></div>' +
       '<div class="efact"><span class="ek">凭据</span><span class="ev mono">' + esc(a.access.keyRef || "—") + ' · ' + esc(a.auth.kind) + ' · 不显示值</span></div>' +
       '</div><div class="ecol">' +
-      '<div class="efact"><span class="ek">计费六轴</span><span class="ev">' + axes + '</span></div>' +
       '<div class="efact"><span class="ek">余额 / 到期</span><span class="ev">' + esc(a.billing.balance) + ' · ' + esc(a.billing.expiry) + ' · ' + esc(a.billing.reset) + '</span></div>' +
       keepaliveBar(a) +
       '</div><div class="ecol">' +
@@ -311,22 +304,24 @@
       '</div></div>';
   }
   function cardHTML(a) {
-    const k = KIND[a.kind];
     const archived = a.status === "archived";
-    const billTone = archived ? "" : a.billing.tone === "warn" ? " warn" : a.billing.tone === "bad" ? " bad" : "";
     const isOpen = S.openRow === a.id;
     const keep = a.billing.keepalive !== "无" && !archived;
+    const keepDue = /保活/.test(a.nextNote || "") || /保活/.test(a.alert || "");
+    const statusText = archived ? "已归档" : a.issue ? label(a.status) : ""; // 只在非正常态显示文字
+    const tagTone = /到期|封禁|停用/.test(statusText) ? "bad" : "warn";
+    let right;
+    if (archived) right = '<span class="subtle">已归档 · 停止巡检</span>';
+    else if (keep) right = '<span class="keep' + (keepDue ? " due" : "") + '">' + ic("refresh", 11) + esc(a.billing.keepalive) + '</span>' +
+      (keepDue ? '<span class="subtle">下次 ' + esc(a.next || "待定") + '</span>' : '');
+    else right = '<span class="bill">' + esc(a.billing.line) + '</span>';
     const head = '<div class="row asset' + (archived ? " archived" : "") + (isOpen ? " selected" : "") + '" data-act="row:' + a.id + '" aria-label="' + esc(a.name) + '">' +
       logoHTML(a) +
       '<span class="who"><span class="name">' + esc(a.name) +
-      '<span class="badge ' + tone(a.status) + '">' + esc(a.statusLabel) + '</span>' +
-      '<span class="badge accent">' + k.name + '</span>' +
-      (keep ? '<span class="badge" title="自动保活防回收">' + ic("refresh", 10) + '保活</span>' : "") +
-      (a.local ? '<span class="badge">本机</span>' : "") +
-      '</span><span class="sub">' + esc(a.vendor) + ' · ' + esc(a.os) + ' · ' + esc(a.desc) + '</span></span>' +
-      '<span class="rightmeta"><span class="bill' + billTone + '">' + esc(archived ? "已归档 · 停止巡检" : a.billing.line) + '</span>' +
-      (a.billing.keepalive !== "无" ? '<span class="keepdue' + (/保活/.test(a.alert || a.nextNote || "") ? " due" : "") + '">' + ic("refresh", 11) + esc(a.billing.keepalive) + '</span>' : "") +
-      '<span>' + esc(a.updated) + '</span></span>' +
+      (statusText ? '<span class="status-tag ' + tagTone + '">' + statusText + '</span>' : '') +
+      '</span><span class="sub">' + esc(a.vendor) + ' · ' + esc(a.os) + ' · ' + esc(a.desc) + '</span>' +
+      '</span>' +
+      '<span class="rightmeta">' + right + '</span>' +
       '<span class="chev">' + ic("chev", 12) + '</span></div>';
     return head + (isOpen ? expandedCard(a) : "");
   }
@@ -728,16 +723,65 @@
       '</div><div class="sheetacts"><button class="text action" data-act="modal-close">关闭</button></div>');
   }
 
+  function openFilters() {
+    const base = S.type === "all" ? ASSET : ASSET.filter((a) => a.kind === S.type);
+    const f = window.__filters = window.__filters && window.__filters.type === S.type
+      ? window.__filters
+      : { type: S.type, bill: S.bill, sort: S.sort, attention: S.attention, showArchived: S.showArchived };
+    openModal(sheetHead("筛选与排序", "把低频条件收在这里；主工具栏只留搜索和添加。") +
+      '<div class="form">' +
+      '<div class="field2"><label>计费标签</label><div class="chipset" id="f-bill">' +
+        '<button class="chip' + (f.bill === "all" ? " on" : "") + '" data-act="f-bill:all">全部</button>' +
+        BILLS.map((b) => {
+          const n = base.filter((a) => a.tags.includes(b)).length;
+          if (!n && f.bill !== b) return "";
+          return '<button class="chip' + (f.bill === b ? " on" : "") + '" data-act="f-bill:' + b + '">' + esc(b) + ' <i>' + n + '</i></button>';
+        }).join("") + '</div></div>' +
+      '<div class="formgrid"><div class="field2"><label>排序</label><select id="f-sort">' +
+        [["default", "默认"], ["expiry", "到期优先"], ["status", "状态优先"]].map(([id, n]) =>
+          '<option value="' + id + '"' + (f.sort === id ? " selected" : "") + '>' + n + '</option>').join("") + '</select></div>' +
+      '<div class="field2"><label>范围</label><label class="check" style="height:28px"><input id="f-attention" type="checkbox"' + (f.attention ? " checked" : "") + '> 只看需留意</label></div></div>' +
+      '<label class="check"><input id="f-archived" type="checkbox"' + (f.showArchived ? " checked" : "") + '> 显示已归档</label>' +
+      '</div><div class="sheetacts"><button class="text action" data-act="modal-close">取消</button>' +
+      '<button class="text action primary" data-act="apply-filters">应用</button></div>');
+  }
+  function applyFilters() {
+    S.bill = window.__filters?.bill ?? S.bill;
+    S.sort = $("#f-sort")?.value || "default";
+    S.attention = !!$("#f-attention")?.checked;
+    S.showArchived = !!$("#f-archived")?.checked;
+    window.__filters = null;
+    closeModal(); paint(0);
+  }
+  function openMoreMenu() {
+    openModal(sheetHead("更多", "低频操作放在这里，主工具栏保持安静。") +
+      '<div class="impactlist">' +
+      '<button class="impactrow" data-act="view:matrix">' + ic("gauge", 14) + '<div><b>分类矩阵</b><span>形态 × 计费 × 生命周期</span></div></button>' +
+      '<button class="impactrow" data-act="view:flows">' + ic("link", 14) + '<div><b>变更场景</b><span>调用以后谁读到了新值</span></div></button>' +
+      '<button class="impactrow" data-act="view:fields">' + ic("info", 14) + '<div><b>字段与落点</b><span>数据模型 / 存储 / API</span></div></button>' +
+      '<button class="impactrow" data-act="snapshot:all">' + ic("camera", 14) + '<div><b>记录今日快照</b><span>只记录，不改变手工状态</span></div></button>' +
+      '<button class="impactrow" data-act="toggle-archived">' + ic("clock", 14) + '<div><b>' + (S.showArchived ? "隐藏" : "显示") + '已归档</b><span>归档资源默认不占列表</span></div></button>' +
+      '<button class="impactrow" data-act="toast:已导出脱敏 JSON（原型）">' + ic("download", 14) + '<div><b>导出脱敏 JSON</b><span>不含密钥值，账号掩码</span></div></button>' +
+      '</div><div class="sheetacts"><button class="text action" data-act="modal-close">关闭</button></div>');
+  }
+
   // ---------- actions ----------
   function paintList() {
     if (S.view !== "list") return;
     const list = visible();
     const el = $("#assetlist");
     if (el) el.innerHTML = list.length ? list.map(cardHTML).join("") : emptyHTML();
-    const rh = $(".rowhead");
-    if (rh) rh.innerHTML = '<h2>' + esc(S.attention ? "需留意" : S.type === "all" ? "全部服务器" : KIND[S.type].name) + '</h2>' +
-      '<span class="note">' + esc(summary(list)) + ' · 只显示账号标识，不显示密码/密钥</span><span class="stackwrap">' + stackHTML(list) + '</span>';
-    const aw = $(".alertwrap"); if (aw) aw.outerHTML = alertsHTML();
+    const note = $(".toolbar-note");
+    if (note) note.textContent = summary(list);
+    const oldNotice = $(".notice");
+    const newNotice = alertsHTML();
+    if (oldNotice) {
+      if (newNotice) oldNotice.outerHTML = newNotice;
+      else oldNotice.remove();
+    } else if (newNotice) {
+      const listEl = $("#assetlist");
+      if (listEl) listEl.insertAdjacentHTML("beforebegin", newNotice);
+    }
     if (S.annot) buildAnnot();
   }
   function setType(id) { S.type = id; if (S.bill !== "all" && countBill(S.bill) === 0) S.bill = "all"; S.view = "list"; paint(0); }
@@ -811,8 +855,13 @@
       case "bill": setBill(arg); break;
       case "sort": S.sort = arg; paint(0); break;
       case "attention": S.attention = !S.attention; paint(0); break;
-      case "reset": S.type = "all"; S.bill = "all"; S.q = ""; S.attention = false; S.sort = "default"; paint(0); break;
-      case "clear-q": S.q = ""; const qi = $("#q"); if (qi) qi.value = ""; paintList(); break;
+      case "filters": openFilters(); break;
+      case "f-bill": if (window.__filters) { window.__filters.bill = arg; openFilters(); } break;
+      case "more-menu": openMoreMenu(); break;
+      case "alerts-toggle": S.alertsOpen = !S.alertsOpen; paintList(); break;
+      case "toggle-archived": S.showArchived = !S.showArchived; closeModal(); paint(0); break;
+      case "reset": S.type = "all"; S.bill = "all"; S.q = ""; S.attention = false; S.sort = "default"; S.showArchived = false; S.alertsOpen = false; paint(0); break;
+      case "clear-q": S.q = ""; { const qi = $("#q"); if (qi) qi.value = ""; const c = $(".field.search .clear"); if (c) c.hidden = true; } paintList(); break;
       case "open": S.listTop = $(".scrollable")?.scrollTop || 0; S.selected = arg; S.view = "detail"; paint(0); break;
       case "row": {
         S.openRow = S.openRow === arg ? null : arg; S.selected = arg;
@@ -839,6 +888,7 @@
       case "confirm-delete": remove(arg); break;
       case "edit": openEdit(arg); break;
       case "save-edit": saveEdit(); break;
+      case "apply-filters": applyFilters(); break;
       case "menu": openMenu(arg); break;
       case "impact": openImpact(arg); break;
       case "allhistory": openAllHistory(arg); break;
