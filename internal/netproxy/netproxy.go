@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/net/http/httpproxy"
+
 	"github.com/yetone/magpie/internal/probelog"
 	"github.com/yetone/magpie/internal/settings"
 )
@@ -450,8 +452,13 @@ func Redact(raw string) string {
 // read: a shell with only ALL_PROXY=socks5://… set has curl go through it,
 // and magpie, its updates among its requests, too). NO_PROXY is kept for
 // it as well.
+//
+// The environment is read here, not through http.ProxyFromEnvironment,
+// which keeps the first environment it read for the whole process: a test
+// that sets a proxy and puts it back left every request after it going
+// through, by the next test's address or none.
 func fromEnv(u *url.URL) (*url.URL, error) {
-	if p, err := http.ProxyFromEnvironment(&http.Request{URL: u}); p != nil || err != nil {
+	if p, err := httpproxy.FromEnvironment().ProxyFunc()(u); p != nil || err != nil {
 		return p, err
 	}
 	all := envOf("ALL_PROXY", "all_proxy")

@@ -73,6 +73,29 @@ func TestForHostBypassesLoopback(t *testing.T) {
 	}
 }
 
+// The environment is read at each request: http.ProxyFromEnvironment keeps
+// the first one it read for the whole process, so a proxy set and put back
+// (a test, or a shell exporting and unsetting one) left every request
+// after it going through the address that was there first.
+func TestEnvProxyReadFresh(t *testing.T) {
+	for _, k := range []string{"HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
+		t.Setenv(k, "")
+	}
+	u, _ := url.Parse("https://chatgpt.com/backend-api/codex/responses")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+	if p, _ := fromEnv(u); p == nil || p.String() != "http://127.0.0.1:7890" {
+		t.Fatalf("first read: %v", p)
+	}
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7891")
+	if p, _ := fromEnv(u); p == nil || p.String() != "http://127.0.0.1:7891" {
+		t.Fatalf("after the environment changed: %v", p)
+	}
+	t.Setenv("NO_PROXY", "chatgpt.com")
+	if p, _ := fromEnv(u); p != nil {
+		t.Fatalf("NO_PROXY named it: %v", p)
+	}
+}
+
 func TestParseWindows(t *testing.T) {
 	for server, want := range map[string]string{
 		"127.0.0.1:7890":                     "http://127.0.0.1:7890",
