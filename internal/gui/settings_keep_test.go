@@ -213,7 +213,13 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
 	stabilityOff := false
 	was.ScoreRouting = &stabilityOff   // in settings.json only, kept with every page's save
 	was.StabilityGuard = &stabilityOff // and the health hysteresis's switch, likewise
-	was.AutoContinue = true            // the gateway's own, kept with every page's save
+	stabilityOn := true
+	was.RefusalWords = &stabilityOn  // `magpie settings set`'s own, no page sends it
+	was.ModelFidelity = "avoid"      // likewise
+	was.AutoGuardian = &stabilityOn  // likewise
+	was.HealthPersist = &stabilityOn // likewise
+	was.AutoCapProbe = &stabilityOn  // likewise
+	was.AutoContinue = true          // the gateway's own, kept with every page's save
 	if err := settings.Save(was); err != nil {
 		t.Fatal(err)
 	}

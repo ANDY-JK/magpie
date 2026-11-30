@@ -62,8 +62,11 @@ func TestBuiltinSwitch(t *testing.T) {
 		for _, b := range out {
 			// the Gateway, Routing and Usage pages, the routing strategies,
 			// the gateway middleware, privacy masking, web search, key
-			// limits and plugin tools are essential: on in every preset
-			if b.On != (b.ID == "budget" || b.ID == "library" || b.ID == "gateway" || b.ID == "middleware" || b.ID == "redact" || b.ID == "rotation" || b.ID == "routing" || b.ID == "search" || b.ID == "tools" || b.ID == "usage") || b.On != (b.State == pluginrt.Active) {
+			// limits and plugin tools are essential: on in every preset.
+			// Warm-ups is on too, but as in use: a new install has the four
+			// daily check-ins on (settings.Defaults), and that is what its
+			// InUse counts.
+			if b.On != (b.ID == "budget" || b.ID == "library" || b.ID == "gateway" || b.ID == "middleware" || b.ID == "redact" || b.ID == "rotation" || b.ID == "routing" || b.ID == "search" || b.ID == "tools" || b.ID == "usage" || b.ID == "warmups") || b.On != (b.State == pluginrt.Active) {
 				t.Fatalf("after library on: %+v", out)
 			}
 		}
@@ -135,7 +138,9 @@ func TestBootSaysBuiltinsOff(t *testing.T) {
 	if err := pluginrt.Set("library", true); err != nil {
 		t.Fatal(err)
 	}
-	if b := boot(); !strings.Contains(b, `"featuresOff":["doctor","groups","metrics","otel","sessions","warmups"]`) {
+	// warm-ups stays as it was, in use: a new install has the four daily
+	// check-ins on (settings.Defaults), and that is what its InUse counts
+	if b := boot(); !strings.Contains(b, `"featuresOff":["doctor","groups","metrics","otel","sessions"]`) {
 		t.Fatalf("Essentials picked: %s", b)
 	}
 }
