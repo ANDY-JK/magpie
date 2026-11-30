@@ -54,5 +54,12 @@ magpie.strings({
     "Rank by provider": "依供應商排名",
     "Rank by model": "依模型排名",
     "No provider has enough gateway calls here in this period.": "本週期內沒有閘道呼叫次數足夠的供應商。",
+    "Copy diagnosis": "複製診斷資訊",
+    "Diagnosis": "診斷資訊",
+    "Unserved": "無人服務",
+    "{calls} calls · {errors} failed in 24 hours": "24 小時 {calls} 次呼叫 · {errors} 次失敗",
+    "{n} requests · showing {m}": "共 {n} 筆請求 · 顯示前 {m} 筆",
+    "On {app}'s list, not here: {ids}": "{app} 的清單裡有、這裡沒有：{ids}",
+    "No model matches “{q}”.": "沒有符合「{q}」的模型。",
   },
 });

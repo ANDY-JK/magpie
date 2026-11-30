@@ -88,9 +88,19 @@ function server(lang, state) {
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" } });
     if (url.pathname === "/api/providers") {
       state.reads++;
-      return json({ providers: picture(state), presets: [], excluded: [], gateway: { running: true } });
+      return json({ providers: picture(state), presets: [], excluded: [], gateway: { running: true }, unmoved: state.unmoved });
     }
-    if (url.pathname === "/api/usage/requests") return json({ rows: ROWS, total: ROWS.length, offset: 0 });
+    if (url.pathname === "/api/usage/requests") {
+      state.ledgerReads ||= [];
+      state.ledgerReads.push(url.search);
+      return json({ rows: ROWS, total: state.failTotal ?? ROWS.length, offset: 0 });
+    }
+    if (url.pathname === "/api/usage/hourly") return json({ hours: 24, points: [{ calls: 10, errors: 2 }, { calls: 5, errors: 0 }] });
+    if (url.pathname === "/api/copy") {
+      state.copies ||= [];
+      state.copies.push(req.postDataJSON());
+      return json({ ok: true });
+    }
     if (url.pathname === "/api/doctor/model-catalogs") return json({ catalogs: CATS });
     if (url.pathname === "/api/gateway/unrest") {
       const body = req.postDataJSON();
@@ -146,7 +156,10 @@ const KEYS = ["Read again", "Resting now", "Failed lately", "Nothing is resting 
   "Probe and recover", "Try all", "It answered: the rest is lifted", "Its rest stands", "Every rest was tried",
   "Not in use", "account restricted by the vendor", "Appeal with the vendor, then try it again here",
   "Verify the account with the vendor, then try it again", "Top up the account, then try it again here",
-  "Sign in again, then try it again here", "Replace the key, then try it again here"];
+  "Sign in again, then try it again here", "Replace the key, then try it again here",
+  "Copy diagnosis", "Diagnosis", "Unserved",
+  "{calls} calls · {errors} failed in 24 hours", "{n} requests · showing {m}",
+  "On {app}'s list, not here: {ids}", "No model matches “{q}”."];
 
 // wrap setInterval before the page's own scripts run, so the 45-second read
 // can be fired at once instead of waited for
@@ -284,6 +297,58 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(errors, []);
     });
   }
+
+  // the overview's health line and its cards, the failed list's period and
+  // true total, Copy diagnostics, and a retired built-in whose accounts
+  // haven't moved (nothing serves them) — the page's own gaps closed
+  test(`${engine}: the Doctor counts every failure, says each state and copies a diagnosis`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const state = {
+      unrest: [], probes: [], lifted: new Set(), reads: 0, copies: [], ledgerReads: [], failTotal: 250,
+      unmoved: [{ id: "zed", name: "Zed", package: "@magpie-community/opencode-zed-auth", accounts: 2 }],
+    };
+    const page = await (await browser.newContext({ viewport: { width: 1000, height: 900 }, reducedMotion: "reduce", locale: "en-US" })).newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("http://magpie.test/**", server("en", state));
+    await page.goto("http://magpie.test/");
+    await page.locator('[data-view="doctor"]').click();
+    // the gateway's state and the last 24 hours, summed from the hourly read
+    await page.waitForFunction(() => document.querySelector("#drHealth")?.textContent.includes("Gateway running"));
+    assert.equal((await page.locator("#drHealth").textContent()).trim(), "Gateway running · 15 calls · 2 failed in 24 hours");
+    // the failed card is the period's true total, not the 200-row page
+    const cards = page.locator("#drCards .dr-card");
+    assert.equal((await cards.nth(2).locator("b").textContent()).trim(), "250");
+    // a count card goes to the list it counts
+    await cards.nth(1).click();
+    await page.waitForFunction(() => !document.querySelector("#drPart-unrest")?.hidden);
+    await page.waitForFunction(() => document.querySelector("#drFailCount")?.textContent.includes("250 requests · showing 3"));
+    assert(state.ledgerReads.every((q) => q.includes("period=30d")), JSON.stringify(state.ledgerReads));
+    // the failed list's own period: the month is the default, Today reads today
+    await page.waitForFunction(() => {
+      const said = document.querySelector("#drRead")?.textContent || "";
+      return said && !said.includes("Reading");
+    });
+    await page.locator("#drFailPeriod button", { hasText: "Today" }).click();
+    for (let i = 0; i < 60 && !state.ledgerReads.some((q) => q.includes("period=today")); i++) await page.waitForTimeout(50);
+    assert(state.ledgerReads.some((q) => q.includes("period=today")), JSON.stringify(state.ledgerReads));
+    // a retired built-in whose accounts haven't moved: nothing serves them
+    await page.waitForFunction(() => [...document.querySelectorAll("#drIdle .dr-idle")].some((r) => r.textContent.includes("Unserved")));
+    const unmovedRow = page.locator("#drIdle .dr-idle").filter({ hasText: "Zed" });
+    assert.equal((await unmovedRow.locator(".dr-why").textContent()).trim(), "Unserved");
+    assert((await unmovedRow.textContent()).includes("haven't moved"));
+    // Copy diagnostics copies what the page says, as text
+    await page.locator("#drCopyDiag").click();
+    for (let i = 0; i < 60 && !state.copies.length; i++) await page.waitForTimeout(50);
+    assert.equal(state.copies.length, 1, "one copy, from the /api/copy the page posts to");
+    const text = state.copies[0].text;
+    for (const said of ["magpie Doctor", "Gateway running", "Resting now", "Relay", "Not in use", "Zed", "Failed lately", "rate_limit"]) {
+      assert(text.includes(said), `${said} is in ${JSON.stringify(text)}`);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  });
 
   // the model checks say what each relay model's last answer settled, and
   // how often it is asked again, in the page's own language: "settled" was

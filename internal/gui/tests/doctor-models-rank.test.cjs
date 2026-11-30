@@ -57,7 +57,7 @@ function server(state, opts = {}) {
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang: opts.lang || "en", theme: "light" } });
     if (url.pathname === "/api/providers") return json({ providers: state.emptyProviders ? [] : PROVIDERS, presets: [], excluded: [], gateway: { running: true } });
     if (url.pathname === "/api/usage/requests") return json({ rows: [], total: 0, offset: 0 });
-    if (url.pathname === "/api/doctor/model-catalogs") return json({ catalogs: [] });
+    if (url.pathname === "/api/doctor/model-catalogs") return json({ catalogs: state.catalogs || [] });
     if (url.pathname === "/api/usage/rank") {
       state.rankReads.push(url.searchParams.toString());
       return json(state.emptyRank ? { period: "today", tier: RANK.tier, providers: [] } : RANK);
@@ -169,6 +169,46 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.deepEqual(errors, []);
       await page.context().close();
     });
+  });
+
+  // the Models tab's search, and the local catalog's models that magpie
+  // doesn't list: a provider with no models at all still says what its
+  // desktop app has, and a search narrows rows and cards without writing
+  test(`${engine}: the Doctor Models tab searches and names a local list's missing models`, async (t) => {
+    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
+    t.after(() => browser.close());
+    const state = {
+      tests: [], stops: [], rankReads: [],
+      catalogs: [{ app: "DuMate", provider: "relay", source: "C:/opencode.json",
+        models: [{ id: "model-text" }, { id: "model-local-only" }] }],
+    };
+    const page = await (await browser.newContext({ viewport: { width: 1000, height: 900 }, reducedMotion: "reduce", locale: "en-US" })).newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.route("http://magpie.test/**", server(state, { lang: "en" }));
+    await page.goto("http://magpie.test/");
+    await page.locator('[data-view="doctor"]').click();
+    await page.locator('#drTabs button[data-dr="models"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("#drModelList .dr-model-card").length === 2);
+    const cards = page.locator("#drModelList .dr-model-card");
+    assert.equal((await cards.nth(0).locator(".dr-cat-miss").textContent()).trim(),
+      "On DuMate's list, not here: model-local-only");
+    // search narrows the rows and the cards
+    await page.locator("#drModelSearch").fill("vision");
+    await page.waitForFunction(() => document.querySelectorAll("#drModelList .dr-model-card").length === 1);
+    assert.deepEqual(await page.locator("#drModelList .dr-model-row > .who > .name").allTextContents(), ["Vision"]);
+    // a provider whose own name matches keeps all its models
+    await page.locator("#drModelSearch").fill("classifier");
+    await page.waitForFunction(() => document.querySelectorAll("#drModelList .dr-model-card").length === 1
+      && document.querySelector("#drModelList .dr-model-card .dr-head b")?.textContent === "Classifier");
+    assert.equal((await page.locator("#drModelList .dr-model-row").count()), 1);
+    // nothing matching says so, and no saved words are written
+    await page.locator("#drModelSearch").fill("nothing-here");
+    await page.waitForFunction(() => !document.querySelector("#drNoModelMatch")?.hidden);
+    assert.equal((await page.locator("#drNoModelMatch").textContent()).trim(), "No model matches “nothing-here”.");
+    assert.equal(await page.evaluate(() => localStorage.getItem("magpie.period")), null);
+    assert.deepEqual(errors, []);
+    await page.close();
   });
 
   test(`${engine}: the Doctor Rank tab reads Usage's standings read-only`, async (t) => {

@@ -54,5 +54,12 @@ magpie.strings({
     "Rank by provider": "プロバイダー別",
     "Rank by model": "モデル別",
     "No provider has enough gateway calls here in this period.": "この期間には十分なゲートウェイ呼び出しを持つプロバイダーがいません。",
+    "Copy diagnosis": "診断情報をコピー",
+    "Diagnosis": "診断情報",
+    "Unserved": "提供なし",
+    "{calls} calls · {errors} failed in 24 hours": "24 時間で {calls} 回の呼び出し · {errors} 回失敗",
+    "{n} requests · showing {m}": "全 {n} 件 · 先頭 {m} 件を表示",
+    "On {app}'s list, not here: {ids}": "{app} の一覧にあり、ここにはありません: {ids}",
+    "No model matches “{q}”.": "「{q}」に一致するモデルはありません。",
   },
 });

@@ -54,5 +54,12 @@ magpie.strings({
     "Rank by provider": "Nach Anbieter",
     "Rank by model": "Nach Modell",
     "No provider has enough gateway calls here in this period.": "In diesem Zeitraum hat kein Anbieter genug Gateway-Anfragen.",
+    "Copy diagnosis": "Diagnose kopieren",
+    "Diagnosis": "Diagnose",
+    "Unserved": "Nicht bedient",
+    "{calls} calls · {errors} failed in 24 hours": "24 Stunden: {calls} Aufrufe · {errors} fehlgeschlagen",
+    "{n} requests · showing {m}": "{n} Anfragen · {m} angezeigt",
+    "On {app}'s list, not here: {ids}": "In {app}s Liste, hier nicht: {ids}",
+    "No model matches “{q}”.": "Kein Modell passt zu „{q}“.",
   },
 });

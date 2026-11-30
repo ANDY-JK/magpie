@@ -54,5 +54,12 @@ magpie.strings({
     "Rank by provider": "按供应商排名",
     "Rank by model": "按模型排名",
     "No provider has enough gateway calls here in this period.": "本周期内没有网关调用次数足够的供应商。",
+    "Copy diagnosis": "复制诊断信息",
+    "Diagnosis": "诊断信息",
+    "Unserved": "无人服务",
+    "{calls} calls · {errors} failed in 24 hours": "24 小时 {calls} 次调用 · {errors} 次失败",
+    "{n} requests · showing {m}": "共 {n} 条请求 · 显示前 {m} 条",
+    "On {app}'s list, not here: {ids}": "{app} 的清单里有、这里没有：{ids}",
+    "No model matches “{q}”.": "没有匹配“{q}”的模型。",
   },
 });

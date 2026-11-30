@@ -31,6 +31,7 @@ magpie.plugin("doctor", (ctx) => {
   </div>
   <div class="dr-part" id="drPart-overview" data-dr-part="overview">
     <div class="dr-cards" id="drCards"></div>
+    <p class="hint dr-health" id="drHealth" hidden></p>
     <div id="drMetricsHost"></div>
     <p class="hint dr-note" id="drOverviewNote"></p>
   </div>
@@ -41,10 +42,12 @@ magpie.plugin("doctor", (ctx) => {
     <div class="dr-head">
       <div class="dr-title"><b id="drModelTitle"></b><span class="hint" id="drModelSub"></span></div>
       <span class="grow"></span>
+      <input class="dr-model-search" id="drModelSearch" type="search" hidden />
       <button class="text action" id="drModelReload" type="button"></button>
     </div>
     <div class="dr-model-list" id="drModelList"></div>
     <p class="hint dr-none" id="drNoProviders" hidden></p>
+    <p class="hint dr-none" id="drNoModelMatch" hidden></p>
   </div>
   <div class="dr-part" id="drPart-rank" data-dr-part="rank" hidden>
     <div class="dr-head">
@@ -60,6 +63,7 @@ magpie.plugin("doctor", (ctx) => {
     <div class="dr-title"><b id="drTitle"></b><span class="hint" id="drSub"></span></div>
     <span class="grow"></span>
     <span class="dr-read" id="drRead"></span>
+    <button class="text action" id="drCopyDiag" type="button"></button>
     <button class="text action" id="drReload" type="button"></button>
   </div>
   <div class="row-head"><span class="label" id="drRestHead"></span><span class="grow"></span><button class="text action dr-all" id="drTryAll" type="button" hidden></button><span class="dr-count" id="drRestCount"></span></div>
@@ -68,6 +72,7 @@ magpie.plugin("doctor", (ctx) => {
   <div class="row-head" id="drIdleHeadRow"><span class="label" id="drIdleHead"></span><span class="grow"></span><span class="dr-count" id="drIdleCount"></span></div>
   <div class="list" id="drIdle"></div>
   <div class="row-head"><span class="label" id="drFailHead"></span><span class="grow"></span><span class="dr-count" id="drFailCount"></span></div>
+  <div class="dr-fail-period segs" id="drFailPeriod" role="tablist"></div>
   <div class="list" id="drFails"></div>
   <p class="hint dr-none" id="drNoFails" hidden></p>
   <div class="row-head" id="drProbeHeadRow" hidden><span class="label" id="drProbeHead"></span><span class="grow"></span><span class="dr-count" id="drProbeCount"></span></div>
@@ -107,9 +112,13 @@ magpie.plugin("doctor", (ctx) => {
       main.querySelector("#drModelsHead").textContent = t("Real model lists");
       main.querySelector("#drCopySteps").textContent = t("Copy the parsing steps");
       main.querySelector("#drNoModels").textContent = t("No local model list was found.");
+      main.querySelector("#drCopyDiag").textContent = t("Copy diagnosis");
+      main.querySelector("#drModelSearch").placeholder = t("Search models");
       main.querySelector("#drReload").onclick = () => load();
       main.querySelector("#drModelReload").onclick = () => load();
       main.querySelector("#drRankReload").onclick = () => loadRank(true);
+      main.querySelector("#drCopyDiag").onclick = copyDiag;
+      main.querySelector("#drModelSearch").oninput = () => drawModelTab(lastProviders);
       for (const b of main.querySelectorAll("#drTabs button")) b.onclick = () => switchPart(b.dataset.dr);
     },
     open() {
@@ -136,6 +145,14 @@ magpie.plugin("doctor", (ctx) => {
 
   // ---- the unified Doctor's parts ----------------------------------------
   let currentPart = "overview";
+  // what the last read kept, for Copy diagnostics: the page reads itself
+  // again every 45 seconds, so the copy is of what is on the page
+  let lastUnmoved = [], lastCatalogs = [], lastGateway = null, lastHourly = null;
+  let lastFailTotal = 0, lastRests = [], lastIdle = [], lastFails = [], lastProbes = [];
+  // Failed lately's period: the ledger's month is what "lately" meant
+  // before the strip, and stays the default
+  const DR_FAIL_PERIODS = [["today", "Today"], ["7d", "7 days"], ["30d", "30 days"]];
+  let failPeriod = "30d";
   // view id -> { home, hosted }: Masking and Metrics live as their own views
   // but are borrowed into our tabs, keeping their hooks and variables intact.
   const borrowed = { masking: { home: null, hosted: false }, metrics: { home: null, hosted: false } };
@@ -192,6 +209,67 @@ magpie.plugin("doctor", (ctx) => {
 
   window.showDoctorPart = (name) => { if (page) switchPart(name); };
 
+  // jump: a count card's way to the list it counts — the tab first, then the
+  // section's own heading, so a click lands on it rather than the top
+  function jump(part, sel) {
+    switchPart(part);
+    requestAnimationFrame(() => page?.querySelector(sel)?.scrollIntoView({ block: "start" }));
+  }
+
+  // renderFailStrip: the failed list's periods, the reader's pick kept on
+  // the page (not localStorage: the Doctor writes nothing) and read again
+  function renderFailStrip() {
+    const seg = page?.querySelector("#drFailPeriod");
+    if (!seg) return;
+    seg.replaceChildren();
+    for (const [id, name] of DR_FAIL_PERIODS) {
+      const b = el("button", "opt" + (id === failPeriod ? " on" : ""), t(name));
+      b.type = "button";
+      b.setAttribute("role", "tab");
+      b.setAttribute("aria-selected", String(id === failPeriod));
+      b.onclick = () => { if (id !== failPeriod) { failPeriod = id; renderFailStrip(); load(true); } };
+      seg.append(b);
+    }
+  }
+
+  // copyDiag: what the page says, as plain text, for a bug report or for
+  // someone helping — the counts, each rest with its why, what is not in
+  // use, the period's failures and the model checks, in the page's words
+  function copyDiag() {
+    const btn = page?.querySelector("#drCopyDiag");
+    if (!btn) return;
+    const lines = ["magpie Doctor · " + new Date().toLocaleString(intlLang())];
+    if (lastGateway) lines.push(t("Gateway") + " " + t(lastGateway.running ? "running" : "not running"));
+    lines.push([
+      t("providers") + ": " + lastProviders.filter((p) => !p.off).length,
+      t("Resting now") + ": " + lastRests.length,
+      t("Failed lately") + ": " + lastFailTotal,
+      t("Not in use") + ": " + lastIdle.length,
+    ].join(" · "));
+    if (lastRests.length) {
+      lines.push("", t("Resting now"));
+      for (const x of lastRests) lines.push("- " + [x.p.name, x.name, restName(x.rest), restBack(x.rest.until)].filter(Boolean).join(" · "));
+    }
+    if (lastIdle.length) {
+      lines.push("", t("Not in use"));
+      for (const x of lastIdle) lines.push("- " + [x.p.name, x.name, t(x.state)].filter(Boolean).join(" · "));
+    }
+    if (lastFails.length) {
+      const period = DR_FAIL_PERIODS.find(([id]) => id === failPeriod)?.[1] || "30 days";
+      lines.push("", t("Failed lately") + " (" + t(period) + ")");
+      for (const f of lastFails) {
+        lines.push("- " + [f.name, f.why, f.n + "×", f.last ? new Date(f.last.t).toLocaleString(intlLang()) : "", f.said].filter(Boolean).join(" · "));
+      }
+    }
+    if (lastProbes.length) {
+      lines.push("", t("Model checks"));
+      for (const x of lastProbes) {
+        lines.push("- " + [x.p.name + " · " + x.model, x.at.ok ? t("Probe answered, no detail") : t("failed"), x.at.at ? new Date(x.at.at).toLocaleString(intlLang()) : ""].filter(Boolean).join(" · "));
+      }
+    }
+    copy(lines.join("\n"), t("Diagnosis"), btn);
+  }
+
   const kindWords = (kind) => t(kind === "key" ? "Key" : kind === "account" ? "account" : "Provider");
 
   // restLines: every key and account of a provider the gateway is passing
@@ -219,9 +297,13 @@ magpie.plugin("doctor", (ctx) => {
 
   // idleLines: the keys and accounts that take no request for another
   // reason than a rest — the account's sign-in lapsed, the account paused,
-  // the key or provider switched off — so every one's state is on the page
-  const idleLines = (providers) => {
+  // the key or provider switched off — so every one's state is on the page.
+  // A retired built-in whose accounts haven't moved yet has no key or
+  // account row to say it with (unmoved, from /api/providers), and nothing
+  // serves them at all, so it is said first.
+  const idleLines = (providers, unmoved) => {
     const out = [];
+    for (const u of unmoved || []) out.push({ p: { id: u.id, name: u.name }, name: "", kind: "provider", state: "Unserved", unmoved: u });
     for (const p of providers) {
       if (p.off) out.push({ p, name: "", kind: "provider", state: "turned off" });
       for (const k of p.keyList || []) {
@@ -281,9 +363,11 @@ magpie.plugin("doctor", (ctx) => {
   // one model it is for when it is only one model's
   const restName = (r) => (r.status ? r.status + " · " : "") + keyRestWords(r) + (r.model ? " · " + r.model : "");
 
-  const card = (n, what) => {
-    const c = el("div", "dr-card");
+  const card = (n, what, go) => {
+    const c = el("button", "dr-card");
+    c.type = "button";
     c.append(el("b", "", String(n)), el("span", "", what));
+    if (go) c.onclick = go;
     return c;
   };
 
@@ -306,7 +390,7 @@ magpie.plugin("doctor", (ctx) => {
     return row;
   }
 
-  const idleCount = (lines) => ["Signed out", "Paused", "turned off"]
+  const idleCount = (lines) => ["Unserved", "Signed out", "Paused", "turned off"]
     .map((w) => [t(w), lines.filter((x) => x.state === w).length])
     .filter(([, n]) => n)
     .map(([w, n]) => w + " " + n)
@@ -314,22 +398,47 @@ magpie.plugin("doctor", (ctx) => {
 
   function draw(providers, rows) {
     const rest = providers.flatMap(restLines);
-    const idle = idleLines(providers);
+    const idle = idleLines(providers, lastUnmoved);
     const fails = failsOf(rows);
+    const total = lastFailTotal || rows.length;
     const probes = providers.flatMap((p) => {
       if (!p.capProbe?.models) return [];
       return Object.entries(p.capProbe.models).map(([model, at]) => ({ p, model, at }));
     }).sort((a, b) => new Date(b.at.at || 0) - new Date(a.at.at || 0));
     const on = providers.filter((p) => !p.off);
+    lastRests = rest;
+    lastIdle = idle;
+    lastFails = fails;
+    lastProbes = probes;
+    // the overview's health line: the gateway's state from the providers
+    // read, and the last 24 hours when the hourly read answered (a failed
+    // one says only the state, never "no calls")
+    const health = page.querySelector("#drHealth");
+    if (lastGateway) {
+      const pts = lastHourly?.points || [];
+      const calls = pts.reduce((n, x) => n + (x.calls || 0), 0);
+      const errors = pts.reduce((n, x) => n + (x.errors || 0), 0);
+      const said = [t("Gateway") + " " + t(lastGateway.running ? "running" : "not running")];
+      if (pts.length) said.push(t("{calls} calls · {errors} failed in 24 hours", { calls, errors }));
+      health.textContent = said.join(" · ");
+      health.hidden = false;
+    } else {
+      health.hidden = true;
+    }
+    // each card goes to the list it counts: the models' tab for providers,
+    // the section's heading in Exceptions for the rest
     page.querySelector("#drCards").replaceChildren(
-      card(on.length, t("providers")),
-      card(rest.length, t("resting")),
-      card(rows.length, t("failed lately")),
-      card(idle.length, t("not taking requests")),
+      card(on.length, t("providers"), () => switchPart("models")),
+      card(rest.length, t("resting"), () => jump("unrest", "#drRestHead")),
+      card(total, t("failed lately"), () => jump("unrest", "#drFailHead")),
+      card(idle.length, t("not taking requests"), () => jump("unrest", "#drIdleHeadRow")),
     );
+    renderFailStrip();
     page.querySelector("#drRestCount").textContent = rest.length ? t("{n} keys and accounts", { n: rest.length }) : "";
     page.querySelector("#drIdleCount").textContent = idle.length ? idleCount(idle) : "";
-    page.querySelector("#drFailCount").textContent = rows.length ? t("{n} requests", { n: rows.length }) : "";
+    page.querySelector("#drFailCount").textContent = total
+      ? (rows.length < total ? t("{n} requests · showing {m}", { n: total, m: rows.length }) : t("{n} requests", { n: total }))
+      : "";
     page.querySelector("#drIdleHeadRow").hidden = !idle.length;
     page.querySelector("#drIdle").hidden = !idle.length;
     page.querySelector("#drProbeHeadRow").hidden = !probes.length;
@@ -367,6 +476,9 @@ magpie.plugin("doctor", (ctx) => {
       who.append(el("div", "name", x.p.name), el("div", "sub", x.kind === "provider" ? kindWords(x.kind) : x.name + " · " + kindWords(x.kind)));
       const advice = adviceFor(x.rest);
       if (advice) who.append(el("div", "hint dr-advice", advice));
+      // a rest the gateway asks its vendor about in the background says so:
+      // it lifts as soon as that list answers, not only at its time
+      if (x.rest.probed) who.append(el("div", "hint", t("checked in the background, back as soon as it answers")));
       const why = el("div", "dr-why", restName(x.rest));
       if (x.rest.error) why.title = x.rest.error;
       const when = el("div", "dr-when", restBack(x.rest.until));
@@ -401,13 +513,18 @@ magpie.plugin("doctor", (ctx) => {
     const ilist = page.querySelector("#drIdle");
     ilist.replaceChildren();
     for (const x of idle) {
-      const row = el("div", "row dr-rest dr-idle");
+      const row = el("div", "row dr-rest dr-idle" + (x.unmoved ? " dr-unmoved" : ""));
       const who = el("div", "who");
       who.append(el("div", "name", x.p.name), el("div", "sub", x.kind === "provider" ? kindWords(x.kind) : x.name + " · " + kindWords(x.kind)));
+      // a retired built-in with unmoved accounts: nothing serves them, and
+      // the move is on the Providers page (the doctor changes no config)
+      if (x.unmoved) who.append(el("div", "hint dr-advice", t("{name}'s built-in subscription is retired, and its accounts haven't moved to its plugin yet", { name: x.p.name })));
       const state = el("div", "dr-why", t(x.state));
       const acts = el("div", "dr-acts");
       const open = el("button", "text action dr-open", t("Open provider"));
-      open.onclick = () => openProvider(x.p.id);
+      // an unmoved built-in has no row of its own on the Providers page: it
+      // is its line at the top, where the move is, so the page is opened
+      open.onclick = x.unmoved ? () => show("providers") : () => openProvider(x.p.id);
       acts.append(open);
       row.append(who, state, acts);
       ilist.append(row);
@@ -524,11 +641,31 @@ magpie.plugin("doctor", (ctx) => {
     if (modelTesting) return;
     const list = page.querySelector("#drModelList");
     const none = page.querySelector("#drNoProviders");
+    const noMatch = page.querySelector("#drNoModelMatch");
+    const search = page.querySelector("#drModelSearch");
+    const q = (search?.value || "").trim().toLowerCase();
+    const catalogs = lastCatalogs || [];
+    const catOf = (p) => catalogs.find((c) => c.provider === p.id && (c.models || []).length);
+    const matchP = (p) => !q || [p.id, p.name].some((s) => (s || "").toLowerCase().includes(q));
+    const matchM = (m) => (m.id || "").toLowerCase().includes(q) || (m.name || "").toLowerCase().includes(q);
     list.replaceChildren();
-    const rows = (providers || []).filter((p) => (p.models || []).length);
-    none.hidden = !!rows.length;
+    // a provider with models, or one with no models but a local list to
+    // hold them against: a catalog-only provider says what it is missing
+    const have = (providers || []).filter((p) => (p.models || []).length || catOf(p));
+    // search narrows the models, never the tests: a provider's own name
+    // matching shows all its models, a model matching shows only those
+    const rows = [];
+    for (const p of have) {
+      const pm = matchP(p);
+      const ms = (p.models || []).filter((m) => pm || matchM(m));
+      if (pm || ms.length) rows.push({ p, models: ms });
+    }
+    if (search) search.hidden = !have.length;
+    none.hidden = !!have.length;
+    noMatch.hidden = !(q && have.length && !rows.length);
+    if (q) noMatch.textContent = t("No model matches “{q}”.", { q });
     if (!rows.length) return;
-    for (const p of rows) {
+    for (const { p, models } of rows) {
       const card = el("section", "dr-model-card");
       const head = el("div", "dr-head");
       const name = el("b", "", p.name || p.id);
@@ -536,6 +673,17 @@ magpie.plugin("doctor", (ctx) => {
       open.onclick = () => openProvider(p.id);
       head.append(name, el("span", "grow"), open);
       card.append(head);
+      // what a desktop app on this computer lists and magpie does not:
+      // the IDs are in Exceptions' Real model lists to copy
+      const cat = catOf(p);
+      if (cat) {
+        const known = new Set((p.models || []).map((m) => m.id));
+        const extra = (cat.models || []).map((m) => m.id).filter((id) => !known.has(id));
+        if (extra.length) {
+          const said = extra.slice(0, 6).join(", ") + (extra.length > 6 ? " …" : "");
+          card.append(el("p", "hint dr-cat-miss", t("On {app}'s list, not here: {ids}", { app: cat.app, ids: said })));
+        }
+      }
       const ids = drTestIds(p);
       const why = drNoTest(p);
       if (ids.length && !why) {
@@ -598,7 +746,7 @@ magpie.plugin("doctor", (ctx) => {
         card.append(el("p", "hint dr-model-why", why));
       }
       const list = el("div", "list dr-model-rows");
-      for (const m of p.models) {
+      for (const m of models) {
         const row = el("div", "row dr-model-row");
         row.setAttribute("data-dr-model", m.id);
         const who = el("div", "who");
@@ -696,14 +844,21 @@ magpie.plugin("doctor", (ctx) => {
       const say = page.querySelector("#drRead");
       if (!quiet) say.textContent = t("Reading…");
       try {
-        const [pv, led, cats] = await Promise.all([
+        const [pv, led, cats, hour] = await Promise.all([
           api("providers"),
-          api("usage/requests?failed=1&limit=200"),
+          api("usage/requests?failed=1&limit=200&period=" + encodeURIComponent(failPeriod)),
           api("doctor/model-catalogs").catch(() => ({ catalogs: [] })),
+          // the health line's 24 hours: a failed read is no line, never "no calls"
+          api("usage/hourly?hours=24").catch(() => null),
         ]);
-        draw(pv.providers || [], led.rows || []);
-        drawModels(cats.catalogs || [], pv.providers || []);
+        lastGateway = pv.gateway || null;
+        lastUnmoved = pv.unmoved || [];
+        lastCatalogs = cats.catalogs || [];
+        lastHourly = hour;
+        lastFailTotal = led.total ?? (led.rows || []).length;
         lastProviders = pv.providers || [];
+        draw(lastProviders, led.rows || []);
+        drawModels(lastCatalogs, lastProviders);
         // the Models tab holds its own test results: a background unrest
         // read must not redraw it mid-test
         if (currentPart === "models") drawModelTab(lastProviders);
