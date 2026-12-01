@@ -1,11 +1,10 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// The Doctor page's Models and Ranking tabs, added after the Exceptions page
-// was reviewed: the Models tab says each provider's models, their settled
-// capability letters and last automatic check, and sends provider/test with
-// Stop via provider/teststop without saving anything; the Ranking tab shows
-// Usage's standings read-only from the shared rank-view.js renderer, with the
-// period and the reader's time zone on the read and no Remove button. Five
-// languages, Chromium and WebKit; every API answer is a fixture.
+// The Doctor page's Models tab: each provider's models, their settled
+// capability letters and last automatic check, the models a desktop app on
+// this computer lists and magpie does not, a search that narrows the rows,
+// and Test models / Test capabilities sending provider/test with Stop via
+// provider/teststop without saving anything. Five languages, Chromium and
+// WebKit; every API answer is a fixture.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -33,20 +32,6 @@ const PROVIDERS = [
     models: [{ id: "jev-classify", name: "Jev", on: true }], keyList: [],
   },
 ];
-const RANK = {
-  period: "today",
-  tier: { needs: 5, days: 7, calls: 100, errors: 0.2, still: 9 },
-  providers: [{
-    id: "relay", name: "Relay", rank: 1, grade: "A", score: 92,
-    tags: [{ key: "served", tone: "good" }],
-    calls: 400, errors: 20, retried: 3, timed: 100, ttft_ms: 250, decode_ms: 1000, decode_out: 8000,
-    cost: 2.5, input: 100000, cache_read: 50000, cache_write: 10000,
-    recentCalls: 30, recentErrors: 12, drop: false,
-    parts: [{ key: "served", points: 23, most: 25 }, { key: "stood", points: 22, most: 25 }, { key: "fast", points: 20, most: 25 }, { key: "soon", points: 21, most: 25 }],
-    models: [{ model: "model-text", name: "Text", grade: "A", score: 60, calls: 200, errors: 8, parts: [{ key: "served", points: 23, most: 25 }] }],
-  }],
-  models: [{ model: "model-text", name: "Text", grade: "A", score: 60, calls: 200, errors: 8, parts: [{ key: "served", points: 23, most: 25 }] }],
-};
 
 function server(state, opts = {}) {
   return async (route) => {
@@ -58,14 +43,10 @@ function server(state, opts = {}) {
     if (url.pathname === "/api/providers") return json({ providers: state.emptyProviders ? [] : PROVIDERS, presets: [], excluded: [], gateway: { running: true } });
     if (url.pathname === "/api/usage/requests") return json({ rows: [], total: 0, offset: 0 });
     if (url.pathname === "/api/doctor/model-catalogs") return json({ catalogs: state.catalogs || [] });
-    if (url.pathname === "/api/usage/rank") {
-      state.rankReads.push(url.searchParams.toString());
-      return json(state.emptyRank ? { period: "today", tier: RANK.tier, providers: [] } : RANK);
-    }
     if (url.pathname === "/api/provider/test") {
       const b = req.postDataJSON();
       state.tests.push(b);
-      if (state.holdTest) await new Promise((go) => state.release = go);
+      if (state.holdTest) await new Promise((go) => (state.release = go));
       if (b.caps) return json({ results: [{ model: "model-vision", caps: { tools: "yes", vision: "no", stream: "yes" } }] });
       return json({ results: [{ model: "model-text" }] });
     }
@@ -81,20 +62,25 @@ function server(state, opts = {}) {
 }
 
 const W = {
-  en: { models: "Doctor tab: Models", rank: "Doctor tab: Ranking", sub: "Each provider's models, their answers and capabilities; test buttons send real requests.",
+  en: { models: "Doctor tab: Models", sub: "Each provider's models, their answers and capabilities; test buttons send real requests.",
     none: "No provider has models to show.", testM: "Test models", testC: "Test capabilities", stop: "Stop",
     why: "A classifier's models aren't sent test requests: Test under Endpoints asks Jev's endpoint for them.",
-    settled: "Probe answered, no detail", failed: "failed", every: "checked every 7 day(s)", capT: "T — tools answered yes", capV: "V — vision answered yes", capS: "S — streaming answered no" },
-  zh: { models: "模型", rank: "排名", sub: "每个供应商的模型、应答与能力；测试按钮会发送真实请求。",
+    settled: "Probe answered, no detail", failed: "failed", every: "checked every 7 day(s)", capT: "T — tools answered yes", capV: "V — vision answered yes", capS: "S — streaming answered no",
+    catMiss: "On DuMate's list, not here: model-local-only", noMatch: "No model matches “nothing-here”." },
+  zh: { models: "模型", sub: "每个供应商的模型、应答与能力；测试按钮会发送真实请求。",
     none: "没有可展示模型的供应商。", testM: "Test models", testC: "Test capabilities", stop: "Stop",
     why: "分类器模型不单独发测试请求：「端点」下的「测试」会向 Jev 端点检测它们。",
-    settled: "已探明", failed: "失败", every: "每 7 天检查一次", capT: "T — 工具调用成功", capV: "V — 图片识别成功", capS: "S — 流式应答失败" },
-  "zh-TW": { models: "模型", rank: "排名", sub: "每個供應商的模型、應答與能力；測試按鈕會傳送真實請求。",
-    settled: "已探明", failed: "失敗", every: "每 7 天檢查一次", capT: "T — 工具呼叫成功", capV: "V — 圖片辨識成功", capS: "S — 串流應答失敗" },
-  ja: { models: "モデル", rank: "ランキング", sub: "各プロバイダーのモデル、応答と能力。テストボタンは実際のリクエストを送信します。",
-    settled: "確認済み", failed: "失敗", every: "7 日ごとに確認", capT: "T — ツール呼び出し成功", capV: "V — 画像認識成功", capS: "S — ストリーミング応答失敗" },
-  de: { models: "Modelle", rank: "Rangliste", sub: "Modelle, Antworten und Fähigkeiten jedes Anbieters; die Testknöpfe senden echte Anfragen.",
-    settled: "Geprüft", failed: "fehlgeschlagen", every: "Alle 7 Tage geprüft", capT: "T — Werkzeugaufruf erfolgreich", capV: "V — Bilderkennung erfolgreich", capS: "S — Streaming-Antwort fehlgeschlagen" },
+    settled: "已探明", failed: "失败", every: "每 7 天检查一次", capT: "T — 工具调用成功", capV: "V — 图片识别成功", capS: "S — 流式应答失败",
+    catMiss: "DuMate 的清单里有、这里没有：model-local-only", noMatch: "没有匹配“nothing-here”的模型。" },
+  "zh-TW": { models: "模型", sub: "每個供應商的模型、應答與能力；測試按鈕會傳送真實請求。",
+    settled: "已探明", failed: "失敗", every: "每 7 天檢查一次", capT: "T — 工具呼叫成功", capV: "V — 圖片辨識成功", capS: "S — 串流應答失敗",
+    catMiss: "DuMate 的清單裡有、這裡沒有：model-local-only", noMatch: "沒有符合「nothing-here」的模型。" },
+  ja: { models: "モデル", sub: "各プロバイダーのモデル、応答と能力。テストボタンは実際のリクエストを送信します。",
+    settled: "確認済み", failed: "失敗", every: "7 日ごとに確認", capT: "T — ツール呼び出し成功", capV: "V — 画像認識成功", capS: "S — ストリーミング応答失敗",
+    catMiss: "DuMate の一覧にあり、ここにはありません：model-local-only", noMatch: "「nothing-here」に一致するモデルはありません。" },
+  de: { models: "Modelle", sub: "Modelle, Antworten und Fähigkeiten jedes Anbieters; die Testknöpfe senden echte Anfragen.",
+    settled: "Geprüft", failed: "fehlgeschlagen", every: "Alle 7 Tage geprüft", capT: "T — Werkzeugaufruf erfolgreich", capV: "V — Bilderkennung erfolgreich", capS: "S — Streaming-Antwort fehlgeschlagen",
+    catMiss: "In DuMates Liste, hier nicht: model-local-only", noMatch: "Kein Modell passt zu „nothing-here“." },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -103,7 +89,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     t.after(() => browser.close());
     for (const lang of ["en", "zh", "zh-TW", "ja", "de"]) await t.test(lang, async () => {
       const w = W[lang];
-      const state = { tests: [], stops: [], rankReads: [] };
+      const state = { tests: [], stops: [] };
       const page = await (await browser.newContext({ viewport: { width: 1000, height: 900 }, reducedMotion: "reduce", locale: lang })).newPage();
       const errors = [];
       page.on("pageerror", (e) => errors.push(e.message));
@@ -171,16 +157,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     });
   });
 
-  // the Models tab's search, and the local catalog's models that magpie
-  // doesn't list: a provider with no models at all still says what its
-  // desktop app has, and a search narrows rows and cards without writing
+  // the models a desktop app on this computer lists and magpie does not, and
+  // the search that narrows the rows: the models tab without the whole page
   test(`${engine}: the Doctor Models tab searches and names a local list's missing models`, async (t) => {
     const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
     t.after(() => browser.close());
     const state = {
-      tests: [], stops: [], rankReads: [],
-      catalogs: [{ app: "DuMate", provider: "relay", source: "C:/opencode.json",
-        models: [{ id: "model-text" }, { id: "model-local-only" }] }],
+      tests: [], stops: [],
+      catalogs: [{ app: "DuMate", provider: "relay", source: "C:/opencode.json", models: [{ id: "model-text" }, { id: "model-local-only" }] }],
     };
     const page = await (await browser.newContext({ viewport: { width: 1000, height: 900 }, reducedMotion: "reduce", locale: "en-US" })).newPage();
     const errors = [];
@@ -191,8 +175,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await page.locator('#drTabs button[data-dr="models"]').click();
     await page.waitForFunction(() => document.querySelectorAll("#drModelList .dr-model-card").length === 2);
     const cards = page.locator("#drModelList .dr-model-card");
-    assert.equal((await cards.nth(0).locator(".dr-cat-miss").textContent()).trim(),
-      "On DuMate's list, not here: model-local-only");
+    await page.waitForFunction(() => !!document.querySelector("#drModelList .dr-cat-miss"));
+    assert.equal((await cards.nth(0).locator(".dr-cat-miss").textContent()).trim(), W.en.catMiss);
     // search narrows the rows and the cards
     await page.locator("#drModelSearch").fill("vision");
     await page.waitForFunction(() => document.querySelectorAll("#drModelList .dr-model-card").length === 1);
@@ -202,71 +186,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     await page.waitForFunction(() => document.querySelectorAll("#drModelList .dr-model-card").length === 1
       && document.querySelector("#drModelList .dr-model-card .dr-head b")?.textContent === "Classifier");
     assert.equal((await page.locator("#drModelList .dr-model-row").count()), 1);
-    // nothing matching says so, and no saved words are written
+    // nothing matching says so
     await page.locator("#drModelSearch").fill("nothing-here");
     await page.waitForFunction(() => !document.querySelector("#drNoModelMatch")?.hidden);
-    assert.equal((await page.locator("#drNoModelMatch").textContent()).trim(), "No model matches “nothing-here”.");
-    assert.equal(await page.evaluate(() => localStorage.getItem("magpie.period")), null);
+    assert.equal((await page.locator("#drNoModelMatch").textContent()).trim(), W.en.noMatch);
     assert.deepEqual(errors, []);
     await page.close();
-  });
-
-  test(`${engine}: the Doctor Rank tab reads Usage's standings read-only`, async (t) => {
-    const browser = await (engine === "webkit" ? webkit.launch() : chromium.launch({ channel: "chromium" }));
-    t.after(() => browser.close());
-    const state = { tests: [], stops: [], rankReads: [] };
-    const page = await (await browser.newContext({ viewport: { width: 1000, height: 900 }, reducedMotion: "reduce", locale: "en" })).newPage();
-    const errors = [];
-    page.on("pageerror", (e) => errors.push(e.message));
-    await page.route("http://magpie.test/**", server(state, { lang: "en" }));
-    await page.goto("http://magpie.test/");
-    await page.locator('[data-view="doctor"]').click();
-    await page.locator('#drTabs button[data-dr="rank"]').click();
-    await page.locator("#drRankPane .rank-card").waitFor();
-    assert.equal((await page.locator("#drRankTitle").textContent()).trim(), "Doctor tab: Ranking");
-    assert.deepEqual(await page.locator("#drRankPeriod button").allTextContents(), ["Today", "7 days", "30 days", "All"]);
-    assert.equal((await page.locator("#drRankPane .rank-card .rank-name").textContent()).trim(), "Relay");
-    assert.equal((await page.locator("#drRankPane .rank-score").textContent()).trim(), "92 points");
-    assert.equal((await page.locator("#drRankPane .rank-card > .rank-details .rank-part").count()), 4);
-    // the tier's "still" days reach the failure-rate tooltip (9, not 7)
-    const rate = page.locator("#drRankPane .rank-card > .rank-details .rank-metric").filter({ hasText: "Failure rate" });
-    assert.equal(await rate.getAttribute("title"), "Last 9 days: 30 requests, 12 failed");
-    // no Remove button: the Doctor's standings are read-only
-    assert.equal(await page.locator("#drRankPane button.danger-fill").count(), 0);
-    // the shared sub-switch flips provider <-> model, without writing storage
-    assert.equal(await page.locator("#drRankPane .rank-card .rank-model").count(), 1, "the provider card lists its models");
-    await page.locator("#drRankPane .dr-rank-by button", { hasText: "Rank by model" }).click();
-    assert.equal(await page.locator("#drRankPane > .rank-list > .rank-model").count(), 1);
-    assert.equal(await page.locator("#drRankPane > .rank-list > .rank-card").count(), 0);
-    assert.equal(await page.evaluate(() => localStorage.getItem("magpie.rankBy")), null);
-    // the read carries the period and the reader's tz, as Usage's does
-    const tz = await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
-    assert.equal(state.rankReads[0], "period=today" + (tz ? "&tz=" + encodeURIComponent(tz) : ""));
-    await page.locator("#drRankPeriod button", { hasText: "7 days" }).click();
-    for (let i = 0; i < 60 && state.rankReads.length < 2; i++) await page.waitForTimeout(50);
-    assert.equal(state.rankReads[1], "period=7d" + (tz ? "&tz=" + encodeURIComponent(tz) : ""));
-    await page.locator("#drRankPeriod button", { hasText: "All" }).click();
-    for (let i = 0; i < 60 && state.rankReads.length < 3; i++) await page.waitForTimeout(50);
-    assert.equal(state.rankReads[2], "period=all" + (tz ? "&tz=" + encodeURIComponent(tz) : ""));
-    // switching away cancels nothing that redraws a hidden tab
-    await page.locator('#drTabs button[data-dr="unrest"]').click();
-    assert.equal(await page.locator("#drPart-rank").isVisible(), false);
-    assert.deepEqual(errors, []);
-    await page.close();
-
-    // empty states: no providers with models, no standings
-    const emptyState = { tests: [], stops: [], rankReads: [], emptyProviders: true, emptyRank: true };
-    const p2 = await (await browser.newContext({ viewport: { width: 1000, height: 900 }, reducedMotion: "reduce", locale: "en" })).newPage();
-    await p2.route("http://magpie.test/**", server(emptyState, { lang: "en" }));
-    await p2.goto("http://magpie.test/");
-    await p2.locator('[data-view="doctor"]').click();
-    await p2.locator('#drTabs button[data-dr="models"]').click();
-    await p2.waitForFunction(() => !document.querySelector("#drNoProviders")?.hidden);
-    assert.equal((await p2.locator("#drNoProviders").textContent()).trim(), W.en.none);
-    await p2.locator('#drTabs button[data-dr="rank"]').click();
-    await p2.locator("#drRankPane .rank-empty").waitFor();
-    assert.equal((await p2.locator("#drRankPane .rank-empty").textContent()).trim(), "No provider has enough gateway calls here in this period.");
-    assert.equal(await p2.locator("#drRankPane button.danger-fill").count(), 0);
-    await p2.close();
   });
 }

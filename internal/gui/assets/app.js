@@ -24025,10 +24025,10 @@ addEventListener("scroll", () => import("./scrollends.js"), { capture: true, pas
 
 let settingsLoad = Promise.resolve(); // show()'s read of Settings, for openSettingsAt
 async function show(v) {
-  // Masking and Metrics moved into the Doctor page as tabs: an address, a
-  // link or the tray asking for them lands on that tab instead.
+  // Masking and Metrics live in the Doctor page's tabs now: an address, a
+  // link or the tray asking for them lands on the tab that owns them.
   if (v === "masking" || v === "metrics") {
-    window.doctorPartWanted = v === "masking" ? "masking" : "overview";
+    window.doctorPartWanted = v === "masking" ? "security" : "host";
     v = "doctor";
   }
   // a built-in page a plugin's page replaces (magpie.page.replaces) opens that

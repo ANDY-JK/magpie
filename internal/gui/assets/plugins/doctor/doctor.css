@@ -40,6 +40,19 @@
 .dr-cat-miss { margin: 2px 0; color: var(--muted); }
 .dr-none { margin: 4px 0 12px; color: var(--muted); }
 .dr-note { margin-top: 14px; color: var(--faint); }
+/* the numbers of a period, and of this machine */
+.dr-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin: 0 0 14px; }
+.dr-stat { padding: 10px 12px; border-radius: 10px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
+.dr-stat small { display: block; font-size: 11.5px; color: var(--muted); }
+.dr-stat b { display: block; margin-top: 2px; font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dr-stat span { font-size: 11px; color: var(--faint); }
+.dr-per { margin: 0 0 10px; }
+/* the link that opens the page which owns the thing */
+.dr-open { flex: none; margin-left: auto; }
+/* a row that needs attention */
+.dr-bad .name { color: var(--red); }
+/* a borrowed page inside a tab keeps its own scroll */
+.dr-embedded { padding: 0; }
 /* Models and Ranking tabs: cards for each provider's models and the shared
    rank cards. Both reuse app.css's .badge/.rank-*; only the Doctor's own
    boxes and spacing are here, with no new breakpoint. */
