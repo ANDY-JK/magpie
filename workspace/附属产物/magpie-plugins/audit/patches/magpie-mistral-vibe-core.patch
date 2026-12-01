@@ -1,0 +1,65 @@
+--- a/src/core.mjs
++++ b/src/core.mjs
+@@ -333,7 +333,7 @@
+   try {
+     const response = await fetchImpl(url, {
+       headers: sanitizeHeaders(null, { key, userAgent: options.userAgent }),
+-      signal: AbortSignal.timeout(options.modelsTimeoutMs ?? 15_000),
++      signal: AbortSignal.timeout(options.modelsTimeoutMs ?? 800),
+     })
+     if (!response.ok) {
+       await response.body?.cancel?.().catch?.(() => {})
+@@ -345,27 +345,38 @@
+   }
+ }
+ 
++/** Fetch both surfaces in parallel — each carries its own budget in options. */
++export async function fetchModelPayloads({ key, options = {} } = {}) {
++  const base = baseUrlOf(options)
++  const fetchImpl = options.fetch ?? globalThis.fetch
++  const [catalog, list] = await Promise.all([
++    getJson(fetchImpl, `${base}/model-catalog?surface=vibe-code`, key, options),
++    getJson(fetchImpl, `${base}/models`, key, options),
++  ])
++  return { catalog, list }
++}
++
++/** Turn fetched payloads into the model list, honouring the key's surface. */
++export function modelsFromPayloads({ catalog, list, keyType = 'unknown', options = {} } = {}) {
++  const vibeOnly = !(keyType === 'api' && options.includeApiSurface === true)
++  if (Array.isArray(catalog?.models) && catalog.models.length) {
++    return withCliAliases(modelsFromCatalog(catalog.models, { vibeOnly }), vibeOnly)
++  }
++  if (Array.isArray(list?.data) && list.data.length) {
++    return withCliAliases(modelsFromList(list.data, { vibeOnly }), vibeOnly)
++  }
++  return cloneStaticModels()
++}
++
+ /**
+  * The account's own model list: the Vibe catalog first, then /v1/models, then
+  * the static surface. A Vibe or unknown key never sees API-surface models;
+  * an API key sees everything only when `includeApiSurface` is on.
+  */
+ export async function loadModels({ key, keyType = 'unknown', options = {} } = {}) {
+-  const base = baseUrlOf(options)
+-  const fetchImpl = options.fetch ?? globalThis.fetch
+-  const vibeOnly = !(keyType === 'api' && options.includeApiSurface === true)
+-
+-  if (key) {
+-    const catalog = await getJson(fetchImpl, `${base}/model-catalog?surface=vibe-code`, key, options)
+-    if (Array.isArray(catalog?.models) && catalog.models.length) {
+-      return withCliAliases(modelsFromCatalog(catalog.models, { vibeOnly }), vibeOnly)
+-    }
+-    const list = await getJson(fetchImpl, `${base}/models`, key, options)
+-    if (Array.isArray(list?.data) && list.data.length) {
+-      return withCliAliases(modelsFromList(list.data, { vibeOnly }), vibeOnly)
+-    }
+-  }
+-  return cloneStaticModels()
++  if (!key) return cloneStaticModels()
++  const payloads = await fetchModelPayloads({ key, options })
++  return modelsFromPayloads({ ...payloads, keyType, options })
+ }
+ 
+ /**

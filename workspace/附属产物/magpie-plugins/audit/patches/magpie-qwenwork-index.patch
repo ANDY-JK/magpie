@@ -1,0 +1,57 @@
+--- a/index.mjs
++++ b/index.mjs
+@@ -32,6 +32,34 @@
+   return String(Math.round(n * 100) / 100)
+ }
+ 
++// POOLS are the wallets' pools of credits, as the client's own credit
++// breakdown names them (/api/v1/adapter/user/wallets).
++const POOLS = [["daily_credits", "daily"], ["monthly_credits", "monthly"], ["longterm_credits", "long-term"]]
++
++// walletPools reads the account's wallets: each pool's total_balance, so a
++// balance says which pool it is in. An unreadable wallets is no pools: the
++// balance itself is still what the account has left.
++const walletPools = async (openapi, access) => {
++  try {
++    const res = await fetch(`${openapi}/api/v1/adapter/user/wallets`, {
++      headers: { Accept: 'application/json', Authorization: `Bearer ${access}` },
++      signal: AbortSignal.timeout(20_000),
++    })
++    if (!res.ok) return []
++    const body = await res.json().catch(() => null)
++    const d = (body?.data && typeof body.data === 'object') ? body.data : (body ?? {})
++    const out = []
++    for (const [key, name] of POOLS) {
++      const p = d[key]
++      const b = p && typeof p === 'object' ? Number(p.total_balance ?? p.totalBalance) : NaN
++      if (Number.isFinite(b) && b > 0) out.push(`${name} ${num(b)}`)
++    }
++    return out
++  } catch {
++    return []
++  }
++}
++
+ // qwenworkUsage reads the account's credits for magpie's usage bar. The
+ // account-context the sign-in already uses carries them: quota {total, used,
+ // remaining, exceeded} in the plan's credit unit, and plan {name, next_refresh
+@@ -62,8 +90,18 @@
+         if (Number.isFinite(total) && total > 0 && Number.isFinite(used) && used >= 0) {
+           out.windows = [{ name: 'Credits', used: Math.min(100, (100 * used) / total), display: `${num(used)} / ${num(total)} credits` }]
+         }
++        // A personal account's quota has no total and no used: only what is
++        // left is known (the community qoder plugin reads it the same way).
++        // Reporting that as "no credits" hid the balance the account still
++        // had, so the plan's own pools are named from the wallets instead.
++        if (!out.windows && Number.isFinite(remaining)) {
++          const pools = await walletPools(openapi, a.access)
++          out.balance = `${num(remaining)} credits${pools.length ? ` (${pools.join(' · ')})` : ''}`
++          const exceeded = q.exceeded === true || q.is_quota_exceeded === true || q.isQuotaExceeded === true || remaining <= 0
++          if (exceeded) out.windows = [{ name: 'Credits', used: 100, display: 'no credits left' }]
++        }
+       }
+-      if (!out.windows) out.error = 'QwenWork: the account reports no credits'
++      if (!out.windows && out.balance === undefined) out.error = 'QwenWork: the account reports no credits'
+       return out
+     } catch (e) {
+       return { error: String(e?.message ?? e), signIn }

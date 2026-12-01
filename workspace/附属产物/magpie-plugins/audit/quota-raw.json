@@ -1,0 +1,43 @@
+[
+  {
+    "provider": "opencode-go",
+    "name": "OpenCode Go",
+    "kind": "plan",
+    "user": "oc_s…",
+    "windows": [],
+    "error": "this key has no OpenCode Go subscription: Go belongs to the member who subscribed, in that workspace, so use a key that member made there (opencode.ai, the workspace's API Keys)"
+  },
+  {
+    "provider": "opencode-go",
+    "name": "OpenCode Go",
+    "kind": "plan",
+    "user": "oc_s…",
+    "windows": [],
+    "error": "this key has no OpenCode Go subscription: Go belongs to the member who subscribed, in that workspace, so use a key that member made there (opencode.ai, the workspace's API Keys)"
+  },
+  {
+    "provider": "deepseek",
+    "name": "DeepSeek",
+    "kind": "balance",
+    "windows": [],
+    "balance": "¥82.66",
+    "readAt": "2026-11-30T21:16:38.7412383+08:00",
+    "lastServedAt": "2026-11-29T02:07:21.8006048Z",
+    "last": true
+  },
+  {
+    "provider": "siliconflow",
+    "name": "SiliconFlow",
+    "kind": "balance",
+    "windows": [],
+    "error": "SiliconFlow retired its balance query (/v1/user/info) and has no API for it in its place yet; the balance and vouchers are on https://cloud.siliconflow.cn (余额充值 → 代金券)"
+  },
+  {
+    "provider": "openrouter",
+    "name": "OpenRouter",
+    "kind": "balance",
+    "windows": [],
+    "balance": "$0.00",
+    "readAt": "2026-11-30T21:16:40.1413649+08:00"
+  }
+]

@@ -1,0 +1,34 @@
+--- a/index.mjs
++++ b/index.mjs
+@@ -61,9 +61,21 @@
+     if (opts.debug) console.error(`[magpie-deepaicode] ${level}: ${message}`);
+   };
+ 
++  /** 目录预算：宿主整轮 provider 列表只给 20 秒，单次目录必须远低于它，坏网时尽快回退声明目录。 */
++  const MODELS_BUDGET_MS = 600;
++  /** 给一个 promise 加硬性时间预算：即使上游 fetch 永不返回（测试桩即如此），也按时拒绝。 */
++  const withBudget = (promise, ms, what) =>
++    new Promise((resolve, reject) => {
++      const timer = setTimeout(() => reject(new Error(`${what || "request"} exceeded ${ms}ms budget`)), ms);
++      promise.then(
++        (value) => { clearTimeout(timer); resolve(value); },
++        (err) => { clearTimeout(timer); reject(err); },
++      );
++    });
++
+   /** 拉目录：上游 /deepai_code/models。2026-11-14 起该端点要求鉴权，必须带 key。 */
+   async function loadCatalog(settings) {
+-    return catalogCache.get(settings.origin, async () => {
++    return catalogCache.get(settings.origin, () => withBudget((async () => {
+       const lane = await resolveLaneVersion(settings.origin, { explicit: settings.laneVersion, fetchImpl, key: settings.key });
+       const payload = await getDirectModels(settings.origin, {
+         key: settings.key,
+@@ -74,7 +86,7 @@
+       const list = catalogFromDirect(payload);
+       if (list.length === 0) throw new Error("upstream model catalog is empty");
+       return list;
+-    });
++    })(), MODELS_BUDGET_MS, "model catalog"));
+   }
+ 
+   const provider = {

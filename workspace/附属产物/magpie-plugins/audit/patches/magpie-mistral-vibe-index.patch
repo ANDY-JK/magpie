@@ -1,0 +1,65 @@
+--- a/index.mjs
++++ b/index.mjs
+@@ -28,10 +28,12 @@
+   baseUrlOf,
+   cloneStaticModels,
+   consoleApiOf,
++  fetchModelPayloads,
+   identifyKey,
+   isApiSurfaceModel,
+   isStreamBody,
+   loadModels,
++  modelsFromPayloads,
+   sanitizeHeaders,
+ } from './src/core.mjs'
+ import { mistralBody } from './src/thinking.mjs'
+@@ -519,6 +521,15 @@
+     log,
+   }
+ 
++  const withBudget = (promise, ms, what) =>
++    new Promise((resolve, reject) => {
++      const timer = setTimeout(() => reject(new Error(`${what || 'request'} exceeded ${ms}ms budget`)), ms)
++      promise.then(
++        (value) => { clearTimeout(timer); resolve(value) },
++        (err) => { clearTimeout(timer); reject(err) },
++      )
++    })
++
+   const keyTypes = new Map()
+   const keyInfoOf = async (key) => {
+     const now = Date.now()
+@@ -530,7 +541,7 @@
+       userAgent: signInUserAgent,
+       extraHeaders: { connection: 'close' },
+       keepalive: false,
+-      timeoutMs: options.whoamiTimeoutMs,
++      timeoutMs: options.whoamiTimeoutMs ?? 800,
+     })
+     const retryTtl = Number.isFinite(Number(options.whoamiRetryMs)) && Number(options.whoamiRetryMs) >= 0
+       ? Number(options.whoamiRetryMs)
+@@ -856,8 +867,22 @@
+       async models(provider, { auth } = {}) {
+         const key = keyOf(auth)
+         if (!key) return provider?.models ?? cloneStaticModels()
+-        const info = await keyInfoOf(key)
+-        return loadModels({ key, keyType: info.keyType, options: modelOptions() })
++        const opts = modelOptions()
++        opts.modelsTimeoutMs = opts.modelsTimeoutMs ?? 800
++        try {
++          // whoami and the catalog are independent: run them in parallel,
++          // each with its own budget, under one hard overall budget.
++          const [info, payloads] = await withBudget(
++            Promise.all([keyInfoOf(key), fetchModelPayloads({ key, options: opts })]),
++            opts.modelsTimeoutMs,
++            'model list',
++          )
++          return modelsFromPayloads({ ...payloads, keyType: info.keyType, options: opts })
++        } catch {
++          const out = provider?.models ?? cloneStaticModels()
++          out[Symbol.for('magpie.fellBack')] = true
++          return out
++        }
+       },
+     },
+ 

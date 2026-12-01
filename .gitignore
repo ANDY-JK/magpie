@@ -25,6 +25,10 @@
 /workspace/门禁日志/
 /magpie.exe~
 
-# 本机产物：附属产物（插件、测试目录、截图）与逆向探针脚本，不进仓库
+# 本机产物：附属产物（插件、测试目录、截图）与逆向探针脚本，不进仓库；
+# 例外：插件体检的审计报告与补丁（audit/）要进仓库
 /workspace/附属产物/
+!/workspace/附属产物/magpie-plugins/
+/workspace/附属产物/magpie-plugins/*
+!/workspace/附属产物/magpie-plugins/audit/
 /.probe/

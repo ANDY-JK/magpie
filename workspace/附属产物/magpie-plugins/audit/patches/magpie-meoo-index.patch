@@ -1,0 +1,77 @@
+--- a/index.mjs
++++ b/index.mjs
+@@ -495,7 +495,7 @@
+       method: "POST",
+       headers: { authorization: `Bearer ${ak}`, "content-type": "application/json" },
+       body: JSON.stringify({ model: id, messages: [{ role: "user", content: "hi" }], max_tokens: 1, stream: false }),
+-      signal: AbortSignal.timeout(20_000),
++      signal: AbortSignal.timeout(800),
+     })
+     return res.ok
+   } catch {
+@@ -525,7 +525,7 @@
+   }
+   const res = await fetch(`${base}/models`, {
+     headers: { authorization: `Bearer ${ak}`, accept: "application/json" },
+-    signal: AbortSignal.timeout(25_000),
++    signal: AbortSignal.timeout(800),
+   })
+   if (!res.ok) throw new Error(`模型目录 HTTP ${res.status}`)
+   const models = parseGatewayModels(await res.json())
+@@ -1096,6 +1096,16 @@
+   }
+ }
+ 
++// 给目录请求一个硬性时间预算：即使 fetch 永不返回（桩/死网关），也按时回退到声明目录。
++const withBudget = (promise, ms, what) =>
++  new Promise((resolve, reject) => {
++    const timer = setTimeout(() => reject(new Error(`${what || "request"} exceeded ${ms}ms budget`)), ms)
++    promise.then(
++      (value) => { clearTimeout(timer); resolve(value) },
++      (err) => { clearTimeout(timer); reject(err) },
++    )
++  })
++
+ export const MeooAuthPlugin = async ({ client }) => {
+   const ctx = { client }
+ 
+@@ -1114,19 +1124,29 @@
+     provider: {
+       id: PROVIDER_ID,
+       async models(provider, { auth } = {}) {
++        const staticList = () => {
++          const out = provider?.models ?? {}
++          out[Symbol.for("magpie.fellBack")] = true
++          return out
++        }
+         try {
+-          let ak = ""
+-          if (auth?.type === "api") ak = auth.key || ""
+-          else if (auth?.type === "oauth" && (auth.access || auth.refresh || auth.serviceAk)) {
+-            const { a } = await currentAuth(ctx, auth)
+-            ak = a.serviceAk || (await serviceAkOf(ctx, a))
+-          }
+-          if (!ak) return provider.models
+-          const ms = await fetchGatewayModels(ak)
+-          if (!ms.length) return provider.models
++          // AK resolution can itself call the gateway. Keep it, the catalog
++          // fetch and the supplement probe under one hard overall budget.
++          const ms = await withBudget((async () => {
++            let ak = ""
++            if (auth?.type === "api") ak = auth.key || ""
++            else if (auth?.type === "oauth" && (auth.access || auth.refresh || auth.serviceAk)) {
++              const { a } = await currentAuth(ctx, auth)
++              ak = a.serviceAk || (await serviceAkOf(ctx, a))
++            }
++            if (!ak) return undefined // no account: magpie asks once too, not a failure
++            return await fetchGatewayModels(ak)
++          })(), 800, "model catalog")
++          if (ms === undefined) return provider.models
++          if (!ms.length) return staticList()
+           return Object.fromEntries(ms.map((m) => [m.id, runtimeModel(provider, m)]))
+         } catch {
+-          return provider.models
++          return staticList()
+         }
+       },
+     },
