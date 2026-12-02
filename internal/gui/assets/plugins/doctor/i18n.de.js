@@ -100,6 +100,8 @@ magpie.strings({
     "Probe answered, no detail": "Geprüft",
     "checked every {n} day(s)": "Alle {n} Tage geprüft",
     "No model matches “{q}”.": "Kein Modell passt zu „{q}“.",
+    "Last automatic check": "Letzte automatische Prüfung",
+    "T tools · V vision · S streaming; the first token and the output speed come from this week's streamed replies": "T Werkzeuge · V Bilder · S Streaming; erstes Token und Ausgabegeschwindigkeit aus den gestreamten Antworten dieser Woche",
     "T — tools answered yes": "T — Werkzeugaufruf erfolgreich",
     "T — tools answered no": "T — Werkzeugaufruf fehlgeschlagen",
     "V — vision answered yes": "V — Bilderkennung erfolgreich",

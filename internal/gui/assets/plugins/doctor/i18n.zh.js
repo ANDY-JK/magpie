@@ -100,6 +100,8 @@ magpie.strings({
     "Probe answered, no detail": "已探明",
     "checked every {n} day(s)": "每 {n} 天检查一次",
     "No model matches “{q}”.": "没有匹配“{q}”的模型。",
+    "Last automatic check": "上次自动检查",
+    "T tools · V vision · S streaming; the first token and the output speed come from this week's streamed replies": "T 工具 · V 看图 · S 流式；首字与出字来自本周的流式应答",
     "T — tools answered yes": "T — 工具调用成功",
     "T — tools answered no": "T — 工具调用失败",
     "V — vision answered yes": "V — 图片识别成功",

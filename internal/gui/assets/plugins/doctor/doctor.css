@@ -2,6 +2,13 @@
    exceptions. Cards for the counts, a row for each resting key or account
    and each provider's failures, with Try now and Open. */
 .dr-tabs { margin: 2px 0 10px; }
+/* beside the sidebar the page's tabs are the sidebar's (app.js NAV_SUBS), so
+   the page's own title only repeats the tab picked above it */
+body.side-nav .dr-head .dr-title b { display: none; }
+/* a narrow window keeps its own strip: it stays at the top as the page goes */
+@media (max-width: 1023.9px) {
+  .dr-tabs { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 4px 0 8px; margin-top: 0; }
+}
 .dr-part[hidden] { display: none; }
 /* the masking page is borrowed into our tab; it keeps its own scroll (the
    reader, reach() and deep links ask for #view-masking), so give its host a
@@ -65,6 +72,22 @@
    rank cards. Both reuse app.css's .badge/.rank-*; only the Doctor's own
    boxes and spacing are here, with no new breakpoint. */
 .dr-model-list { display: flex; flex-direction: column; gap: 10px; }
+/* the models' dimensions, named: what the checks settle, how fast it
+   answers, and when it was last asked on its own */
+.dr-legend { margin: -4px 0 10px; color: var(--faint); }
+.dr-mtable { border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.dr-mrow { display: grid; grid-template-columns: minmax(0, 1fr) 84px 92px 96px minmax(0, 1.15fr); align-items: center; gap: 8px; padding: 7px 12px; }
+.dr-mrow + .dr-mrow { border-top: 1px solid var(--line-2); }
+.dr-mhead { font-size: 11px; color: var(--muted); letter-spacing: .02em; }
+.dr-mname .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dr-mname .sub { font-size: 11px; color: var(--muted); }
+.dr-mcaps { display: inline-flex; gap: 3px; }
+.dr-mnum, .dr-mcheck { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 720px) {
+  .dr-mrow { grid-template-columns: minmax(0, 1fr) 64px 76px; }
+  .dr-mhead span:nth-child(4), .dr-mhead span:nth-child(5),
+  .dr-mrow > :nth-child(4), .dr-mrow > :nth-child(5) { display: none; }
+}
 .dr-model-card { padding: 10px 12px; border-radius: 10px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
 .dr-model-card .dr-head { margin-bottom: 6px; }
 .dr-model-acts { margin-left: 0; margin-bottom: 4px; }

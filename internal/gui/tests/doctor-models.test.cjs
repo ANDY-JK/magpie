@@ -102,16 +102,17 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal((await page.locator("#drModelTitle").textContent()).trim(), w.models);
       assert.equal((await page.locator("#drModelSub").textContent()).trim(), w.sub);
       const cards = page.locator("#drModelList .dr-model-card");
-      assert.equal((await cards.nth(0).locator(".dr-model-row").count()), 3, "every model, on or off");
-      assert.deepEqual(await cards.nth(0).locator(".dr-model-row > .who > .name").allTextContents(), ["Text", "Vision", "Off"]);
+      assert.equal((await cards.nth(0).locator(".dr-mrow:not(.dr-mhead)").count()), 3, "every model, on or off");
+      assert.deepEqual(await cards.nth(0).locator(".dr-mrow:not(.dr-mhead) .dr-mname .name").allTextContents(), ["Text", "Vision", "Off"]);
       // saved caps as T/V/S badges with doctor-owned hover words
-      const titles = await cards.nth(0).locator(".dr-model-row").nth(0).locator(".badge.cap").evaluateAll((els) => els.map((e) => e.textContent + "|" + e.title));
+      const titles = await cards.nth(0).locator(".dr-mrow:not(.dr-mhead)").nth(0).locator(".badge.cap").evaluateAll((els) => els.map((e) => e.textContent + "|" + e.title));
       assert.deepEqual(titles, ["T|" + w.capT, "S|" + w.capS]);
       // capProbe's shared line: said, date and the interval in the page's language
-      const probe = cards.nth(0).locator(".dr-model-row").nth(0).locator(".dr-rest");
-      assert.equal((await probe.locator(".sub").textContent()).trim(), w.settled);
-      assert.equal((await probe.locator(".hint").textContent()).trim(), w.every);
-      assert.equal((await cards.nth(0).locator(".dr-model-row").nth(1).locator(".dr-rest .sub").textContent()).trim(), w.failed);
+      const okCheck = (await cards.nth(0).locator(".dr-mrow:not(.dr-mhead)").nth(0).locator(".dr-mcheck").textContent()).trim();
+      assert(okCheck.includes(w.every), okCheck);
+      assert(!okCheck.startsWith(w.failed), okCheck);
+      const badCheck = (await cards.nth(0).locator(".dr-mrow:not(.dr-mhead)").nth(1).locator(".dr-mcheck").textContent()).trim();
+      assert(badCheck.startsWith(w.failed) && badCheck.includes(w.every), badCheck);
       // the classifier says why instead of offering a test
       assert.equal((await cards.nth(1).locator(".dr-model-why").count()), 1);
       if (w.why) assert.equal((await cards.nth(1).locator(".dr-model-why").textContent()).trim(), w.why);
@@ -132,11 +133,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(state.tests[1].caps, true);
         // the caps result changes only this tab's row, not a saved config
         for (let i = 0; i < 200; i++) {
-          if (await page.evaluate(() => [...document.querySelectorAll(".dr-model-row")]
+          if (await page.evaluate(() => [...document.querySelectorAll(".dr-mrow")]
             .some((r) => r.querySelector(".badge.cap")?.title.includes("V — vision answered no")))) break;
           await page.waitForTimeout(50);
         }
-        const gotCaps = await page.locator(".dr-model-row .badge.cap").evaluateAll((els) => els.map((x) => x.textContent + "|" + x.title));
+        const gotCaps = await page.locator(".dr-mrow .badge.cap").evaluateAll((els) => els.map((x) => x.textContent + "|" + x.title));
         assert.equal(gotCaps.some((x) => x.includes("V — vision answered no")), true, "caps result updates only this tab's row: " + JSON.stringify({ gotCaps, tests: state.tests }));
         assert.equal(await page.evaluate(() => localStorage.getItem("magpie.rankBy")), null);
         // Stop aborts and posts teststop; its failure is swallowed. Hold the
@@ -180,12 +181,12 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
     // search narrows the rows and the cards
     await page.locator("#drModelSearch").fill("vision");
     await page.waitForFunction(() => document.querySelectorAll("#drModelList .dr-model-card").length === 1);
-    assert.deepEqual(await page.locator("#drModelList .dr-model-row > .who > .name").allTextContents(), ["Vision"]);
+    assert.deepEqual(await page.locator("#drModelList .dr-mrow:not(.dr-mhead) .dr-mname .name").allTextContents(), ["Vision"]);
     // a provider whose own name matches keeps all its models
     await page.locator("#drModelSearch").fill("classifier");
     await page.waitForFunction(() => document.querySelectorAll("#drModelList .dr-model-card").length === 1
       && document.querySelector("#drModelList .dr-model-card .dr-head b")?.textContent === "Classifier");
-    assert.equal((await page.locator("#drModelList .dr-model-row").count()), 1);
+    assert.equal((await page.locator("#drModelList .dr-mrow:not(.dr-mhead)").count()), 1);
     // nothing matching says so
     await page.locator("#drModelSearch").fill("nothing-here");
     await page.waitForFunction(() => !document.querySelector("#drNoModelMatch")?.hidden);

@@ -100,6 +100,8 @@ magpie.strings({
     "Probe answered, no detail": "已探明",
     "checked every {n} day(s)": "每 {n} 天檢查一次",
     "No model matches “{q}”.": "沒有符合「{q}」的模型。",
+    "Last automatic check": "上次自動檢查",
+    "T tools · V vision · S streaming; the first token and the output speed come from this week's streamed replies": "T 工具 · V 看圖 · S 串流；首字與出字來自本週的串流應答",
     "T — tools answered yes": "T — 工具呼叫成功",
     "T — tools answered no": "T — 工具呼叫失敗",
     "V — vision answered yes": "V — 圖片辨識成功",

@@ -100,6 +100,8 @@ magpie.strings({
     "Probe answered, no detail": "確認済み",
     "checked every {n} day(s)": "{n} 日ごとに確認",
     "No model matches “{q}”.": "「{q}」に一致するモデルはありません。",
+    "Last automatic check": "前回の自動確認",
+    "T tools · V vision · S streaming; the first token and the output speed come from this week's streamed replies": "T ツール · V 画像 · S ストリーミング。最初のトークンと出力速度は今週のストリーミング応答から",
     "T — tools answered yes": "T — ツール呼び出し成功",
     "T — tools answered no": "T — ツール呼び出し失敗",
     "V — vision answered yes": "V — 画像認識成功",

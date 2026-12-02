@@ -134,6 +134,7 @@ magpie.plugin("doctor", (ctx) => {
       <input class="dr-model-search" id="drModelSearch" type="search" hidden />
       <button class="text action" id="drModelReload" type="button"></button>
     </div>
+    <p class="hint dr-legend" id="drModelLegend"></p>
     <div class="dr-model-list" id="drModelList"></div>
     <p class="hint dr-none" id="drNoProviders" hidden></p>
     <p class="hint dr-none" id="drNoModelMatch" hidden></p>
@@ -178,6 +179,7 @@ magpie.plugin("doctor", (ctx) => {
       main.querySelector("#drHostNote").textContent = t("The Metrics page has the same numbers and the per-request detail.");
       main.querySelector("#drModelTitle").textContent = t("Doctor tab: Models");
       main.querySelector("#drModelSub").textContent = t("Each provider's models, their answers and capabilities; test buttons send real requests.");
+      main.querySelector("#drModelLegend").textContent = t("T tools · V vision · S streaming; the first token and the output speed come from this week's streamed replies");
       main.querySelector("#drModelReload").textContent = t("Read again");
       main.querySelector("#drNoProviders").textContent = t("No provider has models to show.");
       main.querySelector("#drQuotaHead").textContent = t("Quotas and balances");
@@ -804,22 +806,6 @@ magpie.plugin("doctor", (ctx) => {
     return out;
   };
 
-  // probeLine: one model's last capability check — what it settled, when and
-  // how often it is asked again
-  function probeLine(p, model, at) {
-    const row = el("div", "row dr-rest" + (at.ok ? "" : " bad"));
-    const who = el("div", "who");
-    who.append(el("div", "name", p.name + " · " + model));
-    who.append(el("div", "sub", at.ok ? (at.said || t("Probe answered, no detail")) : (at.said || t("failed"))));
-    const when = el("div", "dr-when", at.at ? new Date(at.at).toLocaleString(intlLang()) : "");
-    if (at.interval) {
-      const days = Math.round(at.interval / 86400000);
-      when.append(el("div", "hint", t("checked every {n} day(s)", { n: days })));
-    }
-    row.append(who, when);
-    return row;
-  }
-
   let modelTesting = 0; // a Test models run in flight: don't redraw its card
   function drawModelTab(providers) {
     if (modelTesting) return;
@@ -893,7 +879,7 @@ magpie.plugin("doctor", (ctx) => {
             const r = await api("provider/test", body, null, ctl.signal);
             const byModel = new Map((r.results || []).map((x) => [x.model, x]));
             for (const m of (p.models || [])) {
-              const r2 = card.querySelector(`[data-dr-model="${CSS.escape(m.id)}"] .dr-model-caps`);
+              const r2 = card.querySelector(`[data-dr-model="${CSS.escape(m.id)}"] .dr-mcaps`);
               if (!r2) continue;
               const got = byModel.get(m.id);
               if (got?.caps) r2.replaceChildren(...drCapBadges(got.caps));
@@ -915,20 +901,32 @@ magpie.plugin("doctor", (ctx) => {
       } else if (why) {
         card.append(el("p", "hint dr-model-why", why));
       }
-      const list2 = el("div", "list dr-model-rows");
+      // the dimensions, named: what the checks settle, how fast it answers,
+      // and when it was last asked on its own
+      const list2 = el("div", "dr-mtable");
+      const head2 = el("div", "dr-mrow dr-mhead");
+      head2.append(el("span", "", t("Model")), el("span", "", "T · V · S"), el("span", "", t("First token")), el("span", "", t("Output speed")), el("span", "", t("Last automatic check")));
+      list2.append(head2);
       for (const m of models) {
-        const r = el("div", "row dr-model-row");
+        const r = el("div", "dr-mrow");
         r.setAttribute("data-dr-model", m.id);
-        const who = el("div", "who");
+        const who = el("div", "dr-mname");
         who.append(el("div", "name", m.name || m.id));
         if (m.name && m.name !== m.id) who.append(el("div", "sub", m.id));
         r.append(who);
-        const caps = el("div", "dr-model-caps");
+        const caps = el("div", "dr-mcaps");
         caps.append(...drCapBadges(p.caps?.[m.id]));
         r.append(caps);
+        const sp = seen.speeds?.[p.id + "/" + m.id];
+        r.append(el("div", "dr-mnum", sp?.ttft ? Math.round(sp.ttft) + " ms" : "—"));
+        r.append(el("div", "dr-mnum", sp?.tps ? Math.round(sp.tps) + " tok/s" : "—"));
         const at = p.capProbe?.models?.[m.id];
-        if (at) r.append(probeLine(p, m.id, at));
-        else r.append(el("div", "dr-when"));
+        const when = at
+          ? (at.ok ? "" : t("failed") + " · ") +
+            (at.at ? new Date(at.at).toLocaleString(intlLang(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "") +
+            (at.interval ? " · " + t("checked every {n} day(s)", { n: Math.round(at.interval / 86400000) }) : "")
+          : t("Not collected yet");
+        r.append(el("div", "dr-mcheck", when));
         list2.append(r);
       }
       card.append(list2);

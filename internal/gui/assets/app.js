@@ -24623,6 +24623,7 @@ var NAV_SUBS = {
   library: () => $("#view-library .lib-tabs"),
   plugins: () => $("#view-plugins .lib-tabs"),
   settings: () => $("#setTabs"),
+  doctor: () => $("#view-doctor .dr-tabs"),
 };
 function navSubItems(v) { return [...(NAV_SUBS[v]?.()?.querySelectorAll(":scope > button") || [])].filter((b) => !b.hidden); }
 var navSubsAt = "";
