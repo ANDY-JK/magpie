@@ -49,9 +49,11 @@ magpie.plugin("doctor", (ctx) => {
     </div>
     <div class="dr-cards" id="drCards"></div>
     <p class="hint dr-health" id="drHealth" hidden></p>
-    <div class="row-head"><span class="label" id="drTopHead"></span><span class="grow"></span></div>
-    <div class="list" id="drTop"></div>
-    <p class="hint dr-none" id="drNoTop" hidden></p>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drTopHead"></span></div>
+      <div class="list" id="drTop"></div>
+      <p class="hint dr-none" id="drNoTop" hidden></p>
+    </section>
     <p class="hint dr-note" id="drVerdictNote"></p>
   </div>
 
@@ -61,19 +63,31 @@ magpie.plugin("doctor", (ctx) => {
       <span class="grow"></span>
       <button class="text action" id="drSecReload" type="button"></button>
     </div>
-    <div class="row-head"><span class="label" id="drEntryHead"></span><span class="grow"></span></div>
-    <div class="list" id="drEntry"></div>
-    <div class="row-head"><span class="label" id="drRestHead"></span><span class="grow"></span><span class="dr-count" id="drRestCount"></span></div>
-    <div class="list" id="drRests"></div>
-    <p class="hint dr-none" id="drNoRests" hidden></p>
-    <div class="row-head" id="drIdleHeadRow"><span class="label" id="drIdleHead"></span><span class="grow"></span><span class="dr-count" id="drIdleCount"></span></div>
-    <div class="list" id="drIdle"></div>
-    <div class="row-head"><span class="label" id="drMaskHead"></span><span class="grow"></span></div>
-    <div class="list" id="drMask"></div>
-    <div class="row-head"><span class="label" id="drPlugHead"></span><span class="grow"></span></div>
-    <div class="list" id="drPlug"></div>
-    <div class="row-head"><span class="label" id="drKeysHead"></span><span class="grow"></span></div>
-    <div class="list" id="drKeys"></div>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drEntryHead"></span></div>
+      <div class="list" id="drEntry"></div>
+    </section>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drRestHead"></span><span class="grow"></span><span class="dr-count" id="drRestCount"></span></div>
+      <div class="list" id="drRests"></div>
+      <p class="hint dr-none" id="drNoRests" hidden></p>
+    </section>
+    <section class="dr-sec" id="drIdleSec">
+      <div class="dr-sec-head"><span class="label" id="drIdleHead"></span><span class="grow"></span><span class="dr-count" id="drIdleCount"></span></div>
+      <div class="list" id="drIdle"></div>
+    </section>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drMaskHead"></span><span class="grow"></span></div>
+      <div class="list" id="drMask"></div>
+    </section>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drPlugHead"></span><span class="grow"></span></div>
+      <div class="list" id="drPlug"></div>
+    </section>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drKeysHead"></span><span class="grow"></span></div>
+      <div class="list" id="drKeys"></div>
+    </section>
     <p class="hint dr-note" id="drSecNote"></p>
     <div id="drMaskHost"></div>
   </div>
@@ -86,11 +100,15 @@ magpie.plugin("doctor", (ctx) => {
     </div>
     <div class="dr-per segs" id="drPeriod" role="tablist"></div>
     <div class="dr-stats" id="drPerfStats"></div>
-    <div class="row-head"><span class="label" id="drBusyHead"></span><span class="grow"></span></div>
-    <div class="list" id="drBusy"></div>
-    <div class="row-head"><span class="label" id="drFailHead"></span><span class="grow"></span><span class="dr-count" id="drFailCount"></span></div>
-    <div class="list" id="drFails"></div>
-    <p class="hint dr-none" id="drNoFails" hidden></p>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drBusyHead"></span></div>
+      <div class="list" id="drBusy"></div>
+    </section>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drFailHead"></span><span class="grow"></span><span class="dr-count" id="drFailCount"></span></div>
+      <div class="list" id="drFails"></div>
+      <p class="hint dr-none" id="drNoFails" hidden></p>
+    </section>
     <p class="hint dr-note" id="drPerfNote"></p>
   </div>
 
@@ -101,9 +119,11 @@ magpie.plugin("doctor", (ctx) => {
       <button class="text action" id="drHostReload" type="button"></button>
     </div>
     <div class="dr-stats" id="drHostStats"></div>
-    <div class="row-head"><span class="label" id="drProcHead"></span><span class="grow"></span></div>
-    <div class="list" id="drProc"></div>
-    <p class="hint dr-note" id="drHostNote"></p>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drProcHead"></span></div>
+      <div class="list" id="drProc"></div>
+    </section>
+    <div class="dr-sec-head"><span class="label" id="drHostNote"></span></div>
     <div id="drMetricsHost"></div>
   </div>
 
@@ -117,8 +137,10 @@ magpie.plugin("doctor", (ctx) => {
     <div class="dr-model-list" id="drModelList"></div>
     <p class="hint dr-none" id="drNoProviders" hidden></p>
     <p class="hint dr-none" id="drNoModelMatch" hidden></p>
-    <div class="row-head"><span class="label" id="drQuotaHead"></span><span class="grow"></span></div>
-    <div class="list" id="drQuota"></div>
+    <section class="dr-sec">
+      <div class="dr-sec-head"><span class="label" id="drQuotaHead"></span><span class="grow"></span></div>
+      <div class="list" id="drQuota"></div>
+    </section>
   </div>
 
   <div class="plugin-slot" data-slot="doctor" hidden></div>`,
@@ -165,7 +187,7 @@ magpie.plugin("doctor", (ctx) => {
       main.querySelector("#drHostReload").textContent = t("Read again");
       main.querySelector("#drCopyDiag").textContent = t("Copy diagnosis");
       main.querySelector("#drModelSearch").placeholder = t("Search models");
-      main.querySelector("#drReload").onclick = () => load();
+      main.querySelector("#drReload").onclick = () => load(true);
       main.querySelector("#drSecReload").onclick = () => load(true);
       main.querySelector("#drPerfReload").onclick = () => load(true);
       main.querySelector("#drHostReload").onclick = () => load(true);
@@ -179,6 +201,7 @@ magpie.plugin("doctor", (ctx) => {
       const wanted = window.doctorPartWanted;
       window.doctorPartWanted = null;
       switchPart(wanted || currentPart || "verdict");
+    
     },
     // the window came back: read the part in sight again, quietly
     refresh() {
@@ -243,7 +266,11 @@ magpie.plugin("doctor", (ctx) => {
     if (name === "security") hostView("masking", "drMaskHost");
     else if (name === "host") hostView("metrics", "drMetricsHost");
     if (name === "models") drawModelTab(lastProviders);
-    load(true);
+    // the tab draws what the last read kept at once, and the fresh reads
+    // follow quietly: a switch is instant, the numbers refine when they land
+    drawPart();
+    prepCancel = true;
+    load();
   }
 
   window.showDoctorPart = (name) => { if (page) switchPart(name); };
@@ -255,22 +282,42 @@ magpie.plugin("doctor", (ctx) => {
   }
 
   // ---- reading -----------------------------------------------------------
-  async function load(quiet) {
-    if (!page) return reading;
-    if (reading) return reading;
+  // Each tab reads only what it shows, and what it read stays for a while:
+  // switching tabs draws the kept numbers at once and asks again in the
+  // background only when they are stale. The providers list and the settings
+  // are shared by every tab, so they are read once a beat, not once a click.
+  const TTL = 45000;
+  let baseAt = 0;
+  let statsPeriod = null, statsAt = 0; // the verdict and performance share these
+  const partAt = { verdict: 0, security: 0, performance: 0, host: 0, models: 0 };
+
+  async function load(force) {
+    if (!page) return;
+    if (reading) { try { await reading; } catch {} }
+    if (!page) return;
+    const part = currentPart;
+    const now = Date.now();
+    const baseFresh = lastProviders.length > 0 && now - baseAt < TTL;
+    const statsFresh = statsPeriod === period && now - statsAt < TTL && !!seen.rank;
+    const partFresh = now - partAt[part] < TTL && (part !== "verdict" && part !== "performance" ? true : statsFresh);
+    if (!force && baseFresh && partFresh) { drawPart(part); return; }
     reading = (async () => {
       const say = page.querySelector("#drRead");
-      if (!quiet) say.textContent = t("Reading…");
+      if (!force) say.textContent = t("Reading…");
       try {
-        const [pv, set] = await Promise.all([
-          api("providers"),
-          api("settings").catch(() => null),
-        ]);
-        lastProviders = pv.providers || [];
-        lastGateway = pv.gateway || null;
-        lastUnmoved = pv.unmoved || [];
-        seen.settings = set;
-        await readPart();
+        if (force || !baseFresh) {
+          const [pv, set] = await Promise.all([
+            api("providers"),
+            api("settings").catch(() => null),
+          ]);
+          lastProviders = pv.providers || [];
+          lastGateway = pv.gateway || null;
+          lastUnmoved = pv.unmoved || [];
+          seen.settings = set;
+          baseAt = Date.now();
+        }
+        await readPart(part);
+        partAt[part] = Date.now();
         say.textContent = t("Read {time}", { time: new Date().toLocaleTimeString(intlLang()) });
       } catch (e) {
         say.textContent = e.message || String(e);
@@ -281,9 +328,13 @@ magpie.plugin("doctor", (ctx) => {
 
   // the tab in sight reads what it needs; a tab switched to after its read
   // draws from what the last read kept
-  async function readPart() {
-    const part = currentPart;
+  async function readPart(part) {
     if (part === "verdict" || part === "performance") {
+      if (statsPeriod === period && Date.now() - statsAt < TTL && seen.rank) {
+        seen.busy = await api("busy").catch(() => null);
+        drawPart(part);
+        return;
+      }
       const [rank, rows, hourly, busy] = await Promise.all([
         api("usage/rank?period=" + encodeURIComponent(period)).catch(() => null),
         api("usage/requests?failed=1&limit=200&period=" + encodeURIComponent(period)).catch(() => null),
@@ -295,6 +346,8 @@ magpie.plugin("doctor", (ctx) => {
       seen.total = rows?.total ?? seen.rows.length;
       seen.hourly = hourly;
       seen.busy = busy;
+      statsPeriod = period;
+      statsAt = Date.now();
     } else if (part === "security") {
       const [mask, keys, plugs] = await Promise.all([
         api("masking/summary?days=7").catch(() => null),
@@ -321,15 +374,15 @@ magpie.plugin("doctor", (ctx) => {
       seen.busy = busy;
       lastCatalogs = cats?.catalogs || [];
     }
-    drawPart();
+    drawPart(part);
   }
 
-  function drawPart() {
-    if (currentPart === "verdict") drawVerdict();
-    else if (currentPart === "security") drawSecurity();
-    else if (currentPart === "performance") drawPerformance();
-    else if (currentPart === "host") drawHost();
-    else if (currentPart === "models") { drawModelTab(lastProviders); drawQuota(); }
+  function drawPart(part) {
+    if (part === "verdict") drawVerdict();
+    else if (part === "security") drawSecurity();
+    else if (part === "performance") drawPerformance();
+    else if (part === "host") drawHost();
+    else if (part === "models") { drawModelTab(lastProviders); drawQuota(); }
   }
 
   // ---- helpers -----------------------------------------------------------
@@ -455,8 +508,8 @@ magpie.plugin("doctor", (ctx) => {
     page.querySelector("#drCards").replaceChildren(
       card(on, t("providers"), () => jump("models", "#drModelList")),
       card(rests.length, t("resting"), () => jump("security", "#drRestHead")),
-      card(seen.total, t("failed lately"), () => jump("performance", "#drFailHead")),
-      card(idle.length, t("not taking requests"), () => jump("security", "#drIdleHeadRow")),
+      card(seen.total, t("Failed lately"), () => jump("performance", "#drFailHead")),
+      card(idle.length, t("Not in use"), () => jump("security", "#drIdleSec")),
     );
     // the gateway's own state and the last 24 hours
     const health = page.querySelector("#drHealth");
@@ -524,7 +577,7 @@ magpie.plugin("doctor", (ctx) => {
     // who can reach the gateway
     const entry = page.querySelector("#drEntry");
     entry.replaceChildren();
-    entry.append(row(t("Shared on the LAN"), gw.lan ? t("On · {n} addresses", { n: (gw.lanURLs || []).length }) : t("Off"), gw.lan ? t("On") : t("Off")));
+    entry.append(row(t("Shared on the LAN"), (gw.lanURLs || []).join(" · ") || t("Off"), gw.lan ? t("On") : t("Off")));
     if ((gw.lanPublic || []).length) {
       entry.append(row(t("Reachable from the internet"), gw.lanPublic.join(", "), t("Check")));
     }
@@ -546,7 +599,7 @@ magpie.plugin("doctor", (ctx) => {
     page.querySelector("#drNoRests").hidden = !!rests.length;
 
     // what takes no request
-    page.querySelector("#drIdleHeadRow").hidden = !idle.length;
+    page.querySelector("#drIdleSec").hidden = !idle.length;
     page.querySelector("#drIdleCount").textContent = idle.length
       ? ["Unserved", "Signed out", "Paused", "turned off"]
         .map((w) => [t(w), idle.filter((x) => x.state === w).length]).filter(([, n]) => n)
@@ -568,9 +621,9 @@ magpie.plugin("doctor", (ctx) => {
     if (!mask) {
       ml.append(row(t("Masking"), t("Not collected yet"), ""));
     } else {
-      ml.append(row(t("Values masked"), t("{n} values in {r} requests", { n: mask.n || 0, r: mask.requests || 0 }), mask.n || 0));
+      ml.append(row(t("Values masked"), t("{n} values in {r} requests", { n: mask.n || 0, r: mask.requests || 0 })));
       const kinds = Object.entries(mask.by || {}).sort((a, b) => b[1] - a[1]);
-      if (kinds.length) ml.append(row(t("By finder"), kinds.map(([k, n]) => k + " " + n).join(" · "), kinds.length));
+      if (kinds.length) ml.append(row(t("By finder"), kinds.map(([k, n]) => k + " " + n).join(" · ")));
       if (mask.blocked) ml.append(row(t("Requests held back"), t("The request was not sent"), mask.blocked, "dr-bad"));
       if (mask.warned) ml.append(row(t("Sent as written"), t("Masking found it but let it go"), mask.warned));
       const b = linkBtn(t("Open settings"), openSettingsTab("privacy"), "dr-open");
@@ -589,7 +642,7 @@ magpie.plugin("doctor", (ctx) => {
       const errs = list.filter((x) => x.error).length;
       const newer = list.filter((x) => x.latest && x.version && x.latest !== x.version).length;
       const signed = list.filter((x) => x.signedIn).length;
-      pl.append(row(t("Installed"), t("{n} plugins · {o} on", { n: list.length, o: on2 }), list.length));
+      pl.append(row(t("Installed"), t("{n} plugins · {o} on", { n: list.length, o: on2 })));
       if (errs) pl.append(row(t("A plugin didn't load"), list.filter((x) => x.error).map((x) => x.name).join(" · "), errs, "dr-bad"));
       if (newer) pl.append(row(t("A newer version is out"), "", newer));
       if (signed) pl.append(row(t("Signed in"), t("{n} plugins keep a sign-in; the tokens stay in the encrypted store", { n: signed })));
@@ -629,7 +682,7 @@ magpie.plugin("doctor", (ctx) => {
       b.type = "button";
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", String(id === period));
-      b.onclick = () => { if (id !== period) { period = id; load(true); } };
+      b.onclick = () => { if (id !== period) { period = id; drawPerformance(); load(); } };
       seg.append(b);
     }
 
@@ -687,7 +740,7 @@ magpie.plugin("doctor", (ctx) => {
     }
     const mb = (b) => Math.round((b || 0) / 1048576) + " MB";
     stats.append(stat(t("Memory in use"), mb(p.heapAlloc), t("The Go heap this process holds")));
-    stats.append(stat(t("Processor time"), p.cpuKnown ? t("{n} seconds since it started", { n: Math.round(p.cpuTotal || 0) }) : t("This system does not report it"), p.numCPU ? t("{n} cores", { n: p.numCPU }) : ""));
+    stats.append(stat(t("Processor time"), p.cpuKnown ? Math.round(p.cpuTotal || 0) + " s" : t("This system does not report it"), p.numCPU ? t("{n} cores", { n: p.numCPU }) : ""));
     stats.append(stat(t("Go threads"), p.goroutines || 0, t("Threads Go is running")));
     stats.append(stat(t("Usage records dropped"), p.usageDrops || 0, p.usageDrops ? t("The ledger could not write them") : t("None")));
     const pl = page.querySelector("#drProc");
@@ -885,5 +938,23 @@ magpie.plugin("doctor", (ctx) => {
 
   // the page reads itself again every 45 seconds while it is in sight
   const beat = setInterval(() => { if (page && !page.hidden && !document.hidden) load(true); }, 45000);
+  // after the first paint, the other tabs are read one at a time in the
+  // background: a click finds its numbers already there, and the reads do
+  // not fight each other for the ledger
+  let prepping = false, prepCancel = false;
+  async function prefetch() {
+    if (prepping || !page) return;
+    prepping = true;
+    prepCancel = false;
+    try {
+      for (const part of ["security", "performance", "host", "models"]) {
+        if (prepCancel || !page || document.hidden) break;
+        if (Date.now() - partAt[part] < TTL) continue;
+        await readPart(part);
+        partAt[part] = Date.now();
+      }
+    } catch {} finally { prepping = false; }
+  }
+  setTimeout(prefetch, 1500);
   ctx.onDispose(() => clearInterval(beat));
 });

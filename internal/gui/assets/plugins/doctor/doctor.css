@@ -20,6 +20,14 @@
 .dr-card b { font-size: 20px; font-variant-numeric: tabular-nums; }
 .dr-card span { font-size: 11.5px; color: var(--muted); }
 .dr-health { margin: -4px 0 12px; color: var(--muted); }
+/* one card per subject: a section head over its own list, so the page reads
+   as groups instead of one run of rows */
+.dr-sec { margin: 0 0 14px; }
+.dr-sec-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 6px; }
+.dr-sec-head .label { font-size: 12px; font-weight: 600; color: var(--fg); letter-spacing: -.005em; }
+.dr-sec-head .grow { flex: 1; }
+.dr-sec .list { border-radius: 10px; }
+.dr-sec .dr-none { margin: 0; padding: 2px 2px 0; }
 .dr-count { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dr-rest, .dr-fail { align-items: center; }
 .dr-rest.bad .dr-why { background: var(--red-soft); color: var(--red); }
