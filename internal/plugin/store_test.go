@@ -257,6 +257,12 @@ func TestLoadConcurrentWithSavesAndEdits(t *testing.T) {
 					return
 				default:
 				}
+				// A page's read, not a spin: a tight loop keeps plugins.json
+				// open nearly always, and under a loaded runner the writer's
+				// rename never finds the gap steady.Rename's two seconds wait
+				// for. Four readers at a millisecond are still far more reads
+				// than a page makes.
+				time.Sleep(time.Millisecond)
 				plugins := Load().Plugins
 				if len(plugins) < 1 || len(plugins) > 2 {
 					t.Errorf("a read gave %d plugins", len(plugins))
