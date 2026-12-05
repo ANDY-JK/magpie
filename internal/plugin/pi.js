@@ -519,7 +519,21 @@ export async function load(h, list) {
 
   // pi's runtime, its sign-ins those of the account a call is made for
   const chains = new Map()
+  // specOf is the pi package that registered each provider id: what a
+  // credential may change is checked as host.js checks client.auth, with the
+  // spec serving the id, so an extension naming another subscription's
+  // provider cannot overwrite or delete its sign-in (the report's plugin-3)
+  const specOf = new Map()
+  function credentialKey(id, what) {
+    const spec = specOf.get(id)
+    if (!spec) throw new Error(`${what}: ${id} is not a provider a pi plugin serves`)
+    return h.authKeyFor(id, spec, what)
+  }
   const credentials = {
+    // a read is pi's runtime asking for a sign-in, not a plugin's write: its
+    // availability refresh reads every provider it knows — pi's built-in
+    // ones, and the other providers of the package the refresh runs for —
+    // so only the request's account is picked (keyFor), not checked.
     async read(id) {
       return toPi(h.readAuth()[h.keyFor(id)])
     },
@@ -530,7 +544,7 @@ export async function load(h, list) {
     },
     // one change at a time to an account, read afresh
     modify(id, fn) {
-      const key = h.keyFor(id)
+      const key = credentialKey(id, "credentials.modify")
       const prev = chains.get(key) ?? Promise.resolve()
       const run = prev.catch(() => {}).then(async () => {
         const was = h.readAuth()[key]
@@ -547,7 +561,7 @@ export async function load(h, list) {
       return run
     },
     async delete(id) {
-      const key = h.keyFor(id)
+      const key = credentialKey(id, "credentials.delete")
       h.changeAuth((all) => {
         if (!(key in all)) return false
         delete all[key]
@@ -619,7 +633,10 @@ export async function load(h, list) {
       for (const e of r.errors ?? []) h.send({ event: "log", level: "error", message: `${p.spec}: ${e.error}` })
       if (!ids.length && !r.extensions?.length) throw new Error("has no pi extension")
       const runner = bind(pi, r, mr, none, h, p.spec)
-      for (const id of ids) runners.set(id, runner)
+      for (const id of ids) {
+        runners.set(id, runner)
+        specOf.set(id, p.spec)
+      }
       const hooks = [...new Set(ids)].map((id) => ({ spec: p.spec, target: p.target, hooks: hooksOf(hp, mr, ai, id) }))
       out.push({ spec: p.spec, hooks })
     } catch (e) {

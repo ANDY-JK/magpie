@@ -159,6 +159,43 @@ func imagesLeftOutOf(ctx context.Context) int {
 	return n
 }
 
+// imagesLeftOutSaidKey carries the agent writer's sayer, so a count known
+// while the try is under way reaches its headers before a held stream's
+// headers go (keepAlive, #751): a header learned after that can no longer
+// be sent.
+type imagesLeftOutSaidKey struct{}
+
+// imagesLeftOutSayer writes the count on the agent's writer.
+type imagesLeftOutSayer func(n int)
+
+// withImagesLeftOutSaid tags ctx with w's sayer: the agent writer this
+// request's reply is written to (passthrough, translate).
+func withImagesLeftOutSaid(ctx context.Context, w http.ResponseWriter) context.Context {
+	return context.WithValue(ctx, imagesLeftOutSaidKey{}, imagesLeftOutSayer(func(n int) {
+		if n <= 0 {
+			return
+		}
+		v := strconv.Itoa(n)
+		if hw, ok := w.(*holdWriter); ok {
+			// a held stream's headers may be read from watch's goroutine
+			// (keepAlive), so the note is set under its lock
+			hw.note(imagesLeftOutHeader, v)
+			return
+		}
+		w.Header().Set(imagesLeftOutHeader, v)
+	}))
+}
+
+// saidImagesLeftOut tells the agent's writer of the images the request's
+// byte cap left out, now. The reply's own header (sayImagesLeftOut) comes
+// after the vendor answered; a held stream whose headers went out before
+// that (keepAlive) would lose it.
+func saidImagesLeftOut(ctx context.Context, n int) {
+	if s, ok := ctx.Value(imagesLeftOutSaidKey{}).(imagesLeftOutSayer); ok {
+		s(n)
+	}
+}
+
 // imagesLeftOutHeader is the reply's count of the request's history
 // images the vendor was not sent, its byte cap leaving the oldest out:
 // the agent's client is told of the difference (J-01) instead of asking
@@ -219,6 +256,10 @@ func (s *Server) refitOverCap(ctx context.Context, p provider.Provider, to provi
 		log.Printf("%s refused a request of %s (HTTP %d: %s); asking again with the %d oldest images left out (%s)", p.Name, mb(sent), res.StatusCode, provider.APIError(b, ""), left, mb(len(fitted)))
 		res.Body.Close()
 		ctx = withImagesLeftOut(ctx, left)
+		// said now, before the refit goes: the reply may take longer than a
+		// kept-alive stream's first wait, and its 200's headers then carry
+		// nothing learned after them (keepAlive)
+		saidImagesLeftOut(ctx, imagesLeftOutOf(ctx))
 		// fitted is under capNear already, so forwardOnce sends it as it is
 		if res, err = s.forwardOnce(ctx, p, to, path, fitted, in); err != nil {
 			return res, err

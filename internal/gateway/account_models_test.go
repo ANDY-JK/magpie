@@ -108,6 +108,9 @@ func TestAccountModelsNeverChosen(t *testing.T) {
 	if err := provider.SetAccountModels("codex", "spare@example.com", []string{"gpt-5.4-mini"}); err != nil {
 		t.Fatal(err)
 	}
+	var said []string
+	AllDownAlert = func(model string) { said = append(said, model) }
+	t.Cleanup(func() { AllDownAlert = nil })
 	*heads = nil
 	code, body := post()
 	if code != 403 || len(*heads) != 0 || !strings.Contains(body, "gpt-5.5") || !strings.Contains(body, "own list of models") {
@@ -118,6 +121,9 @@ func TestAccountModelsNeverChosen(t *testing.T) {
 	}
 	if json.Unmarshal([]byte(body), &e) != nil || e.Error.Message == "" {
 		t.Fatalf("all barred, not an error the client reads: %s", body)
+	}
+	if len(said) != 1 || said[0] == "" {
+		t.Fatalf("the barred outage said as %v, want it once", said)
 	}
 	for _, u := range []string{"me@example.com", "spare@example.com"} {
 		if err := provider.SetAccountModels("codex", u, nil); err != nil {

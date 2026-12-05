@@ -20,6 +20,7 @@ import (
 	"github.com/yetone/magpie/internal/agent"
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/library"
+	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/profile"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/sessions"
@@ -170,12 +171,37 @@ func Run(ready func()) error {
 	wait := serveGateway(ctx)
 	_, err := tea.NewProgram(m, tea.WithAltScreen()).Run()
 	served := gw.here.Load()
-	stop()
-	wait()
-	if served {
-		fmt.Fprintln(os.Stderr, keepGateway(connected(m.agents)))
+	if note := ending(stop, wait, served, m.agents); note != "" {
+		fmt.Fprintln(os.Stderr, note)
 	}
 	return err
+}
+
+// pluginShutdownWait is how long the terminal's end gives the plugin host
+// to finish its calls once its stdin is closed, before killing it. A
+// renewal under way gets its own 15 seconds (plugin.Shutdown), since a
+// spent refresh token isn't saved otherwise.
+const pluginShutdownWait = 3 * time.Second
+
+// endPluginHost ends the plugin host this terminal started, as it quits: a
+// var so tests can see the end do it.
+var endPluginHost = func() {
+	ctx, cancel := context.WithTimeout(context.Background(), pluginShutdownWait)
+	defer cancel()
+	plugin.Shutdown(ctx)
+}
+
+// ending is the terminal's exit once the screen is back: the gateway it
+// served stops and its requests end, then the plugin host they used ends;
+// what becomes of the gateway is said when this terminal served it.
+func ending(stop func(), wait func(), served bool, agents []*agent.Agent) string {
+	stop()
+	wait()
+	endPluginHost()
+	if served {
+		return keepGateway(connected(agents))
+	}
+	return ""
 }
 
 func newModel() model {

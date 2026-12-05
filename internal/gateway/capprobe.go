@@ -121,6 +121,9 @@ type capProbeRecord struct {
 	Next     time.Time     `json:"next,omitzero"`
 	Streak   int           `json:"streak,omitempty"`
 	Interval time.Duration `json:"interval,omitzero"`
+	// Identity is what the model said it is, asked the same run as the
+	// capability letters (a self-report, kept beside them)
+	Identity string `json:"identity,omitempty"`
 }
 
 // savedCapProbes is caps.json's shape: the records, and the day's probe
@@ -484,12 +487,12 @@ func init() {
 	WhileServing = append(WhileServing, keepProbingCaps)
 }
 
-// capProbeOne asks one model what it can do, as a Test capabilities run
-// does (TestModelsWith), and keeps what settles. A probe that fails is no
-// route's and no health score's: the provider's test path notes neither.
-// A model no longer there to ask — its provider gone, or turned off —
-// gives the slot it took back (capProbeDropped): a slot never given back
-// would stop the loop's turns for good once two had piled up.
+// capProbeOne asks one model what it can do and what it says it is, as the
+// editor's TestModelsAll does, and keeps what settles. A probe that fails
+// is no route's and no health score's: the provider's test path notes
+// neither. A model no longer there to ask — its provider gone, or turned
+// off — gives the slot it took back (capProbeDropped): a slot never given
+// back would stop the loop's turns for good once two had piled up.
 func capProbeOne(ctx context.Context, k capProbeKey) {
 	p, err := provider.Find(k.id)
 	switch {
@@ -507,7 +510,7 @@ func capProbeOne(ctx context.Context, k capProbeKey) {
 		return
 	}
 	c, done := context.WithTimeout(ctx, capProbeWait)
-	rs := p.TestModelsWith(c, []string{k.model}, true)
+	rs := p.TestModelsAll(c, []string{k.model})
 	done()
 	r := rs[0]
 	ok, said := false, ""
@@ -522,6 +525,9 @@ func capProbeOne(ctx context.Context, k capProbeKey) {
 		said = "it answered, and settled no letter"
 	default:
 		caps := capCapsOf(r.Caps)
+		// the self-report goes with the letters, so the Doctor reads what
+		// the model says after a restart too (review relay-5)
+		caps.Identity = r.Identity
 		err = provider.SetCaps(k.id, map[string]provider.ModelCaps{k.model: caps})
 		if err == nil {
 			ok, said = true, capSaid(caps)
@@ -529,7 +535,7 @@ func capProbeOne(ctx context.Context, k capProbeKey) {
 			said = err.Error()
 		}
 	}
-	capProbesDone(k, ok, said)
+	capProbesDone(k, ok, said, r.Identity)
 }
 
 // capCapsOf is what a probe's answer settled, as the provider keeps it:
@@ -543,12 +549,16 @@ func capCapsOf(said map[string]string) provider.ModelCaps {
 // or the words it failed with — and when the next may go. One line in the
 // log, the record kept, the offer let go of, the loop woken for the next
 // turn.
-func capProbesDone(k capProbeKey, ok bool, said string) {
+func capProbesDone(k capProbeKey, ok bool, said string, identity ...string) {
+	id := ""
+	if len(identity) > 0 {
+		id = identity[0]
+	}
 	now := time.Now()
 	capProbes.Lock()
 	was := capProbes.recs[k]
 	capProbes.Unlock()
-	r := capProbeRecord{At: now, OK: ok, Said: said}
+	r := capProbeRecord{At: now, OK: ok, Said: said, Identity: id}
 	if ok {
 		// a model that keeps its letters is asked less and less often: a
 		// day, then three, then a week, then a fortnight (capProbeLadder)
@@ -633,6 +643,12 @@ type CapProbeAt struct {
 	Said     string        `json:"said,omitempty"`
 	Streak   int           `json:"streak,omitempty"`
 	Interval time.Duration `json:"interval,omitzero"`
+	// Identity is what the model said it is (a self-report, for the
+	// Doctor), and IdentityMatch provider.CompareIdentity's verdict on it:
+	// "same", "different" or "unknown". The verdict is Go's so the window
+	// reads one comparison, not one of its own (review relay-5).
+	Identity      string `json:"identity,omitempty"`
+	IdentityMatch string `json:"identityMatch,omitempty"`
 }
 
 // CapProbeOf is the state above for id.
@@ -652,7 +668,11 @@ func CapProbeOf(id string) CapProbeState {
 		if out.Models == nil {
 			out.Models = map[string]CapProbeAt{}
 		}
-		out.Models[k.model] = CapProbeAt{At: r.At, OK: r.OK, Said: r.Said, Streak: r.Streak, Interval: r.Interval}
+		at := CapProbeAt{At: r.At, OK: r.OK, Said: r.Said, Streak: r.Streak, Interval: r.Interval, Identity: r.Identity}
+		if r.Identity != "" {
+			at.IdentityMatch = provider.CompareIdentity(k.model, r.Identity)
+		}
+		out.Models[k.model] = at
 	}
 	return out
 }

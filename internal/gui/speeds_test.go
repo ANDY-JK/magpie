@@ -53,3 +53,40 @@ func TestModelSpeedsByRef(t *testing.T) {
 		}
 	}
 }
+
+// /api/model-stats is every model's real calls in the period named,
+// failures counted, and speed on the streamed ones: the Doctor's "how real
+// is it" numbers. A non-streamed model still counts its calls; nothing before
+// the period does.
+func TestModelStatsByRef(t *testing.T) {
+	sandboxHome(t)
+	now := time.Now()
+	for _, r := range []usage.Record{
+		{Time: now.Add(-time.Hour), Provider: "mix", Model: "m", Output: 100, Millis: 1200, TTFT: 300, Status: 200},
+		{Time: now.Add(-time.Hour), Provider: "mix", Model: "m", Status: 500},
+		{Time: now.Add(-time.Hour), Provider: "plain", Model: "m", Output: 100, Millis: 4000, Status: 200},
+		{Time: now.AddDate(0, 0, -8), Provider: "old", Model: "m", Output: 100, Millis: 1000, TTFT: 100, Status: 200},
+	} {
+		usage.Append(r)
+	}
+	mux := http.NewServeMux()
+	modelStatsAPI(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest("GET", "/api/model-stats?period=7d", nil))
+	if w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var got map[string]modelStatJSON
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if s := got["mix/m"]; s.Calls != 2 || s.Errors != 1 || s.TTFT != 300 || s.TPS <= 0 || s.Timed != 1 {
+		t.Errorf("mix/m = %+v; want 2 calls, 1 error, 300ms first token of 1 timed", s)
+	}
+	if s := got["plain/m"]; s.Calls != 1 || s.Errors != 0 || s.TTFT != 0 {
+		t.Errorf("plain/m = %+v; want 1 call, no errors, no first token", s)
+	}
+	if _, ok := got["old/m"]; ok {
+		t.Errorf("old/m is before the week; want nothing")
+	}
+}

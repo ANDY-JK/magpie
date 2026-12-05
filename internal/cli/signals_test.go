@@ -147,6 +147,25 @@ func TestTUIKeepsSignalsWhileLoading(t *testing.T) {
 	}
 }
 
+// a signal ends the plugin host this process started, as it ends the
+// probes and saves the session index: `magpie serve` and `magpie web` have
+// no exit of their own on Ctrl+C or SIGTERM
+func TestSignalEndsThePluginHost(t *testing.T) {
+	died := deaths(t, syscall.SIGTERM)
+	old := pluginShutdown
+	t.Cleanup(func() { pluginShutdown = old })
+	ended := make(chan struct{}, 1)
+	pluginShutdown = func(context.Context) { ended <- struct{}{} }
+	endProbesOnSignal()
+	send(t, syscall.SIGTERM)
+	diesOf(t, died, syscall.SIGTERM)
+	select {
+	case <-ended:
+	default:
+		t.Fatal("died without ending the plugin host")
+	}
+}
+
 // a signal writes the session index before magpie dies of it: `magpie web`
 // or `serve` ended by a service manager or a terminal's Ctrl+C kept none of
 // a scan's last minute, so the next start read those files again; an index

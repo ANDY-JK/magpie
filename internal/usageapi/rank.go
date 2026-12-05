@@ -9,14 +9,21 @@ package usageapi
 // own; a provider deleted since is named as it was then, and only one still
 // set up can be removed from here.
 //
-// The four parts of a provider's score, each out of 25:
-//   - served: its requests the agent was not answered an error for, full at
-//     100%, none at a quarter of them failing
-//   - stood: how often a request was answered only after a try failed first,
-//     full at none, none at a tenth of them
-//   - fast: its timed replies' speed against the period's fastest provider
-//     with enough replies, full at its speed, none at a tenth of it
-//   - soon: how long they waited for the first token, the same way
+// The five parts of a provider's score, out of 100:
+//   - served (30): its requests the agent was not answered an error for,
+//     full at 100%, none at a quarter of them failing. A failure the
+//     gateway already handled — a plugin's cut, a vendor maintenance
+//     notice — is not the model's doing, and is left out of the rate.
+//   - stood (20): how often a request was answered only after a try failed
+//     first, full at none, none at a tenth of them
+//   - fast (20): its timed replies' speed against the period's fastest
+//     provider with enough replies, full at its speed, none at a tenth of it
+//   - soon (15): how long they waited for the first token, the same way
+//   - fresh (15): whether it is still as good as the period says. The last
+//     rankRecentDays days' error rate, when the window holds enough calls,
+//     held against the period's: alike or better scores full, twice as bad
+//     or worse scores none. A model that turned bad this week does not
+//     ride a good month to an A.
 //
 // A provider with too few calls to say anything is left out of the ranking
 // (Thin), but one whose every call was a try handed on to another provider
@@ -29,13 +36,18 @@ package usageapi
 // them with rather than claim an account's rest or a vendor's policy.
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"math"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/yetone/magpie/internal/failwords"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/usage"
 )
 
@@ -113,6 +125,44 @@ type RankTag struct {
 	Value float64 `json:"value,omitempty"`
 }
 
+// rankFidelity is what the fidelity setting and the models' kept self-reports
+// say of the ranking: mark is whether a model whose answer names another
+// model is tagged at all (settings.ModelFidelity isn't "off"), avoid whether
+// it is ordered after the faithful (settings.ModelFidelity "avoid", as the
+// gateway's routing orders its seats), and different the models each provider
+// keeps such a verdict for (provider.ModelCaps.IdentityMatch,
+// provider.CompareIdentity).
+type rankFidelity struct {
+	mark      bool
+	avoid     bool
+	different map[string]map[string]bool
+}
+
+// rankFidelityOf reads the setting and each provider's kept self-reports.
+func rankFidelityOf(all []provider.Provider) rankFidelity {
+	st := settings.Shared()
+	f := rankFidelity{mark: st.ModelFidelityKept(), avoid: st.ModelFidelityAvoids()}
+	for _, p := range all {
+		for model, c := range p.Caps {
+			if c.IdentityMatch != "different" {
+				continue
+			}
+			if f.different == nil {
+				f.different = map[string]map[string]bool{}
+			}
+			if f.different[p.ID] == nil {
+				f.different[p.ID] = map[string]bool{}
+			}
+			f.different[p.ID][model] = true
+		}
+	}
+	return f
+}
+
+// named says whether the provider keeps a verdict that the model answers as
+// another model.
+func (f rankFidelity) named(pid, model string) bool { return f.different[pid][model] }
+
 // RankModel is one model's part of its provider's period: its own score,
 // what it served, and what it failed with. A provider's models are ranked on
 // their own, so a provider whose one model is bad can be told from one whose
@@ -132,6 +182,9 @@ type RankModel struct {
 	usage.Totals
 	Causes []RankCause `json:"causes,omitempty"`
 	Parts  []RankPart  `json:"parts,omitempty"`
+	// Tags are what the model's kept self-report says of it: the fidelity's
+	// word when the model answers as another one (rankFidelity)
+	Tags []RankTag `json:"tags,omitempty"`
 }
 
 // RankedModel is one model's standing over every provider that served it in
@@ -161,6 +214,9 @@ type RankedModel struct {
 	Parts []RankPart `json:"parts,omitempty"`
 	Score int        `json:"score"`
 	Grade string     `json:"grade"`
+	// Tags are what its shares' kept self-reports say of it: the fidelity's
+	// word when one answered as another model (rankFidelity)
+	Tags []RankTag `json:"tags,omitempty"`
 }
 
 // RankEntry is one provider's place in the ranking.
@@ -207,6 +263,10 @@ type RankEntry struct {
 type Ranking struct {
 	Period usage.Period `json:"period"`
 	Since  time.Time    `json:"since"`
+	// LogVersion is the log's version the ranking was read at, 0 when the
+	// log has none (a synthetic one, or one not read to its end): the page
+	// asks again only when it changes (P1-8)
+	LogVersion uint64 `json:"logVersion,omitempty"`
 	// Tier is what the period holds a provider to
 	Tier RankTier `json:"tier"`
 	// Drops are the providers whose standing failure puts them in the last
@@ -228,7 +288,10 @@ type Ranking struct {
 
 // Rank is the ranking of a period, read in zone: each provider's score, what
 // it failed with, and its models' own. all is the providers set up now, for
-// their names and which can be removed.
+// their names and which can be removed. The answer is kept until the log, the
+// prices and names its calls are read by, its period or its zone changes: the
+// tab asks every few seconds, and rebuilding the period's rows each time was
+// several passes over the whole log (P1-8).
 func Rank(p usage.Period, all []provider.Provider, zone *time.Location) Ranking {
 	if !p.Known() {
 		p = usage.Month
@@ -237,6 +300,92 @@ func Rank(p usage.Period, all []provider.Provider, zone *time.Location) Ranking 
 		zone = time.Local
 	}
 	now := usage.Clock().In(zone)
+	version, known := usage.LogVersion()
+	if !known || p.IsRange() || p.Last() > 0 {
+		// no version to keep an answer by (a synthetic log, or one not read
+		// to its end); a picked range would pile up a key a day (#1492); a
+		// rolling window's start moves with the clock although the log
+		// hasn't changed (#2075)
+		if !known {
+			version = 0
+		}
+		return rankNow(p, all, zone, now, version)
+	}
+	meta := rankMeta(now, p.Since(now), all)
+	k := rankKey{p: p, zone: zone}
+	ranks.Lock()
+	old, ok := ranks.entries[k]
+	ranks.Unlock()
+	if ok && old.version == version && old.meta == meta {
+		return cloneRanking(old.value)
+	}
+	ranks.Lock()
+	ranks.worked++
+	ranks.Unlock()
+	out := rankNow(p, all, zone, now, version)
+	kept := cloneRanking(out)
+	ranks.Lock()
+	if ranks.entries == nil {
+		ranks.entries = map[rankKey]rankKept{}
+	}
+	// a computation that began before a newer one landed keeps its place
+	if previous, ok := ranks.entries[k]; !ok || previous.version <= version {
+		ranks.entries[k] = rankKept{version: version, meta: meta, value: kept}
+	}
+	ranks.Unlock()
+	return out
+}
+
+// rankKey is a ranking as asked for: a period as read in a zone has days of
+// its own, so readers in two zones don't put each other's out.
+type rankKey struct {
+	p    usage.Period
+	zone *time.Location
+}
+
+// rankKept is a ranking and what it was worked out from: the log's version
+// and the prices and names around it (rankMeta).
+type rankKept struct {
+	version uint64
+	meta    string
+	value   Ranking
+}
+
+// ranks is Rank's cache, held under its own lock: a Ranking does not.
+var ranks struct {
+	sync.Mutex
+	entries map[rankKey]rankKept
+	worked  int // how many rankings were worked out, for the tests
+}
+
+// rankMeta is what a ranking depends on besides this computer's log: the
+// prices and names the ledger reads its calls by (usage.PriceCacheKey), the
+// other computers' days the period counts (usage.SharedVersion), and the
+// providers as the tab shows them — the caller's own list, which names each
+// and says which can be removed. A change to any reads differently.
+func rankMeta(now, since time.Time, all []provider.Provider) string {
+	h := sha256.New()
+	fmt.Fprint(h, usage.PriceCacheKey(now))
+	fmt.Fprint(h, usage.SharedVersion(since))
+	// the fidelity setting and the kept self-reports decide the tags and the
+	// order at "avoid": a change to either reads differently
+	fmt.Fprintf(h, "fidelity:%q;", settings.Shared().ModelFidelity)
+	for _, p := range all {
+		fmt.Fprintf(h, "%q:%q:%q:%t:%t:%t;", p.ID, p.Name, p.Icon, p.Hidden, p.IsPlugin(), p.Account != nil)
+		different := make([]string, 0, len(p.Caps))
+		for model, c := range p.Caps {
+			if c.IdentityMatch == "different" {
+				different = append(different, model)
+			}
+		}
+		slices.Sort(different)
+		fmt.Fprintf(h, "identity:%q;", strings.Join(different, ","))
+	}
+	return fmt.Sprintf("%x", h.Sum(nil))
+}
+
+// rankNow works the ranking out over the log as it stands.
+func rankNow(p usage.Period, all []provider.Provider, zone *time.Location, now time.Time, version uint64) Ranking {
 	f := usage.Filter{Zone: zone, Through: usage.SourceGateway}
 	rows := rankRows(usage.LedgerOfAt(p, f, now).Rows)
 	shares := usage.Breakdown(rows, "provider")
@@ -244,13 +393,24 @@ func Rank(p usage.Period, all []provider.Provider, zone *time.Location) Ranking 
 	fast, soon := rankPace(shares)
 	mfast, msoon := rankPace(modelShares)
 	tier := RankTier{Needs: RankMinCalls, Days: rankDropDays, Calls: rankDropCalls, Errors: rankDropShare, Still: rankRecentDays}
-	out := Ranking{Period: p, Since: p.Since(now), Tier: tier, Providers: []RankEntry{}}
+	out := Ranking{Period: p, Since: p.Since(now), LogVersion: version, Tier: tier, Providers: []RankEntry{}}
 	set := map[string]provider.Provider{}
 	for _, pr := range all {
 		set[pr.ID] = pr
 	}
 	which := providerFaces(all)
 	by := rankDetails(rows, now, p, zone)
+	fidelity := rankFidelityOf(all)
+	// different is each provider the period served a model by that answers
+	// as another one: the provider's tag and, at "avoid", its place read it
+	different := map[string]bool{}
+	if fidelity.mark {
+		for _, s := range modelShares {
+			if pid, model, ok := strings.Cut(s.ID, "/"); ok && fidelity.named(pid, model) {
+				different[pid] = true
+			}
+		}
+	}
 	for _, s := range shares {
 		face := which(s.ID)
 		d := by[s.ID]
@@ -268,21 +428,30 @@ func Rank(p usage.Period, all []provider.Provider, zone *time.Location) Ranking 
 		}
 		e.Days, e.First, e.Last = d.days, d.first, d.last
 		e.RecentCalls, e.RecentErrors = d.recentCalls, d.recentErrors
-		e.Parts = rankParts(s.Totals, fast, soon)
+		told := toldParts{
+			notMyFault:   d.grace,
+			recentCalls:  d.recentCalls,
+			recentErrors: d.recentErrors,
+			recentGrace:  d.recentGrace,
+		}
+		e.Parts = rankParts(s.Totals, fast, soon, told)
 		for _, part := range e.Parts {
 			e.Score += int(math.Round(part.Points))
 		}
 		e.Grade = rankGrade(e.Score)
-		e.Tags = rankTags(s.Totals, e.Causes)
-		e.Models = rankModels(modelShares, s.ID, by, mfast, msoon)
-		e.Drop = rankDrop(e)
+		e.Tags = rankTags(s.Totals, e.Causes, told.notMyFault)
+		if different[s.ID] {
+			e.Tags = append(e.Tags, RankTag{Key: "identity", Tone: "warn"})
+		}
+		e.Models = rankModels(modelShares, s.ID, by, mfast, msoon, fidelity)
+		e.Drop = rankDrop(e, told.notMyFault, told.recentGrace)
 		out.Providers = append(out.Providers, e)
 		if e.Drop {
 			out.Drops = append(out.Drops, e.ID)
 		}
 	}
-	out.Models = rankModelStandings(modelShares, by)
-	rankSort(out.Providers)
+	out.Models = rankModelStandings(modelShares, by, fidelity)
+	rankSort(out.Providers, different, fidelity.avoid)
 	for i := range out.Providers {
 		out.Providers[i].Rank = i + 1
 	}
@@ -314,6 +483,8 @@ type rankDetail struct {
 	seen         map[string]bool
 	recentCalls  int
 	recentErrors int
+	grace        int // errors that were nobody's fault (notice, cut)
+	recentGrace  int
 	causes       map[string]int
 	accounts     map[string]int
 }
@@ -349,8 +520,8 @@ func rankDetails(rows []usage.Row, now time.Time, p usage.Period, zone *time.Loc
 // note counts one row in a provider's or a model's own detail. A try handed
 // on is a failure of the provider that failed, but not a request of its own:
 // its words tell a cause, its time a day of use, and neither counts as a
-// call. Accounts and recent figures are a provider's, not a model's, so the
-// model's rows stay out of them.
+// call. Accounts are a provider's alone; the recent window is both kinds',
+// freshness (rankParts) being a model's dimension too.
 func (d *rankDetail) note(r usage.Row, recent time.Time, zone *time.Location, whole bool) {
 	if d.first.IsZero() || r.Time.Before(d.first) {
 		d.first = r.Time
@@ -365,9 +536,34 @@ func (d *rankDetail) note(r usage.Row, recent time.Time, zone *time.Location, wh
 	if r.Failed() {
 		if kind := rankCause(r.Status, r.ErrType, r.Error); kind != "" {
 			d.causes[kind]++
+			// a failure the gateway already handled is nobody's fault the
+			// score should hold against the model (rankParts' grace) — but
+			// only a try that counted as a call: a try handed on is no
+			// request of its own, and usage.Totals.count leaves its failure
+			// out of Calls/Errors already; subtracting it again here made a
+			// 50% provider read as steady and saved it from removal
+			if !r.HandedOn && (kind == "notice" || kind == "cut") {
+				d.grace++
+				if !r.Time.Before(recent) {
+					d.recentGrace++
+				}
+			}
 		}
 	}
-	if !whole || r.HandedOn {
+	if r.HandedOn {
+		// its refusal made those requests retry and its words tell a cause
+		// (above), but it is neither a call nor an error of the recent
+		// window: the window is the period's, and the period leaves it out
+		return
+	}
+	if !whole {
+		// a model's detail: the recent window is its too
+		if !r.Time.Before(recent) {
+			d.recentCalls++
+			if r.Failed() {
+				d.recentErrors++
+			}
+		}
 		return
 	}
 	if a := r.Account(); a != "" {
@@ -402,30 +598,86 @@ func rankPace(shares []usage.Share) (fast, soon float64) {
 	return fast, soon
 }
 
-// rankParts scores a period out of 100, in four parts of 25 each, its pace
-// held against the fast and soon given: the period's fastest speed and
-// shortest wait among the group's own kind. A provider's are rankPace over
-// the providers' shares, a model's over the modelAt shares (rankModels), a
-// standing's over the models' merged totals (rankModelStandings) — each
-// kind's fastest scores its pace in full, and a model of the fastest
-// provider is not marked down for matching it, its provider's number being
-// no model's to catch.
-func rankParts(t usage.Totals, fast, soon float64) []RankPart {
-	errRate := float64(t.Errors) / float64(max(1, t.Calls))
+const (
+	servedMost = 30.0
+	stoodMost  = 20.0
+	fastMost   = 20.0
+	soonMost   = 15.0
+	freshMost  = 15.0
+	// RankMinFresh is how many calls the recent window needs before its
+	// error rate says anything; fewer, and freshness keeps out of the way.
+	RankMinFresh = 5
+	// RankFreshTimes is how much worse than the period a recent error rate
+	// must be before it costs the whole freshness part: twice as bad or
+	// worse scores none, the same or better scores full.
+	RankFreshTimes = 2
+)
+
+// rankErrRate is a group's share of calls that failed, the failures the
+// gateway already handled — a plugin's cut, a vendor's maintenance notice —
+// left out with the calls they failed: neither is the model's doing, and a
+// provider the gateway asked again or failed over for them is not one that
+// fails those calls. Served, the failing tag and the removal advice
+// all read it, so none of them marks down what the others spare.
+func rankErrRate(calls, errors, grace int) float64 {
+	return float64(errors-grace) / float64(max(1, calls-grace))
+}
+
+// rankParts scores a period out of 100: served, stood, fast and soon as
+// before, at their new weights, and fresh — whether the last
+// rankRecentDays days still serve as well as the period says. told carries
+// what the log read beyond the totals: the failures that were nobody's
+// fault (a plugin's cut, a vendor's notice), and the recent window's own
+// calls and errors. Both may be zero-valued by a caller without them; the
+// score then reads as it did, at the new weights.
+func rankParts(t usage.Totals, fast, soon float64, told toldParts) []RankPart {
+	// a failure the gateway already retried or failed over — the plugin's
+	// cut, the vendor's maintenance notice — is not this model's quality.
+	// It leaves the rate, with the call: the model served the agent nothing
+	// either time, but marking it down twice (served and stood) for what
+	// the vendor said "come back later" would tell the user to drop a
+	// model that is fine.
+	errRate := rankErrRate(t.Calls, t.Errors, told.notMyFault)
 	served := clamp01(1 - errRate/0.25)
 	tried := float64(t.Retried) / float64(max(1, t.Calls))
 	stood := clamp01(1 - tried/0.1)
 	parts := []RankPart{
-		{Key: "served", Points: math.Round(served * 25), Most: 25},
-		{Key: "stood", Points: math.Round(stood * 25), Most: 25},
+		{Key: "served", Points: math.Round(served * servedMost), Most: servedMost},
+		{Key: "stood", Points: math.Round(stood * stoodMost), Most: stoodMost},
+	}
+	fresh := RankPart{Key: "fresh", Points: freshMost, Most: freshMost}
+	if told.recentCalls >= RankMinFresh {
+		period := errRate
+		recent := rankErrRate(told.recentCalls, told.recentErrors, told.recentGrace)
+		switch {
+		case period <= 0 && recent > 0, recent > period*RankFreshTimes:
+			fresh.Points = 0
+		case recent <= period:
+			// as good as the period, or better: full
+		default:
+			// between: linear from full at the period's rate to none at
+			// twice it
+			fresh.Points = math.Round(clamp01(1-(recent/period-1)/(RankFreshTimes-1)) * freshMost)
+		}
+	} else {
+		// too few recent calls to say: the part folds into served, the one
+		// it most resembles, so a quiet model is not marked down for being
+		// quiet. It is not listed apart — the parts then still sum to 100.
+		servedMostNow := servedMost + freshMost
+		parts[0].Most, parts[0].Points = servedMostNow, math.Round(served*servedMostNow)
+		fresh = RankPart{Key: "fresh"} // folded, not shown
 	}
 	if t.Timed < RankMinTimed {
-		// nothing timed: the two parts that can't be told are folded into
-		// the two that can, so a provider whose replies no session file
-		// times is not marked down for it (#3464's lesson: a vendor that
-		// counts no cache is not one that misses it)
-		parts[0].Most, parts[0].Points = 50, math.Round(served*50)
-		parts[1].Most, parts[1].Points = 50, math.Round(stood*50)
+		// nothing timed: fast and soon fold into the two that could be
+		// told (#3464's lesson: a vendor that counts no cache is not one
+		// that misses it), freshness beside them if it said nothing too
+		usable := servedMost + stoodMost
+		if fresh.Most > fresh.Points {
+			usable += fresh.Most - fresh.Points
+		}
+		servedShare, stoodShare := servedMost/usable, stoodMost/usable
+		parts[0].Most, parts[0].Points = usable, math.Round(served*usable*servedShare)
+		parts[1].Most, parts[1].Points = usable, math.Round(stood*usable*stoodShare)
 		return parts
 	}
 	fastPart := 0.0
@@ -447,8 +699,9 @@ func rankParts(t usage.Totals, fast, soon float64) []RankPart {
 		}
 	}
 	return append(parts,
-		RankPart{Key: "fast", Points: math.Round(fastPart * 25), Most: 25},
-		RankPart{Key: "soon", Points: math.Round(wait * 25), Most: 25})
+		RankPart{Key: "fast", Points: math.Round(fastPart * fastMost), Most: fastMost},
+		RankPart{Key: "soon", Points: math.Round(wait * soonMost), Most: soonMost},
+		fresh)
 }
 
 // rankGrade is a provider's score as a letter, for a narrow column: A for
@@ -467,10 +720,28 @@ func rankGrade(score int) string {
 	return "E"
 }
 
+// toldParts is what the log read beyond a group's totals, for the score's
+// fairness and freshness: the failures the gateway already handled (not the
+// model's quality), and the recent window's own calls and errors.
+type toldParts struct {
+	// notMyFault is how many of the period's errors were a plugin's cut or
+	// a vendor's notice: the gateway asked again or failed over, and the
+	// model is not marked down for them.
+	notMyFault int
+	// recentCalls and recentErrors are the last rankRecentDays days of the
+	// period, and recentGrace the not-my-fault ones among the errors.
+	recentCalls  int
+	recentErrors int
+	recentGrace  int
+}
+
 // rankTags says what a provider's period is worth a word beside its score.
-func rankTags(t usage.Totals, causes []RankCause) []RankTag {
+// notMyFault is the failures the gateway already handled (a cut, a notice):
+// they leave the rate with the calls they failed, as served leaves them, so
+// a provider the vendor asked to come back later for is not tagged failing.
+func rankTags(t usage.Totals, causes []RankCause, notMyFault int) []RankTag {
 	var tags []RankTag
-	errRate := float64(t.Errors) / float64(max(1, t.Calls))
+	errRate := rankErrRate(t.Calls, t.Errors, notMyFault)
 	if t.Calls >= rankSteadyCalls {
 		switch {
 		case errRate <= 0.01:
@@ -501,14 +772,17 @@ func rankTags(t usage.Totals, causes []RankCause) []RankTag {
 
 // rankDrop is whether a provider has been used for a long time and is still
 // bad: enough days and requests, and over rankDropShare of them failing both
-// over the whole period and in its last rankRecentDays days. A provider that
-// was bad a month ago and has answered since is not named.
-func rankDrop(e RankEntry) bool {
+// over the whole period and in its last rankRecentDays days. The failures
+// the gateway already handled (rankErrRate's grace) are not counted, as the
+// failing tag does not count them: a vendor's notice or a plugin's
+// cut is no reason to advise removing a provider. A provider that was bad a
+// month ago and has answered since is not named.
+func rankDrop(e RankEntry, notMyFault, recentGrace int) bool {
 	if e.Days < rankDropDays || e.Calls < rankDropCalls || e.RecentCalls < rankDropCalls/10 {
 		return false
 	}
-	return float64(e.Errors)/float64(max(1, e.Calls)) >= rankDropShare &&
-		float64(e.RecentErrors)/float64(max(1, e.RecentCalls)) >= rankDropShare
+	return rankErrRate(e.Calls, e.Errors, notMyFault) >= rankDropShare &&
+		rankErrRate(e.RecentCalls, e.RecentErrors, recentGrace) >= rankDropShare
 }
 
 // rankModels ranks one provider's models, the best score first and then the
@@ -516,8 +790,10 @@ func rankDrop(e RankEntry) bool {
 // says nothing, and a provider with one call per model would be a list of
 // ones. Its pace is the model's own: mfast and msoon are rankPace over the
 // modelAt shares, the period's fastest model share's speed and shortest
-// wait, so a model is held against the models and not its provider.
-func rankModels(shares []usage.Share, id string, by map[string]*rankDetail, mfast, msoon float64) []RankModel {
+// wait, so a model is held against the models and not its provider. A model
+// whose kept self-report names another one is tagged, and at the fidelity's
+// "avoid" goes after the models that answered as asked.
+func rankModels(shares []usage.Share, id string, by map[string]*rankDetail, mfast, msoon float64, fidelity rankFidelity) []RankModel {
 	out := []RankModel{}
 	prefix := id + "/"
 	for _, s := range shares {
@@ -529,10 +805,20 @@ func rankModels(shares []usage.Share, id string, by map[string]*rankDetail, mfas
 		if n, ok := provider.ModelName(id, model); ok {
 			m.Name = n
 		}
+		if fidelity.mark && fidelity.named(id, model) {
+			m.Tags = append(m.Tags, RankTag{Key: "identity", Tone: "warn"})
+		}
 		if d := by[s.ID]; d != nil {
 			m.Causes = rankCauses(d.causes)
+			m.Parts = rankParts(s.Totals, mfast, msoon, toldParts{
+				notMyFault:   d.grace,
+				recentCalls:  d.recentCalls,
+				recentErrors: d.recentErrors,
+				recentGrace:  d.recentGrace,
+			})
+		} else {
+			m.Parts = rankParts(s.Totals, mfast, msoon, toldParts{})
 		}
-		m.Parts = rankParts(s.Totals, mfast, msoon)
 		for _, part := range m.Parts {
 			m.Score += int(math.Round(part.Points))
 		}
@@ -540,6 +826,9 @@ func rankModels(shares []usage.Share, id string, by map[string]*rankDetail, mfas
 		out = append(out, m)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		if ct := rankFidelityOrder(fidelity.named(id, out[i].Model), fidelity.named(id, out[j].Model), fidelity.avoid); ct != 0 {
+			return ct < 0
+		}
 		if out[i].Score != out[j].Score {
 			return out[i].Score > out[j].Score
 		}
@@ -562,13 +851,15 @@ func rankModels(shares []usage.Share, id string, by map[string]*rankDetail, mfas
 // merged pace — shares too few to time each alone still time merged, and a
 // model of two providers is held against what the models' totals say, not
 // what one share of another model did.
-func rankModelStandings(shares []usage.Share, by map[string]*rankDetail) []RankedModel {
+func rankModelStandings(shares []usage.Share, by map[string]*rankDetail, fidelity rankFidelity) []RankedModel {
 	type merged struct {
-		shares []usage.Share
-		totals usage.Totals
-		at     []RankModel
-		calls  map[string]int
-		causes map[string]int
+		shares    []usage.Share
+		totals    usage.Totals
+		at        []RankModel
+		calls     map[string]int
+		causes    map[string]int
+		told      toldParts
+		different bool // a share's kept self-report named another model
 	}
 	at := map[string]*merged{}
 	var order []string
@@ -588,11 +879,19 @@ func rankModelStandings(shares []usage.Share, by map[string]*rankDetail) []Ranke
 		if n, ok := provider.ModelName(pid, model); ok {
 			share.Name = n
 		}
+		if fidelity.mark && fidelity.named(pid, model) {
+			share.Tags = append(share.Tags, RankTag{Key: "identity", Tone: "warn"})
+			m.different = true
+		}
 		m.at = append(m.at, share)
 		if d := by[s.ID]; d != nil {
 			for k, n := range d.causes {
 				m.causes[k] += n
 			}
+			m.told.notMyFault += d.grace
+			m.told.recentCalls += d.recentCalls
+			m.told.recentErrors += d.recentErrors
+			m.told.recentGrace += d.recentGrace
 		}
 	}
 	// the standings' own pace, as rankPace is the providers': the fastest
@@ -626,7 +925,10 @@ func rankModelStandings(shares []usage.Share, by map[string]*rankDetail) []Ranke
 			e.Name = n
 		}
 		e.Causes = rankCauses(m.causes)
-		e.Parts = rankParts(t, mfast, msoon)
+		if m.different {
+			e.Tags = append(e.Tags, RankTag{Key: "identity", Tone: "warn"})
+		}
+		e.Parts = rankParts(t, mfast, msoon, m.told)
 		for _, part := range e.Parts {
 			e.Score += int(math.Round(part.Points))
 		}
@@ -634,6 +936,9 @@ func rankModelStandings(shares []usage.Share, by map[string]*rankDetail) []Ranke
 		out = append(out, e)
 	}
 	slices.SortStableFunc(out, func(a, b RankedModel) int {
+		if ct := rankFidelityOrder(at[a.Model].different, at[b.Model].different, fidelity.avoid); ct != 0 {
+			return ct
+		}
 		return rankOrder(a.Score, a.Calls, a.Model, b.Score, b.Calls, b.Model)
 	})
 	return out
@@ -688,9 +993,28 @@ func rankOrder(aScore, aCalls int, aName string, bScore, bCalls int, bName strin
 	return strings.Compare(aName, bName)
 }
 
-// rankSort puts the providers in rankOrder's order.
-func rankSort(entries []RankEntry) {
+// rankFidelityOrder is the fidelity's place before rankOrder: at "avoid", a
+// model that names another one goes after the faithful whatever its score,
+// as the gateway's routing takes such a seat after the faithful; otherwise
+// it says nothing.
+func rankFidelityOrder(aDifferent, bDifferent, avoid bool) int {
+	if !avoid || aDifferent == bDifferent {
+		return 0
+	}
+	if aDifferent {
+		return 1
+	}
+	return -1
+}
+
+// rankSort puts the providers in rankOrder's order, the fidelity's "avoid"
+// before it: a provider that served a model answering as another one goes
+// after the faithful.
+func rankSort(entries []RankEntry, different map[string]bool, avoid bool) {
 	slices.SortStableFunc(entries, func(a, b RankEntry) int {
+		if ct := rankFidelityOrder(different[a.ID], different[b.ID], avoid); ct != 0 {
+			return ct
+		}
 		return rankOrder(a.Score, a.Calls, a.Name, b.Score, b.Calls, b.Name)
 	})
 }
@@ -698,7 +1022,10 @@ func rankSort(entries []RankEntry) {
 // rankCauseWords are the words a failure's record is read by: a vendor's own
 // type (the log's ErrType) first, then the words its body said (the log's
 // Error), then magpie's own. Only what the log keeps, so a ranking read years
-// later says what it said when it was read.
+// later says what it said when it was read. A nil Words is a kind whose words
+// are shared with the gateway in internal/failwords — a conversation too long
+// for the model, a plugin's cut, a vendor's maintenance notice — read by
+// rankSharedCause where the table gives it, so the ranking keeps its order.
 var rankCauseWords = []struct {
 	Key   string
 	Words []string
@@ -719,31 +1046,47 @@ var rankCauseWords = []struct {
 	{"restricted", []string{provider.WBRestrictedHint, provider.ZCodeRestrictedHint, "已被限制", "存在异常行为"}},
 	{"verify", []string{"validation_required", "verify your account", "验证"}},
 	{"refused", []string{"content policy", "safety system", "blocked by", "违规"}},
-	{"overflow", []string{"context length", "context_length", "too long", "exceeds the maximum", "token limit", "超出", "过长"}},
+	{"overflow", nil},
 	{"prompt", []string{"prompt_turned_away", "unapproved channel", "system prompt"}},
 	{"loop", []string{"stuck in a loop"}},
-	{"cut", []string{"cut short", "native tool call has no name"}},
+	{"cut", nil},
+	{"notice", nil},
 }
 
 // rankCause says what kind of failure a record is, "" when it is none. The
 // record keeps a vendor's own error type (or numeric code, which is not a
 // word to match) and the words its body said; a word of ErrType wins over a
 // word of the body, so "rate_limit_error: your quota is fine" is a rate
-// limit and not a spent quota.
+// limit and not a spent quota. The words of a too-long request, a plugin's
+// cut and a vendor's maintenance notice are failwords', the same ones the
+// gateway's failure() reads, so the two pages agree on what is nobody's
+// fault (arch-1).
 func rankCause(status int, errType, msg string) string {
 	if status < 400 && msg == "" && errType == "" {
 		return ""
 	}
 	t := strings.ToLower(strings.TrimSpace(errType))
 	m := strings.ToLower(msg)
-	if !rankNumeric(t) {
+	if t != "" && !rankNumeric(t) {
 		for _, c := range rankCauseWords {
-			if t != "" && rankWordIn(t, c.Words) {
+			if c.Words == nil {
+				if rankSharedCause(c.Key, status, t) {
+					return c.Key
+				}
+				continue
+			}
+			if rankWordIn(t, c.Words) {
 				return c.Key
 			}
 		}
 	}
 	for _, c := range rankCauseWords {
+		if c.Words == nil {
+			if rankSharedCause(c.Key, status, msg) {
+				return c.Key
+			}
+			continue
+		}
 		if rankWordIn(m, c.Words) {
 			return c.Key
 		}
@@ -755,6 +1098,28 @@ func rankCause(status int, errType, msg string) string {
 		return "upstream"
 	}
 	return "failed"
+}
+
+// rankSharedCause reads the kinds whose words the gateway shares
+// (internal/failwords), in rankCauseWords' order. A too-long request says so
+// whatever status carried its words: an error a stream carried under its 200
+// is kept in the log as Status 200 with the error's words in Error, and
+// stands for the request error it was, as the gateway's carriedStatus reads
+// it before failure() classifies it. A 5xx is not an overflow by these words
+// alone.
+func rankSharedCause(key string, status int, msg string) bool {
+	switch key {
+	case "overflow":
+		if status < 400 {
+			status = 400
+		}
+		return failwords.Overflow(status, msg)
+	case "cut":
+		return failwords.Cut(msg)
+	case "notice":
+		return failwords.Notice(msg)
+	}
+	return false
 }
 
 // rankNumeric is whether s is a number, as a vendor's error code is.
@@ -803,4 +1168,57 @@ func rankCauses(counts map[string]int) []RankCause {
 // clamp01 is v held between 0 and 1.
 func clamp01(v float64) float64 {
 	return math.Max(0, math.Min(1, v))
+}
+
+// cloneRanking is r with lists of its own: an answer kept by the cache is
+// handed out without its caller and the next reader sharing what one of
+// them writes.
+func cloneRanking(r Ranking) Ranking {
+	r.Drops = slices.Clone(r.Drops)
+	r.Providers = slices.Clone(r.Providers)
+	for i := range r.Providers {
+		e := &r.Providers[i]
+		e.Causes = slices.Clone(e.Causes)
+		e.Parts = slices.Clone(e.Parts)
+		e.Tags = slices.Clone(e.Tags)
+		e.Accounts = slices.Clone(e.Accounts)
+		e.Models = cloneRankModels(e.Models)
+	}
+	r.Models = slices.Clone(r.Models)
+	for i := range r.Models {
+		m := &r.Models[i]
+		m.Providers = slices.Clone(m.Providers)
+		m.Causes = slices.Clone(m.Causes)
+		m.Parts = slices.Clone(m.Parts)
+		m.Tags = slices.Clone(m.Tags)
+		m.At = cloneRankModels(m.At)
+	}
+	r.Thin = cloneNamed(r.Thin)
+	r.Gone = cloneNamed(r.Gone)
+	return r
+}
+
+// cloneRankModels is ms with each model's causes, parts and tags of its own.
+func cloneRankModels(ms []RankModel) []RankModel {
+	out := slices.Clone(ms)
+	for i := range out {
+		out[i].Causes = slices.Clone(out[i].Causes)
+		out[i].Parts = slices.Clone(out[i].Parts)
+		out[i].Tags = slices.Clone(out[i].Tags)
+	}
+	return out
+}
+
+// cloneNamed is ns with each named provider's deleted time and merged ids of
+// its own.
+func cloneNamed(ns []Named) []Named {
+	out := slices.Clone(ns)
+	for i := range out {
+		out[i].Merged = slices.Clone(out[i].Merged)
+		if out[i].Deleted != nil {
+			at := *out[i].Deleted
+			out[i].Deleted = &at
+		}
+	}
+	return out
 }

@@ -1,5 +1,6 @@
 // magpie's plugin host: runs OpenCode (v1) server plugins under Bun and
-// answers magpie over stdin/stdout, one JSON message a line.
+// answers magpie over a loopback RPC channel magpie listens on (one JSON
+// message a line), writing its answers to stdout.
 //
 // magpie → host: {id, method, params}; the host answers {id, result} or
 // {id, error}. A fetch streams its reply first: {id, event: "head", status,
@@ -24,6 +25,12 @@
 // under the provider's id, as OpenCode keeps it, the others under
 // id#<slot>. Everything a request does runs in its account's scope, so the
 // plugin's getAuth, client.auth.set and loader see that account alone.
+//
+// The client is the plugin's own: auth.set/remove may change only the
+// provider the plugin serves, or, inside a request, only that request's
+// account. Another provider's id is refused rather than written, where a
+// plugin naming it (a hardcoded or mistyped id, two plugins sharing one)
+// used to overwrite another subscription's sign-in.
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { createHash, randomUUID } from "node:crypto"
@@ -120,6 +127,20 @@ const sendCancelable = (msg) => queueLine(typeof msg === "string" ? msg : JSON.s
 // joining: base64 has nothing JSON escapes, and stringify scanning every
 // byte of it for something to escape cost more than the base64 itself.
 const chunkLine = (id, data) => '{"id":' + JSON.stringify(id) + ',"event":"chunk","data":"' + data + '"}\n'
+
+// The host says it is alive every tickEvery, one {event: "tick"} with no id.
+// magpie's watchdog (hostStallAfter in host.go) takes no line at all while
+// calls are waiting to mean the event loop is blocked — a plugin's
+// while(true), Bun.sleepSync or long spawnSync, which no timer in this
+// process can break. It starts with init, before the plugins load, so a
+// test's short tick runs while a load or a listing blocks.
+let tickEvery = 10_000
+let tickTimer = null
+function tickAt(ms) {
+  tickEvery = ms
+  if (tickTimer) clearInterval(tickTimer)
+  tickTimer = setInterval(() => send({ event: "tick" }), tickEvery)
+}
 
 // A host cancellation suppresses the answer; a local abort still owes Go
 // its error. The record, rather than the signal, owns pending wire output.
@@ -390,6 +411,60 @@ const globalProxy = {
     .filter(Boolean),
 }
 
+// A plugin's $ is the shell, wrapped as a program started through it is
+// guarded above: a command runs in plugin-work (a folder the plugin gives
+// is kept) and takes the proxy, and what it prints never reaches the
+// host's stdout — one JSON message a line for magpie — where a vendor
+// CLI's answer was read as a bad line and dropped, or a fetch's reply
+// swallowed. Bun 1.4 puts quiet on the promise a command returns, not on
+// the shell, so the template call gets it; a plugin's own cwd(), env() and
+// nothrow() still apply. Its stdin is the host's: the null device, so a
+// command that reads it gets nothing, and magpie's RPC channel is a socket
+// it did not inherit (hostRPC in host.go).
+const quietShell = (p) => (typeof p?.quiet === "function" ? p.quiet() : p)
+function guardedShell(base) {
+  const seen = new WeakMap()
+  const wrap = (s) => {
+    if (s === null || (typeof s !== "function" && typeof s !== "object")) return s
+    if (seen.has(s)) return seen.get(s)
+    const p = new Proxy(s, {
+      apply(target, thisArg, args) { return quietShell(Reflect.apply(target, target, args)) },
+      get(target, key) {
+        const v = Reflect.get(target, key, target)
+        if (typeof v !== "function") return v
+        // Bun Shell's own non-configurable properties (escape, braces,
+        // Shell, ShellPromise, ShellError) must answer as themselves: a
+        // Proxy may not give another value for one, and a plugin calling
+        // $.escape through the wrapper got a TypeError instead. They are
+        // no template call, so nothing is lost by leaving them alone.
+        const d = Reflect.getOwnPropertyDescriptor(target, key)
+        if (d && !d.configurable) return v
+        return (...args) => wrap(v.apply(target, args))
+      },
+    })
+    seen.set(s, p)
+    return p
+  }
+  return wrap(base)
+}
+// The RPC channel is magpie's own, not the host's stdin: magpie listens on a
+// loopback socket and the host connects to it with the token it was started
+// with. A program a plugin starts inherits the host's stdin (the null device,
+// so it reads nothing) but never this connection, and neither the address nor
+// the token stays in the environment: both leave it here, before any plugin
+// loads, and proxied(process.env) hands a command what is left (plugin-1).
+const rpcAddr = process.env.MAGPIE_RPC_ADDR || ""
+const rpcToken = process.env.MAGPIE_RPC_TOKEN || ""
+delete process.env.MAGPIE_RPC_ADDR
+delete process.env.MAGPIE_RPC_TOKEN
+
+const pluginDollar = (() => {
+  const d = workCwd()
+  const base = d ? Bun.$.cwd(d) : Bun.$
+  return guardedShell(base.env(proxied(process.env)))
+})()
+Bun.$ = pluginDollar
+
 function hostOf(input) {
   try {
     const u = new URL(typeof input === "string" || input instanceof URL ? input : input.url)
@@ -503,18 +578,26 @@ async function sent(input, init) {
   if (!p) return bunFetch(input, init)
   return bunFetch(input, { ...init, proxy: p }).catch(async (e) => {
     if (e?.name === "AbortError" || init?.signal?.aborted) throw e
-    const why = await proxyRefuses(p, input)
-    if (why) throw Object.assign(new Error(`proxyconnect tcp: ${why}`), { code: e?.code, cause: e })
+    const refuses = await proxyRefuses(p, input)
+    if (refuses?.status) {
+      // Bun 1.4.5 fails a tunnel the proxy turned away, where 1.4.2 gave
+      // that answer back as the fetch's response: it is the proxy's answer,
+      // so the plugin gets it as the response it was, either way
+      return new Response(refuses.body, { status: refuses.status, headers: { "content-type": "text/plain; charset=utf-8" } })
+    }
+    if (refuses?.error) throw Object.assign(new Error(`proxyconnect tcp: ${refuses.error}`), { code: e?.code, cause: e })
     throw e
   })
 }
 
-// proxyRefuses is why the proxy p won't carry a request to input, "" when
-// it will: Bun says a proxy that is down, or that turns the tunnel away,
-// only as a connection that failed, which a vendor's own failure is too.
-// The tunnel is asked for again, as Go's transport asks for it, so a
-// failure is said in its words ("proxyconnect …") and the gateway takes it
-// for the proxy's, asking the next account rather than resting this one.
+// proxyRefuses is what the proxy p said about a request to input: "" when
+// it would carry it, {error} when it can't be reached, and {status, body}
+// when it answered the tunnel with an HTTP error. Bun says a proxy that is
+// down, or that turns the tunnel away, only as a connection that failed,
+// which a vendor's own failure is too. The tunnel is asked for again, as
+// Go's transport asks for it: a failure is said in Go's words
+// ("proxyconnect …") and the gateway takes it for the proxy's, asking the
+// next account rather than resting this one.
 function proxyRefuses(p, input) {
   let pu, target
   try {
@@ -535,8 +618,8 @@ function proxyRefuses(p, input) {
     }
     const opts = { host, port, servername: net.isIP(host) ? undefined : host }
     const sock = pu.protocol === "https:" ? tls.connect(opts) : net.connect(opts)
-    sock.setTimeout(10_000, () => done(`dial tcp ${host}:${port}: i/o timeout`))
-    sock.on("error", (e) => done(`dial tcp ${host}:${port}: ${e?.message ?? e}`))
+    sock.setTimeout(10_000, () => done({ error: `dial tcp ${host}:${port}: i/o timeout` }))
+    sock.on("error", (e) => done({ error: `dial tcp ${host}:${port}: ${e?.message ?? e}` }))
     sock.once(pu.protocol === "https:" ? "secureConnect" : "connect", () => {
       let req = `CONNECT ${target} HTTP/1.1\r\nHost: ${target}\r\n`
       if (pu.username) {
@@ -554,11 +637,12 @@ function proxyRefuses(p, input) {
       // a bridge to a SOCKS proxy says why after its status
       refused ??= () => {
         const body = end < 0 ? "" : got.slice(end + 4, end + 304).trim()
-        return body ? `${status}: ${body}` : status
+        const code = Number(status.slice(0, 3))
+        return Number.isInteger(code) && code >= 100 ? { status: code, body } : { error: status }
       }
       setTimeout(() => done(refused()), 50)
     })
-    sock.on("end", () => done(refused ? refused() : got ? "" : `${host}:${port} closed the connection`))
+    sock.on("end", () => done(refused ? refused() : got ? "" : { error: `${host}:${port} closed the connection` }))
   })
 }
 
@@ -1028,6 +1112,24 @@ function keyFor(id) {
   return s && s.provider === id ? s.key : id
 }
 
+// authKeyFor is where a plugin's client.auth.set/remove may write id, or an
+// error when it may not: a request may change only the account it runs in,
+// and outside a request a plugin only a provider it serves (signsIn). A
+// plugin that wrote another provider's id used to overwrite or delete that
+// subscription's first account. A plugin's own load function has returned
+// nothing yet, so it has declared no provider and a write there is refused;
+// the hooks it returns declare them.
+function authKeyFor(id, spec, what) {
+  const s = scope.getStore()
+  if (s) {
+    if (id !== s.provider) throw new Error(`${what}: ${id} is not the provider this request is for (${s.provider})`)
+    return s.key
+  }
+  const ids = signsIn(spec)
+  if (!ids.includes(id)) throw new Error(`${what}: ${id} is not a provider ${spec} serves${ids.length ? ` (${ids.join(", ")})` : ""}`)
+  return id
+}
+
 // accountKey is the account a request names, the provider's first when it
 // names none.
 function accountKey(provider, account) {
@@ -1128,7 +1230,7 @@ function stub(name) {
   })
 }
 
-function makeClient() {
+function makeClient(spec) {
   const known = {
     auth: {
       // OpenCode's SDK: auth.set({path: {id}, body})
@@ -1139,7 +1241,7 @@ function makeClient() {
           // OpenCode keeps what the plugin gives it, saving refreshed
           // tokens over the old; nothing is merged. It goes to the
           // account the request is for.
-          const key = keyFor(id)
+          const key = authKeyFor(id, spec, "auth.set")
           const kept = changeAuth((all) => {
             if (JSON.stringify(all[key]) === JSON.stringify(body)) return false
             all[key] = body
@@ -1153,7 +1255,7 @@ function makeClient() {
       },
       remove: async (opts) => {
         const id = opts?.path?.id ?? opts?.id
-        if (typeof id === "string") removeAuth(keyFor(id))
+        if (typeof id === "string") removeAuth(authKeyFor(id, spec, "auth.remove"))
         return { data: true }
       },
     },
@@ -1254,14 +1356,13 @@ function servers(mod) {
 }
 
 async function loadPlugins(list) {
-  const input = {
-    client: makeClient(),
+  const base = {
     project: { id: "magpie", worktree: directory, vcs: undefined, time: { created: Date.now() } },
     directory,
     worktree: directory,
     experimental_workspace: { register() {} },
     serverUrl: new URL("http://127.0.0.1:4096"),
-    $: Bun.$,
+    $: pluginDollar,
     // magpie's own (OpenCode has none): the plugin's options as the user
     // set them in magpie, read when wanted, so a change reaches the
     // plugin without a restart (#2038)
@@ -1278,7 +1379,7 @@ async function loadPlugins(list) {
   }
   const pis = pi ? list.filter((p) => pi.isPi(p.target)) : []
   if (pis.length) {
-    const h = { readAuth: authCopy, changeAuth, keyFor, send, directory }
+    const h = { readAuth: authCopy, changeAuth, keyFor, authKeyFor, send, directory }
     const got = await pi.load(h, pis).catch((e) => pis.map((p) => ({ spec: p.spec, error: String(e?.stack ?? e) })))
     for (const r of got) {
       for (const x of r.hooks ?? []) hooks.push(x)
@@ -1305,6 +1406,9 @@ async function loadPlugins(list) {
     }
     if (fns.length === 0 && !gateway) throw new Error("exports no OpenCode plugin function")
     const got = []
+    // the client is this plugin's own, so its auth.set/remove know which
+    // provider ids it serves even outside a request's scope
+    const input = { ...base, client: makeClient(p.spec) }
     for (const fn of fns) got.push({ spec: p.spec, target: p.target, hooks: (await fn(input, p.options)) ?? {} })
     return { got, gateway }
   }
@@ -2872,6 +2976,9 @@ const handlers = {
     }]))
   },
   async init(p) {
+    // before the plugins load: a test's short tick must run while a load or
+    // a listing blocks, and a stuck one is what magpie's watchdog reads
+    tickAt(p.tickMillis > 0 ? p.tickMillis : tickEvery)
     authPath = p.authPath
     modelsDevPath = p.modelsDevPath ?? ""
     piPath = p.piPath ?? ""
@@ -2964,7 +3071,7 @@ const handlers = {
 }
 
 // Everything waits for init; a request is answered even when magpie has
-// closed stdin behind it, the host leaving once nothing is pending.
+// closed the RPC channel behind it, the host leaving once nothing is pending.
 let ready
 let readyState
 const readyWaiters = new Set()
@@ -3009,7 +3116,19 @@ const done = () => {
 }
 
 const gatewayInflight = new Map() // RPC id -> AbortController
-const rl = readline.createInterface({ input: process.stdin, terminal: false })
+if (!rpcAddr) {
+  process.stderr.write("magpie: the plugin host is started with MAGPIE_RPC_ADDR\n")
+  process.exit(1)
+}
+// The token line first; the requests follow, one JSON message a line.
+const at = rpcAddr.lastIndexOf(":")
+const rpc = net.connect({ host: rpcAddr.slice(0, at), port: Number(rpcAddr.slice(at + 1)) })
+rpc.on("error", (e) => {
+  process.stderr.write("magpie: the plugin host's RPC channel: " + (e?.message ?? e) + "\n")
+  process.exit(1)
+})
+rpc.write(rpcToken + "\n")
+const rl = readline.createInterface({ input: rpc, terminal: false })
 rl.on("line", (line) => {
   if (!line.trim()) return
   let msg

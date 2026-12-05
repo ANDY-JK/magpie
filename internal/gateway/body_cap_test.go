@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yetone/magpie/internal/provider"
 )
@@ -164,6 +165,14 @@ func TestTurnOverByteCapLeavesOutOldImages(t *testing.T) {
 // reply that kept every image says nothing.
 func TestTrimmedImagesAreSaidInTheReply(t *testing.T) {
 	fresh(t)
+	// the count is learned when the first refusal comes, and the reply's
+	// header only goes with headers not yet sent: a held stream kept alive
+	// past keepHeldAfter (a slow machine, a loaded one) has sent its own,
+	// and nothing learned after that can be added to them. The refit here
+	// is a large upload, so no keepalive is let into the timing
+	was := keepHeldAfter
+	keepHeldAfter = time.Hour
+	t.Cleanup(func() { keepHeldAfter = was })
 	up := &capped{proto: provider.Responses, most: commandCodeMost, status: 400, ctype: "application/json", body: commandCodeCap}
 	cappedOn(t, up)
 	s := New()
@@ -288,5 +297,29 @@ func TestCompactionOverByteCapEveryTime(t *testing.T) {
 		if len(calls[i]) >= len(calls[i-1]) {
 			t.Fatalf("ask %d (%d bytes) no smaller than the one before (%d)", i, len(calls[i]), len(calls[i-1]))
 		}
+	}
+}
+
+// The same refusal, but said as the kept-alive stream's own error event:
+// a refit that takes longer than keepHeldAfter has already sent the
+// stream's headers, and the 413 can only go as an event. Its words still
+// say the request was too large, so the compaction goes on as text and
+// then locally, not failing the turn (summaryTooLargeSaid). A slow
+// machine, or a busy one, takes this path (TestCompactionOverByteCapEveryTime).
+func TestCompactionOverByteCapSaidInTheStream(t *testing.T) {
+	wasK, wasW := keepHeldAfter, watchEvery
+	keepHeldAfter, watchEvery = 5*time.Millisecond, time.Millisecond
+	t.Cleanup(func() { keepHeldAfter, watchEvery = wasK, wasW })
+	up := &capped{proto: provider.Responses, most: 0, status: 400, ctype: "application/json", body: commandCodeCap}
+	cappedOn(t, up)
+	code, body := codexPost(t, screenshotSession(true))
+	if code != 200 {
+		t.Fatalf("Codex's compaction failed: %d %.400s", code, body)
+	}
+	if got := compactedText(t, body); !strings.Contains(got, "the latest ask") || strings.Contains(got, "iVBORw0KGgo") {
+		t.Fatalf("local summary: %.300s", got)
+	}
+	if calls := up.calls(); len(calls) > 6 {
+		t.Fatalf("asked %d times", len(calls))
 	}
 }

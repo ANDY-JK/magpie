@@ -33,6 +33,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/yetone/magpie/internal/failwords"
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
@@ -1542,8 +1543,10 @@ var messageCapRefused = regexp.MustCompile(`(?i)messages?.{0,24}(最多|at most|
 // fundingWords say an account's own pot of money is spent: scnet's 433 "The
 // team's funding limit has reached the maximum". Another account of the
 // provider, or another member, may still be paid for; the account rests out
-// of credit, as a spent balance does.
-var fundingWords = regexp.MustCompile(`(?i)funding limit|budget (limit|exceeded|exhausted)|spending (limit|cap) (reached|exceeded)|经费.{0,8}(上限|用完|耗尽)|额度.{0,6}(用完|耗尽|超)`)
+// of credit, as a spent balance does. A plan's budget is not that pot:
+// "Budget exceeded for this key" is a used-up quota (usedUpWords), asked of
+// the next account rather than rested as the key's money.
+var fundingWords = regexp.MustCompile(`(?i)funding limit|spending (limit|cap) (reached|exceeded)|经费.{0,8}(上限|用完|耗尽)|额度.{0,6}(用完|耗尽|超)`)
 
 // vendorSideError is a relay's own "our side failed, try again", with the
 // vendor's name in it: Coarena's sentence under a 200 in a group's reply.
@@ -1997,9 +2000,11 @@ func passing(status int, header http.Header, body []byte, again int) (time.Durat
 
 // passingWhy is passing for a try whose failure reason is already known: a
 // proxy or a network that reaches nobody never got the request to a vendor,
-// so no pause of the vendor's makes it pass.
-func passingWhy(status int, header http.Header, body []byte, again int, why string) (time.Duration, bool) {
-	if why == failProxy || why == failOffline {
+// so no pause of the vendor's makes it pass. Neither does the local plugin
+// host's own failure, by its sentinel or its older words: the host restarts
+// by itself, and asking the same one again only spends the agent's wait.
+func passingWhy(status int, header http.Header, body []byte, again int, why string, errs ...error) (time.Duration, bool) {
+	if why == failProxy || why == failOffline || hostFailedAny(errs...) || hostFailed(body) {
 		return 0, false
 	}
 	return passing(status, header, body, again)
@@ -2008,9 +2013,11 @@ func passingWhy(status int, header http.Header, body []byte, again int, why stri
 // busyWhy is busy for a try whose failure reason is already known: a proxy
 // or an offline failure is no member's moment, and asking it again within
 // the group's patience only keeps the agent waiting on a network that isn't
-// there (F-9, the review).
-func busyWhy(status int, body []byte, why string) bool {
-	if why == failProxy || why == failOffline {
+// there (F-9, the review). The plugin host's own failure is no member's
+// moment either, by its sentinel or its older words: the host restarts by
+// itself, and the patience must not keep asking a host that quit.
+func busyWhy(status int, body []byte, why string, errs ...error) bool {
+	if why == failProxy || why == failOffline || hostFailedAny(errs...) || hostFailed(body) {
 		return false
 	}
 	return busy(status, body)
@@ -2338,7 +2345,8 @@ type holdWriter struct {
 	scanned    int       // how much of held has been read as events
 	failure    int       // the status the stream's error stands for
 	failMsg    string
-	sharedPool bool // an OpenRouter upstream pool rejected this attempt
+	readErr    error // the error the reply's stream ended on, when its read failed
+	sharedPool bool  // an OpenRouter upstream pool rejected this attempt
 
 	// turnedAway: the account is asked with the system prompt Antigravity
 	// answers with a 429 whatever quota it has left — Claude Code's, its
@@ -2362,10 +2370,31 @@ type holdWriter struct {
 	// through as it comes. A refusal isn't a failure of the account, so
 	// nobody rests for it, whatever its timing (#248)
 	refusedAfter bool
+	// cutAfter: a vendor's maintenance notice ended a reply that had
+	// already begun (refusalAfter). What came before it went; the notice
+	// and what follows it don't, and the stream's error ends the turn.
+	cutAfter bool
 	// after is what came of the reply once it began, for a refusal in it
 	// to be read event by event
 	after []byte
-	whole bool // a reply that isn't streamed, held whole until release
+	// afterHeld, afterRaw, afterText, afterPending and afterSince: the text
+	// events of a reply that has begun, held for a vendor maintenance
+	// notice. One may be split across text deltas, or follow the answer
+	// inside the same one, and none of it may reach the agent (noticeAfter):
+	// afterHeld is the bytes of the complete events held, afterRaw the text
+	// as it came, afterText that text with its whitespace runs made one
+	// space, afterPending that they are one notice said whole (an answer
+	// after it lets it through, a stream that ends on it fails as a notice),
+	// and afterSince when the hold began. afterHeld keeps the events
+	// themselves apart from afterBuf, so a write's events are read once:
+	// held again, they would be added to afterRaw twice.
+	afterHeld    []byte
+	afterBuf     []byte // the unfinished tail of a write, waited for its event
+	afterRaw     string
+	afterText    string
+	afterPending bool
+	afterSince   time.Time
+	whole        bool // a reply that isn't streamed, held whole until release
 	// wholeUnsure: held whole under a type that doesn't say a stream, or
 	// none, whether the agent has a stream's headers or not: the reply's
 	// first bytes say whether it streams after all (Write)
@@ -2386,6 +2415,28 @@ type holdWriter struct {
 	// (thinkingShown) while the request could still have asked again, so
 	// an empty reply is asked again in place as often (emptyRetries)
 	thoughtThrough bool
+	// noticePending: the content said so far is one vendor
+	// maintenance/upgrade announcement (noticeSaid). It is held until the
+	// next event says whether the reply goes on: more content lets the whole
+	// held stream through; an end while still only the notice fails it as
+	// failNotice, asked again or of the next member, nobody resting.
+	// A bounded wait lets a normal answer through if the vendor stalls.
+	noticePending bool
+	noticeSince   time.Time
+	noticeSettled bool
+	// noticeWait: content events said nothing yet (an empty delta, a role
+	// chunk), and a notice may still follow. Held only by noticeHold:
+	// silence after one is a reply with nothing in it, not a notice to
+	// wait for (letStalledNotice).
+	noticeWait bool
+	// noticeRaw is the text the content events have said so far, as they
+	// came, and noticeText is that text with its whitespace runs made one
+	// space: a notice may arrive as several different deltas, and their sum
+	// is read, not one event's own words. A later event that says the same
+	// whole again — a Responses output_text.done after its delta — is held
+	// with it rather than let through, and failMsg says the notice.
+	noticeRaw  string
+	noticeText string
 
 	ended bool   // the stream's last event was written: the reply is whole
 	tail  []byte // the end of the last write, for a marker split across two
@@ -2561,6 +2612,11 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 	if h.handedOver {
 		return 0, errHandedOver
 	}
+	if h.cutAfter {
+		// a notice ended the reply; the stream's error is written and
+		// the vendor's rest is let go
+		return len(b), errStreamCut
+	}
 	if h.status == 0 {
 		h.writeHeader(http.StatusOK)
 	}
@@ -2601,18 +2657,38 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 		if h.handedOver {
 			return 0, errHandedOver
 		}
+		if h.cutAfter {
+			return len(b), errStreamCut
+		}
 		return len(b), nil
 	}
 	if h.first.first != 0 || h.passing {
-		h.refusalAfter(b)
+		if keep, cut := h.refusalAfter(b); cut {
+			h.noticeCut(b, keep)
+			return len(b), errStreamCut
+		}
 	}
 	if h.passing {
-		h.sent(b)
-		return h.w.Write(b)
+		// a whole reply, or an error body written through: nothing here is
+		// an event a notice could be split across, so it goes as it came
+		// (payload_too_large_test's unheld refusal). An unheld stream (its
+		// content type says text/event-stream) still needs noticeAfter: a
+		// vendor's notice may follow the answer in its own deltas.
+		if !h.stream && !strings.HasPrefix(h.header.Get("Content-Type"), "text/event-stream") {
+			h.sent(b)
+			return h.w.Write(b)
+		}
+		if err := h.noticeAfter(b); err != nil {
+			return 0, err
+		}
+		return len(b), nil
 	}
 	n, err := h.held.Write(b)
 	if h.stream && h.failure == 0 {
 		h.scan()
+	}
+	if h.cutAfter {
+		return n, errStreamCut
 	}
 	if h.handedOver {
 		return 0, errHandedOver
@@ -2630,6 +2706,7 @@ func (h *holdWriter) Write(b []byte) (int, error) {
 func (h *holdWriter) cutLoop(b []byte, t loopTrip) (int, error) {
 	msg := t.message()
 	if h.passing {
+		h.releaseAfter() // what was held came before this write
 		h.sent(b)
 		h.w.Write(b)
 	} else {
@@ -2683,6 +2760,7 @@ func (h *holdWriter) mayReloop(t loopTrip) bool {
 func (h *holdWriter) letGoLoop(b []byte) (int, error) {
 	if h.passing {
 		b = b[:max(len(b)-len(h.loop.pending), 0)]
+		h.releaseAfter() // what was held came before this write
 		h.sent(b)
 		h.w.Write(b)
 		h.flush()
@@ -2879,6 +2957,386 @@ func (s *Server) thoughtRefused(c candidate) {
 	s.thoughtClean[c.p.ID+"/"+c.model] = 0
 }
 
+// streamText says what a content event wrote as text, as the event said it.
+// It reads every protocol's shape of a text event — Chat's choices,
+// Anthropic's content_block_delta.delta.text, Responses' output_text delta
+// and done, and Gemini's candidates[].content.parts[].text — because the
+// notice comes as a 200 reply on any of them. ok is false when the event
+// carries no text at all: a tool call, a finish marker, an empty delta.
+func streamText(ev []byte) (string, bool) {
+	var data []byte
+	for _, ln := range bytes.Split(ev, []byte("\n")) {
+		if ln = bytes.TrimRight(ln, "\r"); bytes.HasPrefix(ln, []byte("data:")) {
+			data = append(data, bytes.TrimSpace(ln[5:])...)
+		}
+	}
+	if len(data) == 0 || data[0] != '{' {
+		return "", false
+	}
+	var v struct {
+		Type string `json:"type"`
+		// Chat's delta is an object, Anthropic's a typed object, and
+		// Responses' a string: read as either.
+		Delta   json.RawMessage `json:"delta"`
+		Message struct {
+			Content   any   `json:"content"`
+			ToolCalls []any `json:"tool_calls"`
+		} `json:"message"`
+		Choices []struct {
+			Message struct {
+				Content   any   `json:"content"`
+				ToolCalls []any `json:"tool_calls"`
+			} `json:"message"`
+			Delta struct {
+				Content   any   `json:"content"`
+				ToolCalls []any `json:"tool_calls"`
+			} `json:"delta"`
+		} `json:"choices"`
+		// Anthropic's first block can carry the text itself.
+		ContentBlock struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		} `json:"content_block"`
+		// Responses' output_text.done
+		Text *string `json:"text"`
+		// Responses' whole output item
+		Output []streamPart `json:"output"`
+		// Gemini's
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text         string `json:"text"`
+					Thought      bool   `json:"thought"`
+					FunctionCall any    `json:"functionCall"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if json.Unmarshal(data, &v) != nil {
+		return "", false
+	}
+	var text strings.Builder
+	add := func(s string) { text.WriteString(s) }
+	content := func(c any) {
+		switch x := c.(type) {
+		case string:
+			add(x)
+		case []any:
+			for _, it := range x {
+				if m, ok := it.(map[string]any); ok {
+					if s, ok := m["text"].(string); ok {
+						add(s)
+					}
+				}
+			}
+		}
+	}
+	switch {
+	case len(v.Choices) > 0:
+		// Chat Completions
+		c := v.Choices[0]
+		if len(c.Message.ToolCalls) > 0 || len(c.Delta.ToolCalls) > 0 {
+			return "", false
+		}
+		content(c.Message.Content)
+		if text.Len() == 0 {
+			content(c.Delta.Content)
+		}
+	case len(v.Candidates) > 0:
+		// Gemini's generateContent
+		for _, p := range v.Candidates[0].Content.Parts {
+			if p.FunctionCall != nil {
+				return "", false
+			}
+			if !p.Thought {
+				add(p.Text)
+			}
+		}
+	case len(v.Output) > 0:
+		// Responses' whole output
+		for _, p := range v.Output {
+			if p.Type == "function_call" || p.Type == "tool_use" {
+				return "", false
+			}
+			for _, c := range p.Content {
+				add(c.Text)
+			}
+		}
+	case v.ContentBlock.Type == "text":
+		// Anthropic's content_block_start
+		add(v.ContentBlock.Text)
+	case len(v.Delta) > 0:
+		// Anthropic's text_delta, Responses' output_text delta, or a
+		// delta of Chat's own shape said whole
+		var s string
+		if json.Unmarshal(v.Delta, &s) == nil {
+			if strings.HasPrefix(v.Type, "response.output_text.") {
+				add(s)
+			}
+		} else {
+			var d struct {
+				Type      string `json:"type"`
+				Text      string `json:"text"`
+				Content   any    `json:"content"`
+				ToolCalls []any  `json:"tool_calls"`
+			}
+			if json.Unmarshal(v.Delta, &d) == nil {
+				switch {
+				case d.Type == "text_delta":
+					add(d.Text)
+				case len(d.ToolCalls) > 0:
+					return "", false
+				case d.Type == "":
+					content(d.Content)
+				}
+			}
+		}
+	case v.Message.Content != nil || len(v.Message.ToolCalls) > 0:
+		// a message carrying its text whole
+		if len(v.Message.ToolCalls) > 0 {
+			return "", false
+		}
+		content(v.Message.Content)
+	case v.Text != nil:
+		// Responses' output_text.done
+		add(*v.Text)
+	default:
+		return "", false
+	}
+	out := text.String()
+	if strings.TrimSpace(out) == "" {
+		return "", false
+	}
+	return out, true
+}
+
+// streamNoticeText says what a content event wrote as text when the whole of
+// it is one vendor maintenance notice (noticeSaid), and "" when it is not.
+// One event of a notice split across deltas is not one; scan reads their sum
+// instead (noticeSoFar).
+func streamNoticeText(ev []byte) (string, bool) {
+	said, ok := streamText(ev)
+	if !ok {
+		return "", false
+	}
+	out := noticeFields(said)
+	if out == "" || !noticeSaid(out) {
+		return "", false
+	}
+	return out, true
+}
+
+// noticeFields is text as the announcement sentences are read: whitespace
+// runs made one space, the ends trimmed.
+func noticeFields(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// noticeSoFar adds what ev wrote to the text a reply not yet let through
+// has said, and says whether the reply is still only a vendor maintenance
+// notice being said (true: keep holding) or has gone on to something else
+// (false: let the held stream through). The notice may arrive as several
+// different deltas: their sum is read, not one event's own words, and a
+// protocol that repeats the whole text after its deltas (Responses'
+// output_text.done) is not taken for more of it.
+func (h *holdWriter) noticeSoFar(ev []byte) bool {
+	said, ok := streamText(ev)
+	add := ""
+	if ok {
+		add = noticeFields(said)
+	}
+	if !ok || add == "" {
+		// no text: a finish marker or an empty delta says nothing new; a
+		// tool call is a reply. A reply held with no text yet may still
+		// become a notice once more of it comes — a notice often follows
+		// the first chunk's role — but only for noticeHold: a stream that
+		// ends or stalls here must not wait for one that never comes
+		// (#751, TestHangUpAfterTheLastEvent).
+		if !streamContentEmpty(ev) {
+			return false
+		}
+		h.noticeWait = true
+		if h.noticeSince.IsZero() {
+			h.noticeSince = time.Now()
+		}
+		return true
+	}
+	if add == h.noticeText {
+		// the protocol repeated what it has said already
+		return true
+	}
+	h.noticeRaw += said
+	h.noticeText = noticeFields(h.noticeRaw)
+	var keep bool
+	switch {
+	case noticeSaid(h.noticeText):
+		h.noticePending = true
+		h.failMsg = "the vendor said it is updating: " + h.noticeText
+		keep = true
+	case h.noticePending:
+		// a whole notice, and now something else: an answer after it goes
+		// on, and the held notice goes with it
+		keep = false
+	default:
+		keep = noticeCouldBe(h.noticeText)
+	}
+	if keep {
+		if h.noticeSince.IsZero() {
+			h.noticeSince = time.Now()
+		}
+		return true
+	}
+	// the reply went on from what may have been a notice: what was kept is
+	// no notice text for settle to read
+	h.noticeRaw, h.noticeText, h.noticeWait = "", "", false
+	return false
+}
+
+// noticeHeld says a reply not yet let through is held for a vendor's
+// maintenance notice: one said whole (noticePending), or text so far that
+// may still become one.
+func (h *holdWriter) noticeHeld() bool {
+	return h.noticePending || h.noticeRaw != "" && !h.noticeSettled
+}
+
+// noticeWaiting says a reply not yet let through is held for a notice: one
+// said or possibly coming (noticeHeld), or content that said nothing yet,
+// which a notice may still follow (noticeWait).
+func (h *holdWriter) noticeWaiting() bool { return h.noticeHeld() || h.noticeWait }
+
+// letStalledNotice lets a reply held for a notice through once noticeHold
+// has passed with no further event: the vendor stalled mid-notice (or after
+// one), and the agent's answer must not wait for an event that may never
+// come. Mostly scan reads this when the next event arrives (scan's tail);
+// watch calls it while the vendor is silent, as no write runs scan then.
+func (h *holdWriter) letStalledNotice() {
+	if h.passing {
+		// a text event held for a notice's next word that never came: the
+		// agent's answer must not wait for it
+		if !h.afterSince.IsZero() && time.Since(h.afterSince) > noticeHold {
+			h.releaseAfter()
+		}
+		return
+	}
+	if h.noticeSettled || h.noticeSince.IsZero() || !h.noticeWaiting() {
+		return
+	}
+	if time.Since(h.noticeSince) > noticeHold {
+		h.noticeSettled = true
+		h.flow()
+	}
+}
+
+// streamContentEmpty says an event holds no words a reply could carry: a
+// finish marker with usage, an empty delta, [DONE], a framing ping. Used
+// while a vendor notice is held, so the stream can end on that notice
+// alone without the hold letting it through early. Every protocol's shape
+// is read, as streamNoticeText reads it: an event that says anything —
+// text, a call, a block that isn't text — is content.
+func streamContentEmpty(ev []byte) bool {
+	for _, ln := range bytes.Split(ev, []byte("\n")) {
+		ln = bytes.TrimRight(ln, "\r")
+		switch {
+		case bytes.HasPrefix(ln, []byte("event:")), bytes.HasPrefix(ln, []byte("id:")),
+			bytes.HasPrefix(ln, []byte("retry:")), bytes.HasPrefix(ln, []byte(":")):
+			continue // SSE framing, not the reply
+		}
+		ln = bytes.TrimSpace(bytes.TrimPrefix(ln, []byte("data:")))
+		if len(ln) == 0 || bytes.Equal(ln, []byte("[DONE]")) {
+			continue
+		}
+		if ln[0] != '{' {
+			return false
+		}
+		var v struct {
+			// Chat's and Anthropic's deltas are objects, Responses' a
+			// string; read as either.
+			Delta   json.RawMessage `json:"delta"`
+			Text    *string         `json:"text"`
+			Message struct {
+				Content   json.RawMessage `json:"content"`
+				ToolCalls json.RawMessage `json:"tool_calls"`
+			} `json:"message"`
+			Choices []struct {
+				Delta struct {
+					Content   json.RawMessage `json:"content"`
+					ToolCalls json.RawMessage `json:"tool_calls"`
+				} `json:"delta"`
+				Message struct {
+					ToolCalls json.RawMessage `json:"tool_calls"`
+				} `json:"message"`
+			} `json:"choices"`
+			ContentBlock struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content_block"`
+			Item       streamPart `json:"item"`
+			Candidates []struct {
+				Content struct {
+					Parts []struct {
+						Text         string `json:"text"`
+						Thought      bool   `json:"thought"`
+						FunctionCall any    `json:"functionCall"`
+					} `json:"parts"`
+				} `json:"content"`
+			} `json:"candidates"`
+		}
+		if json.Unmarshal(ln, &v) != nil {
+			return false
+		}
+		has := func(r json.RawMessage) bool {
+			s := strings.TrimSpace(string(r))
+			return s != "" && s != `""` && s != "null" && s != "[]" && s != "{}"
+		}
+		if v.Text != nil && *v.Text != "" || has(v.Message.Content) || has(v.Message.ToolCalls) {
+			return false
+		}
+		if len(v.Delta) > 0 && string(v.Delta) != "null" {
+			var s string
+			if json.Unmarshal(v.Delta, &s) == nil {
+				if s != "" {
+					return false // Responses' text, or a call's arguments
+				}
+			} else {
+				var d struct {
+					Type      string          `json:"type"`
+					Text      string          `json:"text"`
+					Content   json.RawMessage `json:"content"`
+					ToolCalls json.RawMessage `json:"tool_calls"`
+				}
+				if json.Unmarshal(v.Delta, &d) == nil {
+					if d.Text != "" || has(d.Content) || has(d.ToolCalls) || d.Type != "" && d.Type != "text_delta" {
+						return false // text, a call, or a block that isn't empty
+					}
+				}
+			}
+		}
+		if v.ContentBlock.Text != "" || v.ContentBlock.Type != "" && v.ContentBlock.Type != "text" {
+			return false
+		}
+		if v.Item.said() {
+			return false
+		}
+		for _, c := range v.Choices {
+			if has(c.Delta.Content) || has(c.Delta.ToolCalls) || has(c.Message.ToolCalls) {
+				return false
+			}
+		}
+		for _, c := range v.Candidates {
+			for _, p := range c.Content.Parts {
+				if p.FunctionCall != nil || p.Text != "" && !p.Thought {
+					return false
+				}
+			}
+		}
+	}
+	return true
+}
+
+// noticeHold is how long a first content that looks like a vendor notice is
+// held for the next event. One second is enough for the rest of a short
+// notice's stream, and short enough not to hold a first token the agent is
+// waiting for into its own timeout.
+const noticeHold = time.Second
+
 // scan reads the held stream's events so far: an error before any content
 // fails it; content, or waiting too long for it, lets it through.
 func (h *holdWriter) scan() {
@@ -2923,7 +3381,39 @@ func (h *holdWriter) scan() {
 			}
 			continue // content, held with the rest (whole)
 		}
+		if !h.passing && h.failure == 0 && h.status < 400 {
+			if h.noticeSoFar(rest[:end]) {
+				// the vendor's content so far is a maintenance notice, or
+				// may still become one once more of it comes: hold it
+				// before anything reaches the agent, and see whether a
+				// reply follows (77625). A finish marker or an empty delta
+				// says nothing new, so the hold goes on until settle()
+				// decides the stream ended on the notice alone.
+				continue
+			}
+			if j, said, ok := noticeIn(rest[end:]); ok {
+				// the same write carried the notice after the answer's
+				// first words: what came before it goes, the notice and
+				// what follows don't, and the turn ends with the error
+				h.failure, h.failMsg = http.StatusBadGateway, "the vendor said it is updating: "+said
+				h.pass()
+				h.noticeCut(h.held.Bytes(), h.scanned+j)
+				return
+			}
+			// the reply went on from what may have been a notice: whatever
+			// was held is a reply after all
+			h.noticeSettled = true
+		}
 		h.flow()
+		return
+	}
+	if h.noticeWaiting() {
+		if time.Since(h.noticeSince) > noticeHold {
+			// no further event in time: don't hold the agent's answer
+			// hostage to a vendor that stalled mid-notice
+			h.noticeSettled = true
+			h.flow()
+		}
 		return
 	}
 	if h.wantWhole {
@@ -3092,18 +3582,23 @@ func (h *holdWriter) sent(b []byte) {
 }
 
 // refusalAfter reads the events of a reply that has begun, for the safety
-// filter's refusal in one of them. The reply goes through as it comes, so
-// the scan that reads a stream held for its first content never sees an
-// event that comes after it, and the filter refusing a turn it had begun
-// is no failure of the account, as one it refuses before any of it is said
-// is not (#248). What is read is kept only as far as the event it is in is
-// whole, as a write may end in the middle of one.
-func (h *holdWriter) refusalAfter(b []byte) {
+// filter's refusal in one of them and a vendor's maintenance notice served
+// after it began. The reply goes through as it comes, so the scan that
+// reads a stream held for its first content never sees an event that comes
+// after it, and the filter refusing a turn it had begun is no failure of
+// the account, as one it refuses before any of it is said is not (#248). A
+// notice in it is the vendor's, not the account's either: what came before
+// the notice goes, and the turn ends with the stream's error (noticeCut).
+// What is read is kept only as far as the event it is in is whole, as a
+// write may end in the middle of one. It returns how much of b may go
+// before the notice, and whether one was found.
+func (h *holdWriter) refusalAfter(b []byte) (keep int, cut bool) {
 	// Every write is read, not only one that looks like a refusal: an
 	// event's name may come in one write and its data in the next (#2400).
 	// Only an unfinished event's bytes are kept.
+	prior := len(h.after)
 	buf := b
-	if len(h.after) > 0 {
+	if prior > 0 {
 		h.after = append(h.after, b...)
 		buf = h.after
 	}
@@ -3119,12 +3614,328 @@ func (h *holdWriter) refusalAfter(b []byte) {
 				h.refusedAfter = true
 			}
 		}
+		if h.passing && mayNotice(ev) {
+			if said, ok := streamNoticeText(ev); ok {
+				// the event begins at prior+len(b)-len(buf)-len(ev) in
+				// the reply's bytes read so far: what of it is in b may
+				// still go, the notice and the rest may not
+				if start := prior + len(b) - len(buf) - len(ev); start > prior {
+					keep = min(start-prior, len(b))
+				}
+				h.failure, h.failMsg = http.StatusBadGateway, "the vendor said it is updating: "+said
+				h.after = nil
+				return keep, true
+			}
+		}
 	}
 	if len(buf) == 0 || len(buf) > holdMost {
 		h.after = nil
-		return
+		return 0, false
 	}
 	h.after = append([]byte(nil), buf...)
+	return 0, false
+}
+
+// mayNotice is whether an event may be a vendor maintenance notice, by the
+// words its shapes carry, before it is read as JSON at all.
+func mayNotice(ev []byte) bool { return failwords.MayNotice(ev) }
+
+// noticeIn says where the first vendor maintenance notice in b begins, and
+// what it said: one write may carry the answer's first words and the notice
+// together, and the notice must not go with them.
+func noticeIn(b []byte) (start int, said string, ok bool) {
+	for off := 0; ; {
+		end := eventEnd(b[off:])
+		if end < 0 {
+			return 0, "", false
+		}
+		if mayNotice(b[off : off+end]) {
+			if s, yes := streamNoticeText(b[off : off+end]); yes {
+				return off, s, true
+			}
+		}
+		off += end
+	}
+}
+
+// noticeCut ends a reply that went on to a vendor maintenance notice: what
+// came before the notice goes to the agent as it came, then the stream's
+// error, and the vendor's request is let go. The notice and what follows
+// it are never written.
+func (h *holdWriter) noticeCut(b []byte, keep int) {
+	if h.cutAfter {
+		return
+	}
+	h.dropAfter() // a fragment held for a notice is no answer either
+	h.cutAfter = true
+	if keep > 0 {
+		h.sent(b[:keep])
+		h.w.Write(b[:keep])
+	}
+	if h.atLine {
+		io.WriteString(h.w, "\n")
+	} else {
+		io.WriteString(h.w, "\n\n")
+	}
+	proto, model := provider.Chat, ""
+	if h.alive != nil {
+		proto, model = h.alive.proto, h.alive.model
+	}
+	who := cmp.Or(h.header.Get(providerHeader), "the provider")
+	streamError(h.w, proto, model, h.failure, who+" "+h.failMsg)
+	h.flush()
+	if h.stop != nil {
+		h.stop()
+	}
+}
+
+// noticeAfter reads the events of a reply that has begun (b, and what an
+// earlier write left unread) for a vendor maintenance notice. One may be
+// split across text deltas, or follow the answer inside the same delta, so
+// a text event that may be part of one is held until the next says whether
+// it was the answer or the notice: what is plainly an answer goes as it
+// came, a notice said whole waits for the next event, and one nothing
+// follows fails the try as a notice when it ends (settle, noticeCut). What
+// b holds is taken: Write sends nothing more of it.
+func (h *holdWriter) noticeAfter(b []byte) error {
+	buf := append(h.afterBuf, b...)
+	h.afterBuf = nil
+	var out []byte
+	for {
+		end := eventEnd(buf)
+		if end < 0 {
+			break
+		}
+		ev := buf[:end]
+		buf = buf[end:]
+		h.afterEvent(ev, &out)
+	}
+	// a comment is no event and no notice: it goes now, or a client whose
+	// idle timeout counts comments (Chat's, TestTranslatedStreamKeepsClientAlive)
+	// is never kept alive while the provider is. Only what may still become
+	// an event waits for the next write.
+	for len(buf) > 0 && buf[0] == ':' {
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			break // an unfinished comment waits for its line end
+		}
+		out = append(out, buf[:i+1]...)
+		buf = buf[i+1:]
+	}
+	// a write that ended inside an event waits for the rest of it: the
+	// events held for a notice are in afterHeld, read once, and come out
+	// before this tail when the reply goes on
+	if len(buf) > 0 {
+		h.afterBuf = append(h.afterBuf, buf...)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	h.sent(out)
+	_, err := h.w.Write(out)
+	return err
+}
+
+// afterEvent reads one event of a reply that has begun, for a notice: what
+// may go is added to out, and a text event that may be part of one is held
+// in afterHeld, as is a notice said whole until the next event says whether
+// a reply follows it.
+func (h *holdWriter) afterEvent(ev []byte, out *[]byte) {
+	said, ok := streamText(ev)
+	add := ""
+	if ok {
+		add = noticeFields(said)
+	}
+	if !ok || add == "" {
+		if h.afterRaw != "" && streamContentEmpty(ev) {
+			// a finish marker or an empty delta says nothing new: held with
+			// the text it may be part of, as a held stream's is (noticeSoFar)
+			h.afterHeld = append(h.afterHeld, ev...)
+			return
+		}
+		// a frame, a call or a block: the reply is an answer, and what was
+		// held (a notice among it) goes before it
+		h.takeAfter(out)
+		*out = append(*out, ev...)
+		return
+	}
+	if h.afterRaw != "" {
+		if add == h.afterText {
+			// the protocol repeated what it has said already (Responses'
+			// output_text.done): held with it
+			h.afterHeld = append(h.afterHeld, ev...)
+			return
+		}
+		h.afterRaw += said
+		h.afterText = noticeFields(h.afterRaw)
+		switch {
+		case noticeSaid(h.afterText):
+			h.pendingNotice(h.afterText)
+			h.afterHeld = append(h.afterHeld, ev...)
+			return
+		case h.afterPending:
+			// a whole notice, and now something else: an answer after it
+			// goes on, and the held notice goes with it (noticeSoFar)
+		case noticeCouldBe(h.afterText):
+			h.afterHeld = append(h.afterHeld, ev...)
+			if h.afterSince.IsZero() {
+				h.afterSince = time.Now()
+			}
+			return
+		}
+		// it went on from what may have been a notice to a reply: the held
+		// events were an answer after all
+		h.takeAfter(out)
+		*out = append(*out, ev...)
+		return
+	}
+	if noticeSaid(add) {
+		h.pendingNotice(add)
+		h.holdAfter(ev, said)
+		return
+	}
+	if noticeCouldBe(add) {
+		h.holdAfter(ev, said)
+		return
+	}
+	if mayNotice(ev) {
+		// the notice may begin inside this delta, after the answer's words:
+		// its tail is read, and the whole event is held, for an event goes
+		// to the agent as it came or not at all
+		if tail, whole, may := noticeTail(add); whole {
+			h.pendingNotice(tail)
+			h.holdAfter(ev, tail)
+			return
+		} else if may {
+			h.holdAfter(ev, tail)
+			return
+		}
+	}
+	*out = append(*out, ev...)
+}
+
+// pendingNotice says the text held for a notice is one said whole: a reply
+// that follows it lets it through, and a stream that ends on it fails as a
+// notice (settle). It is the held path's noticePending (noticeSoFar).
+func (h *holdWriter) pendingNotice(text string) {
+	h.afterPending = true
+	h.failure, h.failMsg = http.StatusBadGateway, "the vendor said it is updating: "+text
+}
+
+// holdAfter holds ev, whose text said may be the first words of a vendor
+// maintenance notice, until the next event says whether it is one.
+func (h *holdWriter) holdAfter(ev []byte, said string) {
+	h.afterRaw += said
+	h.afterText = noticeFields(h.afterRaw)
+	h.afterHeld = append(h.afterHeld, ev...)
+	if h.afterSince.IsZero() {
+		h.afterSince = time.Now()
+	}
+}
+
+// afterTailNotice says the unfinished last event (afterBuf), added to the
+// text held before it, is one vendor maintenance notice said whole. A
+// stream's last event needn't end in the blank line that ends an event, so
+// noticeAfter leaves it unread; the stream's end is the last chance to keep
+// a notice from going to the agent as the answer's tail (settle).
+func (h *holdWriter) afterTailNotice() (string, bool) {
+	if len(h.afterBuf) == 0 {
+		return "", false
+	}
+	said, ok := streamText(h.afterBuf)
+	if !ok {
+		return "", false
+	}
+	whole := noticeFields(h.afterRaw + said)
+	if !noticeSaid(whole) {
+		return "", false
+	}
+	return whole, true
+}
+
+// heldTailNotice says the unfinished last event of a reply not yet let
+// through — the bytes after what scan has read — added to the text held
+// before it, is one vendor maintenance notice said whole. A stream's last
+// event needn't end in the blank line that ends an event, so scan never
+// read it; the stream's end is the last chance to keep a notice from going
+// to the agent as the answer's tail (settle). afterTailNotice's counterpart
+// on the held path.
+func (h *holdWriter) heldTailNotice() (string, bool) {
+	if h.scanned >= h.held.Len() {
+		return "", false
+	}
+	said, ok := streamText(h.held.Bytes()[h.scanned:])
+	if !ok {
+		return "", false
+	}
+	whole := noticeFields(h.noticeRaw + said)
+	if !noticeSaid(whole) {
+		return "", false
+	}
+	return whole, true
+}
+
+// takeAfter adds the events held for a notice to out: they were the answer
+// after all, and go before what came after them. An unfinished tail (afterBuf)
+// goes last, as it came: a stream's last event needn't end in a blank line,
+// and its bytes are still the answer's — unless they are a notice said whole,
+// which settle does not let out (afterTailNotice). The tentative 502
+// pendingNotice set is cleared with them: the reply went on, so the try
+// answered and its Route and Usage are the 200's, not a notice's failure.
+func (h *holdWriter) takeAfter(out *[]byte) {
+	if len(h.afterHeld) > 0 {
+		*out = append(*out, h.afterHeld...)
+	}
+	if len(h.afterBuf) > 0 {
+		*out = append(*out, h.afterBuf...)
+	}
+	if h.afterPending {
+		h.failure, h.failMsg = 0, ""
+	}
+	h.dropAfter()
+}
+
+// dropAfter forgets the events held for a notice.
+func (h *holdWriter) dropAfter() {
+	h.afterHeld, h.afterBuf, h.afterRaw, h.afterText, h.afterPending, h.afterSince = nil, nil, "", "", false, time.Time{}
+}
+
+// releaseAfter sends the events held for a notice once the vendor has said
+// nothing more for noticeHold, or as the try ends: the agent's answer must
+// not wait for an event that may never come. An unfinished last event goes
+// with them when they are let through: the stream is over, so no write will
+// complete it, and dropping it would change the vendor's reply.
+func (h *holdWriter) releaseAfter() {
+	if h.cutAfter || h.handedOver {
+		h.dropAfter()
+		return
+	}
+	var out []byte
+	h.takeAfter(&out)
+	h.out(out)
+}
+
+// noticeTail is the last part of text that may be, or is, one vendor
+// maintenance notice after the answer's own words in the same delta: tail
+// is that part, whole whether it is one already, and may whether more of it
+// may still make one. Only the last noticeMost runes can hold one.
+func noticeTail(text string) (tail string, whole, may bool) {
+	r := []rune(text)
+	start := max(len(r)-noticeMost, 0)
+	first := -1
+	for i := start; i < len(r); i++ {
+		s := string(r[i:])
+		if noticeSaid(s) {
+			return s, true, true
+		}
+		if first < 0 && noticeCouldBe(s) {
+			first = i
+		}
+	}
+	if first >= 0 {
+		return string(r[first:]), false, true
+	}
+	return "", false, false
 }
 
 // mayRefuse is whether an event may be the safety filter's refusal, by the
@@ -3199,7 +4010,50 @@ func (h *holdWriter) errBody() []byte {
 // settle reads a reply held, once the try is over, for a refusal with
 // nothing said: a reply held whole, or an error status that is one.
 func (h *holdWriter) settle() {
-	if h.passing || h.failure != 0 {
+	if h.passing {
+		if h.afterPending {
+			// the reply ended on the vendor's notice: not an answer, and
+			// not this account's fault (failNotice, as the held path's)
+			h.noticeCut(nil, 0)
+			return
+		}
+		if said, ok := h.afterTailNotice(); ok {
+			// the notice was the last event, and the stream closed before
+			// the blank line that ends it: noticeAfter never read it, and
+			// its bytes are still no answer's tail
+			h.pendingNotice(said)
+			h.noticeCut(nil, 0)
+			return
+		}
+		// a text event held for a notice's continuation that never came
+		h.releaseAfter()
+		return
+	}
+	if h.failure != 0 {
+		return
+	}
+	if !h.noticeSettled {
+		if whole, ok := h.heldTailNotice(); ok {
+			// the stream ended inside its last event, still saying the
+			// notice alone: scan never read it, and its bytes are no
+			// answer's tail (afterTailNotice's held counterpart)
+			h.noticePending = true
+			h.failMsg = "the vendor said it is updating: " + whole
+			h.failure = http.StatusBadGateway
+			return
+		}
+	}
+	if !h.noticeSettled && (h.noticePending || h.noticeRaw != "" && noticeSaid(h.noticeText)) {
+		// the stream ended while its only content was the vendor's
+		// maintenance notice: not an answer, and not this account's
+		// fault — asked again, then the next member, nobody resting.
+		// failMsg says what the notice was, set when it was held; the
+		// notice may have been split across deltas, so the sum is read.
+		h.noticePending = true
+		if h.failMsg == "" {
+			h.failMsg = "the vendor said it is updating: " + h.noticeText
+		}
+		h.failure = http.StatusBadGateway
 		return
 	}
 	if h.status >= 400 {
@@ -3220,6 +4074,13 @@ func (h *holdWriter) settle() {
 		return
 	}
 	if !h.whole {
+		return
+	}
+	if msg, ok := noticeReply(h.held.Bytes()); ok {
+		// the vendor answered with nothing but its maintenance/upgrade
+		// notice: not an answer, and not this account's fault — asked again,
+		// then the next member, nobody resting (noticeSaid, 77625)
+		h.failure, h.failMsg = http.StatusBadGateway, msg
 		return
 	}
 	if msg, ok := refusedReply(h.held.Bytes()); ok {
@@ -3248,6 +4109,26 @@ func (h *holdWriter) settle() {
 		// answer
 		h.failure, h.failMsg = http.StatusBadGateway, didNotStream+": "+provider.APIError(h.held.Bytes(), "unexpected reply")
 	}
+}
+
+// readFailed keeps the error the reply's stream ended on: failureOf reads the
+// local plugin host's sentinel from it (hostFailedErr), so a host that words
+// its failure otherwise is still the host's and nobody rests for it. The
+// words the agent is told stay in call.Error.
+func (h *holdWriter) readFailed(err error) {
+	if err == nil {
+		return
+	}
+	h.mu.Lock()
+	h.readErr = err
+	h.mu.Unlock()
+}
+
+// readError is the error the reply's stream ended on, nil when it ended whole.
+func (h *holdWriter) readError() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.readErr
 }
 
 // failed reports a held error another provider could answer instead.
@@ -3353,9 +4234,45 @@ func (h *holdWriter) release() {
 		}
 		return
 	}
+	if h.failure != 0 && !heldHasError(h.held.Bytes()) {
+		// the held reply is no answer (settle): a vendor's maintenance
+		// notice, or a 200 that was only an error. The agent is told
+		// the failure — the stream's error once its headers went out, a
+		// request error before — never handed the held bytes as the
+		// reply (77625)
+		proto := provider.Chat
+		if h.alive != nil {
+			proto = h.alive.proto
+		}
+		who := cmp.Or(h.header.Get(providerHeader), "the provider")
+		failTo(h.w, h.alive, proto, h.failure, who+" "+h.failMsg)
+		return
+	}
 	h.pass()
-	h.w.Write(h.held.Bytes())
+	// A held stream can end with a plugin's own cut error event, which
+	// reaches the agent by this release rather than the relay's filter
+	// chain (a pinned account has no next member). Say it may be retried
+	// here too, or ZCode ends the turn on the bare words.
+	out := cutHints.write(h.held.Bytes())
+	h.w.Write(out)
 	h.flush()
+}
+
+// heldHasError says a held reply carries an error event of its own — a
+// plugin's cut, a vendor's error — which release passes as the reply's
+// error rather than one magpie has to write for settle's notice or 200
+// that was only an error.
+func heldHasError(b []byte) bool {
+	for {
+		end := eventEnd(b)
+		if end < 0 {
+			return false
+		}
+		if kind, _, _ := streamEvent(b[:end]); kind == eventError || kind == eventRefusalError {
+			return true
+		}
+		b = b[end:]
+	}
 }
 
 // watchEvery is how often watch looks at a try.
@@ -3441,6 +4358,10 @@ func (h *holdWriter) watch() func() {
 				return
 			case <-tick.C:
 				h.mu.Lock()
+				// a notice held for the next event, which the vendor never
+				// sent: let the reply through after noticeHold rather than
+				// hold the agent's answer for as long as the vendor stalls
+				h.letStalledNotice()
 				if first && h.started() {
 					first = false
 				}
@@ -4253,6 +5174,94 @@ func refusedReply(b []byte) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// noticeReply says whether a reply that came whole under a success status is
+// only a vendor maintenance/upgrade notice (noticeSaid), in any protocol's
+// shape: a 200 whose whole assistant text is the one announcement sentence,
+// with no tool call beside it. It is not an answer — 77625's "开始更新版本啦，
+// 所以稍候再来吧！" was handed to an agent as the turn's reply — so the try
+// fails as a notice, asked again, then of the next member, nobody resting. A
+// short ordinary answer that only mentions the words, a long answer, and a
+// reply with a tool call are not notices.
+func noticeReply(body []byte) (string, bool) {
+	b := bytes.TrimSpace(body)
+	if len(b) == 0 || b[0] != '{' {
+		return "", false
+	}
+	var v struct {
+		OutputText string `json:"output_text"`
+		Choices    []struct {
+			Message struct {
+				Content   any   `json:"content"`
+				ToolCalls []any `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+		Content    []streamPart `json:"content"`
+		Output     []streamPart `json:"output"`
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text         string `json:"text"`
+					FunctionCall any    `json:"functionCall"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if json.Unmarshal(b, &v) != nil {
+		return "", false
+	}
+	var text strings.Builder
+	switch {
+	case len(v.Choices) > 0:
+		if len(v.Choices[0].Message.ToolCalls) > 0 {
+			return "", false
+		}
+		switch c := v.Choices[0].Message.Content.(type) {
+		case string:
+			text.WriteString(c)
+		case []any:
+			for _, it := range c {
+				if m, ok := it.(map[string]any); ok {
+					if s, ok := m["text"].(string); ok {
+						text.WriteString(s)
+					}
+				}
+			}
+		}
+	case v.OutputText != "":
+		text.WriteString(v.OutputText)
+	case len(v.Content) > 0:
+		for _, p := range v.Content {
+			if p.Type == "tool_use" {
+				return "", false
+			}
+			text.WriteString(p.Text)
+		}
+	case len(v.Output) > 0:
+		for _, p := range v.Output {
+			if p.Type == "function_call" {
+				return "", false
+			}
+			for _, c := range p.Content {
+				text.WriteString(c.Text)
+			}
+		}
+	case len(v.Candidates) > 0:
+		for _, p := range v.Candidates[0].Content.Parts {
+			if p.FunctionCall != nil {
+				return "", false
+			}
+			text.WriteString(p.Text)
+		}
+	default:
+		return "", false
+	}
+	said := strings.Join(strings.Fields(text.String()), " ")
+	if said == "" || !noticeSaid(said) {
+		return "", false
+	}
+	return "the vendor said it is updating: " + said, true
 }
 
 // errorReply says whether a reply that came whole under a success status

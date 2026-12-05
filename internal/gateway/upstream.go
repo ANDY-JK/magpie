@@ -115,7 +115,7 @@ func upstreamStop(b []byte) string {
 // protocol it was asked in, stop being what upstreamStop read of it: an
 // Anthropic message_stop or error, or a message_delta's stop_reason; a
 // Responses response.completed, response.incomplete, response.failed or
-// error; a Gemini chunk's finishReason (geminiEnds); a Chat
+// error; a Gemini chunk's finishReason (geminiEnds); a Chat [DONE] or
 // finish_reason. Another protocol's end, or Anthropic's events with their
 // type left out, end nothing: the decoder reads nothing of them, and a
 // stream told whole on one became a completed reply that said nothing,
@@ -131,7 +131,7 @@ func replyEnds(proto provider.Protocol, data, stop string) bool {
 	case geminiKin(proto):
 		return stop != "" || geminiEnds([]byte(data))
 	}
-	return stop != ""
+	return stop != "" || strings.TrimSpace(data) == "[DONE]"
 }
 
 // eventType is an event's own "type", "" when it names none.

@@ -314,6 +314,7 @@ func BenchmarkGroupLooksHeld(b *testing.B) {
 	defer release()
 	providerEntries()
 	b.ResetTimer()
+	b.ReportAllocs()
 	for range b.N {
 		for range 4 {
 			if _, _, ok := FindGroup(GroupPrefix + "g4"); !ok {

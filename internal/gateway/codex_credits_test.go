@@ -129,8 +129,14 @@ func TestCodexNoCreditsSpendsAReset(t *testing.T) {
 		t.Fatalf("traced %v", got)
 	}
 	// the account it was spent on is in the trace's order, tried, not
-	// left out
-	r := srv.Trace(t.Context(), 0, 0).Routes[0]
+	// left out. The first request (refused, no auto-reset) leaves a row of
+	// its own too (refusedTurn); the routed turn is the one with an order.
+	var r Route
+	for _, got := range srv.Trace(t.Context(), 0, 0).Routes {
+		if len(got.Order) > 0 {
+			r = got
+		}
+	}
 	if len(r.Order) != 1 || r.Order[0].Who != "me@example.com" || r.Order[0].Capped != 0 || len(r.Left) != 0 {
 		t.Fatalf("order %+v left %+v", r.Order, r.Left)
 	}

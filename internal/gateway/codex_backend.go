@@ -1040,7 +1040,7 @@ func (s *Server) codexUpstreamOn(w http.ResponseWriter, r *http.Request, rest st
 		captureTitle = link != nil && isTitleKind(kind)
 		turn, scan := agentTurnOf(r, kind)
 		tools = scan
-		tr = s.trace.beginFor(r, Route{turn: turn, dirOf: dirOf(provider.Responses, body), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, callerOf(r).agent), imageProvider: imageProvider, TitleLink: link, Time: start, Agent: callerOf(r).agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, body), ParentSession: titleParentSession(r.Header, metadata, kind), Kind: kind, Model: model, Effort: effort, Tier: bodyTier(provider.Responses, body), Provider: "openai", Subagent: subagentPickOf(r),
+		tr = s.trace.beginFor(r, Route{Turn: turn, dirOf: dirOf(provider.Responses, body), tools: tools, imageTurn: drawingTurnID(metadata.Turn), imageCaller: codexTurnKey(r, callerOf(r).agent), imageProvider: imageProvider, TitleLink: link, Time: start, Agent: callerOf(r).agent, Session: sessionOf(r.Header), Conv: convOf(r.Header, body), ParentSession: titleParentSession(r.Header, metadata, kind), Kind: kind, Model: model, Effort: effort, Tier: bodyTier(provider.Responses, body), Provider: "openai", Subagent: subagentPickOf(r),
 			Order: []Weighed{seat}, Tries: []Try{{ID: seat.ID, Model: model, Effort: effort, Start: start}}})
 		if m := noteMasked(r, "chat", maskedHits, sentOf(maskedHits, body), tr.ID, "openai", model); m != nil {
 			s.trace.update(tr, func(t *Route) { t.Masked = m })
@@ -3503,7 +3503,7 @@ func (s *Server) codexCompact(w http.ResponseWriter, r *http.Request, body []byt
 	rec, res, err := ask(body)
 	local := ""
 	if first := rec.status; lacksEndpoint(first) || itemNotFound(rec) || upstreamFailed(rec) || protectionRefused(first, rec.body.Bytes()) ||
-		summaryTooLarge(rec) || err != nil && protectionWords.MatchString(err.Error()) {
+		summaryTooLarge(rec) || summaryTooLargeSaid(err) || err != nil && protectionWords.MatchString(err.Error()) {
 		who, msg := compactFailure(body, rec)
 		if err != nil {
 			msg = "broken off: " + err.Error()
@@ -3720,6 +3720,23 @@ var upstreamFailedWords = regexp.MustCompile(`(?i)upstream request failed`)
 // too.
 func summaryTooLarge(rec *recorder) bool {
 	return rec.status == http.StatusRequestEntityTooLarge || overflowed(rec.status, rec.body.Bytes())
+}
+
+// summaryTooLargeSaid says a summary ask failed as the stream's own error
+// event whose words say the request was too large: a byte-cap refusal
+// carried as response.failed, not as a 413, once the held stream's headers
+// went out while the refit took (keepAlive, body_cap.go). The cap still
+// lets the compaction go on as text, then locally, as the refusal's own
+// status does (summaryTooLarge), instead of failing the turn. A stream's
+// error event carries no status, so only its words may classify it: the
+// 400 is byteCapRefusal's words-alone case, where a 413 would take every
+// failure — broken off, a quota reached — for a byte cap and swallow the
+// turn into a local summary.
+func summaryTooLargeSaid(err error) bool {
+	if err == nil {
+		return false
+	}
+	return byteCapRefusal(http.StatusBadRequest, []byte(err.Error()))
 }
 
 // itemNotFound is a 400 refusing an item of the input by its id, as Azure

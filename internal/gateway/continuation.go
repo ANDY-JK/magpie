@@ -165,15 +165,18 @@ const commandCodeHost = "api.commandcode.ai"
 // sends only once its generation is done, only the finish_reason was lost
 // and it is filled in (chatTail); without it the cut is said as one.
 // Command Code's is the same kind, its killed workers leaving the turn
-// with no closing chunk at all (esp32gallery on #2471). Other Chat APIs
-// may end a whole reply with neither a finish_reason nor [DONE], so only
-// a failed read is a cut there.
-func saysItsEnd(p provider.Provider, proto provider.Protocol, model string) bool {
+// with no closing chunk at all (esp32gallery on #2471). Another Chat API
+// may end a whole reply with neither a finish_reason nor [DONE]. Magpie
+// asked for the usage in the body it built (stream_options.include_usage,
+// buildChat), so a stream that was asked and still stops with none of the
+// three lost its end; askedUsage false — a request relayed as it came —
+// keeps the lenient reading: only a failed read is a cut there.
+func saysItsEnd(p provider.Provider, proto provider.Protocol, model string, askedUsage bool) bool {
 	switch {
 	case proto == provider.Anthropic, proto == provider.Responses, geminiKin(proto):
 		return true
 	case proto == provider.Chat:
-		return geminiCompat(p.Host(), model) || p.Host() == commandCodeHost
+		return askedUsage || geminiCompat(p.Host(), model) || p.Host() == commandCodeHost
 	}
 	return false
 }
@@ -205,7 +208,7 @@ func (t *chatTail) see(data []byte) {
 // Gemini's OpenAI-compatible API counts the usage only on the
 // generation's last chunks, so a last chunk with it says the generation
 // was done and only the chunk with its finish_reason was lost (Linka on
-// Discord). Without it, "": the reply was cut.
+// Discord). Without any usage, "": the reply was cut.
 func (t chatTail) finish() string {
 	switch {
 	case !t.usage:
@@ -214,6 +217,23 @@ func (t chatTail) finish() string {
 		return "tool_calls"
 	}
 	return "stop"
+}
+
+// tailFinish is the finish_reason a Chat stream that ended without one is
+// given, if any: chatTail.finish's, or "tool_calls" when a vendor other
+// than Gemini's OpenAI-compatible API or Command Code ended its stream
+// after the call that is its answer. Those two count the usage
+// themselves, so a stream of theirs without it lost its end; another
+// vendor's may end a whole reply with neither a finish_reason, [DONE] nor
+// usage.
+func tailFinish(p provider.Provider, model string, tail chatTail) string {
+	if fin := tail.finish(); fin != "" {
+		return fin
+	}
+	if tail.calls && !geminiCompat(p.Host(), model) && p.Host() != commandCodeHost {
+		return "tool_calls"
+	}
+	return ""
 }
 
 // finishChunk is the Chat chunk that ends a reply with finish_reason fin.
@@ -687,7 +707,7 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 					serr = nil
 				}
 				if serr == nil && failed == "" && !ended && !relooped &&
-					saysItsEnd(p, actual, model) && r.Context().Err() == nil {
+					saysItsEnd(p, actual, model, request.Stream) && r.Context().Err() == nil {
 					// an Anthropic stream that just stopped — no
 					// stop_reason, no message_stop — or a Responses one
 					// with no response.completed is a reply cut short,
@@ -697,9 +717,12 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 					// whole would say completed it never said. A Gemini
 					// one is told by its finishReason (geminiEnds, #1643)
 					serr = errEndedShort
-					if fin := tail.finish(); actual == provider.Chat && fin != "" {
+					if fin := tailFinish(p, model, tail); actual == provider.Chat && fin != "" {
 						// Gemini's OpenAI-compatible API lost only the
-						// finish_reason after its generation was done
+						// finish_reason after its generation was done; another
+						// vendor's stream ended after the call that is its
+						// answer, with no usage to say the generation was done
+						// either
 						u.add(Usage{Stop: fin})
 						serr = dec(string(finishChunk(fin)), attemptSee)
 					}
@@ -814,6 +837,15 @@ func (s *Server) streamTranslated(w http.ResponseWriter, r *http.Request, p prov
 		select {
 		case <-time.After(retryPause << again):
 		case <-r.Context().Done():
+		}
+	}
+	if serr != nil {
+		// the error the reply's stream ended on, kept for failureOf to read
+		// the local plugin host's sentinel from (hostFailedErr): its words
+		// end the reply below, but a host that words its failure otherwise
+		// is still the host's
+		if hw, ok := w.(*holdWriter); ok {
+			hw.readFailed(serr)
 		}
 	}
 	if serr != nil && failed == "" {

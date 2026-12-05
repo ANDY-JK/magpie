@@ -545,9 +545,33 @@ func BenchmarkHistoryLook(b *testing.B) {
 	f, _ := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	defer f.Close()
 	b.ResetTimer()
+	b.ReportAllocs()
 	for b.Loop() {
 		f.Write(one)
 		History("")
+	}
+}
+
+// BenchmarkFoldTalliesBoth is the Routing view's and the Doctor's combined
+// fold of a busy day's file: 20k routes, each with 40 weighed tries, read
+// once for both folds. Each iteration starts with empty maps so the second
+// pass measures the same work as the first, not a warmed map.
+func BenchmarkFoldTalliesBoth(b *testing.B) {
+	b.Setenv("XDG_CONFIG_HOME", b.TempDir())
+	day, dir := time.Now().Format(dayForm), HistoryDir()
+	path := filepath.Join(dir, day+".jsonl")
+	os.MkdirAll(dir, 0o700)
+	r := Route{ID: 1, Model: "m", Time: time.Now(), Order: make([]Weighed, 40)}
+	for i := range r.Order {
+		r.Order[i] = Weighed{ID: "acct-" + strconv.Itoa(i), Provider: "codex", Name: "Codex", Icon: "/icons/codex.svg", Model: "gpt-5.5"}
+	}
+	one, _ := json.Marshal(r)
+	one = append(one, '\n')
+	os.WriteFile(path, bytes.Repeat(one, 20000), 0o600)
+	b.ResetTimer()
+	b.ReportAllocs()
+	for b.Loop() {
+		foldTalliesBoth(path, 0, map[tallyID]*Tally{}, &Availability{})
 	}
 }
 

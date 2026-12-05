@@ -38,6 +38,13 @@ type Result struct {
 	// it (TestModelsWith): "tools", "vision" and "stream", each "yes" or
 	// "no". A capability the endpoint's answer didn't settle has no key.
 	Caps map[string]string `json:"caps,omitempty"`
+	// Identity is what the model says it is, when a test asked it
+	// (TestIdentity): its own words, a self-report, not proof.
+	Identity string `json:"identity,omitempty"`
+	// IdentityMatch is CompareIdentity's verdict on Identity against Model:
+	// "same", "different" or "unknown" (the last for an answer that names
+	// no model). Empty when identity wasn't asked.
+	IdentityMatch string `json:"identityMatch,omitempty"`
 	// otherAPI: the vendor said the model isn't served on the API asked
 	// (catalog.WrongEndpoint), so another may be asked instead
 	otherAPI bool
@@ -350,10 +357,52 @@ func (p Provider) TestModels(ctx context.Context, models []string) []Result {
 	return p.TestModelsWith(ctx, models, false)
 }
 
+// TestIdentity sends each of models the one question of what it is, on the
+// endpoint it's served on and with a key that sees it: the model's own words
+// in Result.Identity, a self-report rather than proof. Results are in
+// models' order.
+func (p Provider) TestIdentity(ctx context.Context, models []string) []Result {
+	return p.testModelsWith(ctx, models, false, true)
+}
+
+// TestModelsAll is TestModelsWith(caps) and TestIdentity in one run: each
+// model asked whether it answers, what it can do besides, and what it says
+// it is. One click's worth of work.
+func (p Provider) TestModelsAll(ctx context.Context, models []string) []Result {
+	return p.testModelsWith(ctx, models, true, true)
+}
+
 // TestModelsWith is TestModels, with what each answering model can do
 // besides answer when caps is asked: call a tool, read a picture and
 // stream its answer (capsOn). caps false asks nothing more than TestModels.
 func (p Provider) TestModelsWith(ctx context.Context, models []string, caps bool) []Result {
+	return p.testModelsWith(ctx, models, caps, false)
+}
+
+// testEachKey carries how long each model of a batch is given of its own.
+type testEachKey struct{}
+
+// TestEachWithin is ctx with TestModels, TestIdentity and TestModelsAll
+// giving each model d of its own once its turn to be asked comes: each
+// model's own request had that whole time before one request carried every
+// model, and one clock for the batch cut the models still queued when the
+// slow ones used it up ("not asked: context deadline exceeded"). d of 0
+// leaves each model on ctx's own time, as before.
+func TestEachWithin(ctx context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, testEachKey{}, d)
+}
+
+func testEachWithin(ctx context.Context) time.Duration {
+	d, _ := ctx.Value(testEachKey{}).(time.Duration)
+	return d
+}
+
+// testModelsWith runs each model's test, adding what caps settles and what
+// identity says of it.
+func (p Provider) testModelsWith(ctx context.Context, models []string, caps, identity bool) []Result {
 	ctx = withUnreached(p.ownRequests(p.Via(ctx), probelog.KindTest))
 	out := make([]Result, len(models))
 	sem := make(chan struct{}, 4)
@@ -369,14 +418,22 @@ func (p Provider) TestModelsWith(ctx context.Context, models []string, caps bool
 				out[i] = Result{Model: model, Error: "not asked: " + err.Error()}
 				return
 			}
-			out[i] = p.testOne(ctx, model, caps)
+			if d := testEachWithin(ctx); d > 0 {
+				// its own time, from its turn: the batch's model before it
+				// may have used all of a shared one (TestEachWithin)
+				c, cancel := context.WithTimeout(ctx, d)
+				defer cancel()
+				out[i] = p.testOne(c, model, caps, identity)
+				return
+			}
+			out[i] = p.testOne(ctx, model, caps, identity)
 		}()
 	}
 	wg.Wait()
 	return out
 }
 
-func (p Provider) testOne(ctx context.Context, model string, caps bool) Result {
+func (p Provider) testOne(ctx context.Context, model string, caps, identity bool) Result {
 	if pat, off := ModelDisabled(p.ID, model); off {
 		// the user disabled it (#1867): not even a test reaches it
 		return Result{Model: model, Error: fmt.Sprintf("model %s/%s is disabled in magpie (it matches %q in Settings › Models › Disabled models)", p.ID, model, pat)}
@@ -400,8 +457,9 @@ func (p Provider) testOne(ctx context.Context, model string, caps bool) Result {
 	if client != "" {
 		// Test as Codex or Claude Code asks whether the endpoint takes that
 		// client's request; what a model can do besides answer is the plain
-		// endpoint's, and three more requests per model aren't it
+		// endpoint's, and more requests per model aren't it
 		caps = false
+		identity = false
 	}
 	if why := p.TestsAs(client); why != "" {
 		return Result{Protocol: clientProto(client, p.Speaks()), Model: model, Error: why}
@@ -493,11 +551,11 @@ func (p Provider) testOne(ctx context.Context, model string, caps bool) Result {
 				continue
 			}
 			if n := q.testOn(ctx, client, next, model, upstream); n.OK || !n.otherAPI {
-				return q.withCaps(ctx, n, next, upstream, client, caps)
+				return q.withCaps(ctx, n, next, upstream, client, caps, identity)
 			}
 		}
 	}
-	return q.withCaps(ctx, r, proto, upstream, client, caps)
+	return q.withCaps(ctx, r, proto, upstream, client, caps, identity)
 }
 
 // keySeeing is p with the key a test of model on proto goes with: one made
@@ -845,6 +903,16 @@ func probeOnce(ctx context.Context, p Provider, proto Protocol, url string, body
 				}
 				return r
 			}
+			r.OK = true
+			return r
+		}
+		// a whole answer under 200 is only the test's if it is one: a
+		// relay's error envelope, a maintenance notice or a page served
+		// instead was a green check before (review relay-3)
+		said, _ := io.ReadAll(io.LimitReader(res.Body, probeRead))
+		if why := probeEvidence(proto, said); why != "" {
+			r.Error = why
+			return r
 		}
 		r.OK = true
 		return r

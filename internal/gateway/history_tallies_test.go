@@ -123,3 +123,25 @@ func TestDayTalliesSayWhenSignInWasRefused(t *testing.T) {
 		t.Errorf("after an answer: refused at %d, answered at %d", a.AuthAt, a.Last)
 	}
 }
+
+// The fold decodes only the part of a weighing it counts (#perf-2): every
+// field the Routing page reads from the day's tally still survives.
+func TestDayTalliesKeepTheWeighingItCounts(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	now := historyNoon(t)
+	w := Weighed{ID: "acct-1", Provider: "codex", Name: "Codex", Icon: "/icons/codex.svg", Preset: "codex",
+		Who: "Alice@Example.com", Kind: "account", Agent: "codex", Plan: "Plus", Model: "gpt-5.5", Routing: "smart", Rank: 3,
+		Rest: &Rest{Why: failQuota, Status: 429, Until: now.Add(time.Hour), By: "window", Failures: 2, Key: "codex@alice@example.com"}}
+	tr := Try{ID: w.ID, Model: w.Model, Start: now, Done: true, Millis: 100, Status: 429, Fail: failQuota}
+	saveRoute(Route{ID: 1, Time: now, Done: true, Order: []Weighed{w}, Tries: []Try{tr}})
+	a := DayTallies()[`["codex","alice@example.com"]`]
+	if a.ID != w.ID || a.Provider != w.Provider || a.Name != w.Name || a.Icon != w.Icon || a.Preset != w.Preset ||
+		a.Who != w.Who || a.Kind != w.Kind || a.Agent != w.Agent || a.Plan != w.Plan || a.Model != w.Model ||
+		a.Routing != w.Routing || a.Rank != w.Rank {
+		t.Fatalf("the day's tally lost its weighing: %+v", a)
+	}
+	if a.Tried != 1 || a.Fails[failQuota] != 1 || a.Rest == nil || a.Rest.Why != failQuota || a.Rest.Status != 429 ||
+		a.Rest.Key != "codex@alice@example.com" {
+		t.Fatalf("the day's count or rest: %+v", a)
+	}
+}

@@ -265,6 +265,9 @@ magpie.plugin("sessions", (ctx) => {
     if (page.querySelector(".sm-agent-pick.open")) closeProtoMenu();
     page.classList.toggle("loading", !data?.sessions && !failed);
     page.replaceChildren(head(), body());
+    // the head is redrawn each time: put its stuck mark back at once, so a
+    // redraw further down the list keeps the hairline under the strip
+    page.querySelector(".sm-head")?.classList.toggle("stuck", page.scrollTop > 0);
     const wrap = page.querySelector(".sm-switch");
     const tabs = wrap.querySelector(".sm-agents");
     const pick = wrap.querySelector(".sm-agent-pick");
@@ -436,7 +439,7 @@ magpie.plugin("sessions", (ctx) => {
   }
 
   function head() {
-    const h = el("div", "usage-head sm-head");
+    const h = el("div", "usage-head sm-head lib-head");
     const wrap = el("div", "sm-switch");
     const tabs = el("div", "segs regions sm-agents");
     for (const x of data?.agents || []) {
@@ -1557,7 +1560,12 @@ magpie.plugin("sessions", (ctx) => {
   ctx.slots.add("page", {
     key: "sessions",
     title: "Sessions",
-    mount(main) { page = main; },
+    mount(main) {
+      page = main;
+      // scrolled under the strip, draw its hairline (the same .stuck the
+      // Library's head uses); the head is redrawn often, so it is found anew
+      main.addEventListener("scroll", () => main.querySelector(".sm-head")?.classList.toggle("stuck", main.scrollTop > 0), { passive: true });
+    },
     open: () => load(),
     relang: () => load(),
     reveal,

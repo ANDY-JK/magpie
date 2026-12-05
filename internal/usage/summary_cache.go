@@ -128,6 +128,13 @@ func cloneSummary(s Summary) Summary {
 	return s
 }
 
+// PriceCacheKey is what an answer built from the log depends on besides the
+// log itself: the price feeds and the settings and providers behind them,
+// the day it is read for and the zone. A cache of such an answer is kept
+// while it stands and read again when it changes; the summary and the
+// ranking both key on it.
+func PriceCacheKey(now time.Time) string { return usagePriceCacheKey(now) }
+
 // usagePriceCacheKey invalidates priced views when local prices or provider feeds change.
 func usagePriceCacheKey(now time.Time) string {
 	_, offset := now.Zone()

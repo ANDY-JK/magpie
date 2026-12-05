@@ -1,14 +1,16 @@
 /* The Doctor page: one place for health, masking, model checks, ranking and
    exceptions. Cards for the counts, a row for each resting key or account
    and each provider's failures, with Try now and Open. */
-.dr-tabs { margin: 2px 0 10px; }
+/* the page has one strip at the top, the library's own (.lib-head, in
+   library.css): the tabs on the left, the part being read's actions on the
+   right. The strip's padding keeps the tabs off its edges. */
+.dr-bar .dr-tabs { margin: 0; }
+.dr-bar .dr-acts { gap: 8px; margin-left: auto; }
+.dr-act { display: inline-flex; align-items: center; gap: 8px; }
+.dr-act[hidden] { display: none; }
 /* beside the sidebar the page's tabs are the sidebar's (app.js NAV_SUBS), so
    the page's own title only repeats the tab picked above it */
 body.side-nav .dr-head .dr-title b { display: none; }
-/* a narrow window keeps its own strip: it stays at the top as the page goes */
-@media (max-width: 1023.9px) {
-  .dr-tabs { position: sticky; top: 0; z-index: 5; background: var(--bg); padding: 4px 0 8px; margin-top: 0; }
-}
 .dr-part[hidden] { display: none; }
 /* the masking page is borrowed into our tab; it keeps its own scroll (the
    reader, reach() and deep links ask for #view-masking), so give its host a
@@ -36,21 +38,18 @@ body.side-nav .dr-head .dr-title b { display: none; }
 .dr-sec .list { border-radius: 10px; }
 .dr-sec .dr-none { margin: 0; padding: 2px 2px 0; }
 .dr-count { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.dr-rest, .dr-fail { align-items: center; }
-.dr-rest.bad .dr-why { background: var(--red-soft); color: var(--red); }
-.dr-why { flex: none; max-width: 32%; padding: 2px 7px; border-radius: 999px; background: var(--amber-soft); color: var(--amber); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dr-when { flex: none; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.dr-acts { flex: none; display: flex; gap: 6px; margin-left: auto; }
-/* the rest section's Try all, and what each rest asks for */
-.dr-all { flex: none; padding: 0 6px; font-size: 12px; }
-.dr-advice { margin-top: 2px; color: var(--muted); }
-/* an account signed out, paused or a key turned off is not a failure:
-   its word is grey, not the amber of a rest */
-.dr-idle .dr-why { background: var(--card-2); color: var(--muted); }
-/* a retired built-in whose accounts haven't moved: nothing serves them, so
-   it is amber, as a rest is, not grey */
-.dr-unmoved .dr-why { background: var(--amber-soft); color: var(--amber); }
-.dr-fail-period { margin: 0 0 6px; }
+/* a section head's own way out: a text link that does not raise the head */
+.dr-sec-go .dr-open { flex: none; margin-left: 0; height: auto; padding: 0; border: 0; background: none; box-shadow: none; color: var(--muted); font-size: 12px; }
+.dr-sec-go .dr-open:hover { color: var(--fg); background: none; border: 0; }
+/* a row's right-hand number: one number a row, tabular, never wrapping */
+.dr-sec .row .right { font-size: 12px; color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a long reason or name list under the row's name, wrapping, in small type */
+.dr-facts-wrap { margin: 2px 0 0; padding: 0; white-space: normal; }
+.dr-facts-wrap > span { white-space: normal; }
+/* a list's tail line: how many a cap left out, and the way to them */
+.dr-more { display: flex; align-items: center; gap: 8px; margin: 2px 2px 0; color: var(--muted); }
+/* the process the host tab is talking to, from its read */
+.dr-proc-id { margin: -6px 0 10px; color: var(--faint); }
 .dr-model-search { flex: 0 1 220px; min-width: 120px; }
 .dr-cat-miss { margin: 2px 0; color: var(--muted); }
 .dr-none { margin: 4px 0 12px; color: var(--muted); }
@@ -71,35 +70,69 @@ body.side-nav .dr-head .dr-title b { display: none; }
 /* Models and Ranking tabs: cards for each provider's models and the shared
    rank cards. Both reuse app.css's .badge/.rank-*; only the Doctor's own
    boxes and spacing are here, with no new breakpoint. */
-.dr-model-list { display: flex; flex-direction: column; gap: 10px; }
-/* the models' dimensions, named: what the checks settle, how fast it
-   answers, and when it was last asked on its own */
+/* each provider's models its own block, one on top of another, at the same
+   14px between blocks the other four tabs' sections keep */
+.dr-model-list { display: flex; flex-direction: column; gap: 14px; }
 .dr-legend { margin: -4px 0 10px; color: var(--faint); }
+.dr-period { margin-left: 6px; }
 .dr-mtable { border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
-.dr-mrow { display: grid; grid-template-columns: minmax(0, 1fr) 84px 92px 96px minmax(0, 1.15fr); align-items: center; gap: 8px; padding: 7px 12px; }
-.dr-mrow + .dr-mrow { border-top: 1px solid var(--line-2); }
-.dr-mhead { font-size: 11px; color: var(--muted); letter-spacing: .02em; }
+.dr-mblock { border-top: 1px solid var(--line-2); }
+.dr-mhead + .dr-mblock { border-top: 0; }
+.dr-mrow { display: grid;
+  grid-template-columns: 190px 54px 54px 112px 66px 84px 108px minmax(90px, 1fr);
+  align-items: center; gap: 5px 10px; padding: 6px 10px; }
+.dr-mhead { font-size: 11px; color: var(--muted); background: var(--card-2); letter-spacing: .02em; }
+.dr-mhead > span { white-space: normal; }
+.dr-mname { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dr-mtext { min-width: 0; flex: 1 1 auto; }
 .dr-mname .name { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dr-mname .sub { font-size: 11px; color: var(--muted); }
 .dr-mcaps { display: inline-flex; gap: 3px; }
-.dr-mnum, .dr-mcheck { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 720px) {
-  .dr-mrow { grid-template-columns: minmax(0, 1fr) 64px 76px; }
-  .dr-mhead span:nth-child(4), .dr-mhead span:nth-child(5),
-  .dr-mrow > :nth-child(4), .dr-mrow > :nth-child(5) { display: none; }
+.dr-num { font-size: 12px; color: var(--fg-2); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dr-mcheck { color: var(--muted); }
+.dr-hcell { display: inline-flex; align-items: center; gap: 5px; }
+.dr-gr { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 5px; font-size: 11px; font-weight: 700; }
+.dr-gr.A, .dr-gr.B { color: var(--green); background: color-mix(in srgb, var(--green) 15%, transparent); }
+.dr-gr.C { color: color-mix(in srgb, #b7791f 75%, var(--fg)); background: color-mix(in srgb, #b7791f 16%, transparent); }
+.dr-gr.D, .dr-gr.E { color: var(--red, #d64545); background: color-mix(in srgb, var(--red, #d64545) 12%, transparent); }
+.dr-hs { font-size: 12px; color: var(--fg-2); font-variant-numeric: tabular-nums; }
+/* a model whose self-report names another: beside the grade, red, small */
+.dr-mismatch { margin-left: 4px; font-size: 11px; font-weight: 700; color: var(--red, #d64545); cursor: help; }
+.dr-thin { margin-left: 4px; font-size: 11px; font-weight: 700; color: var(--muted); cursor: help; }
+.dr-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 0 10px 7px 10px; font-size: 11px; line-height: 1.5; color: var(--muted); }
+.dr-facts > span { white-space: nowrap; }
+.dr-facts.dr-facts-wrap > span { white-space: normal; }
+.dr-fk { color: var(--faint); }
+/* the model page's empty lines sit as the other four tabs' do */
+.dr-model-list ~ .dr-none { margin: 0; padding: 2px 2px 0; }
+.dr-mrow[data-dr-model]:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.dr-mtable-off { margin-top: 6px; }
+.dr-mtable-off .dr-mrow, .dr-mtable-off .dr-facts { opacity: .78; }
+.dr-mtable-off .dr-mname .name { color: var(--muted); font-weight: 400; }
+.dr-tick { flex: none; font-size: 12px; color: var(--green); }
+.dr-mrow.dr-err .dr-tick { color: var(--red, #d64545); }
+.dr-drop { border: 0; background: var(--pill); color: var(--fg-2); font: inherit; font-size: 11.5px; padding: 3px 9px; border-radius: 7px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.dr-drop:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.dr-drop[hidden] { display: none; }
+.dr-drop .cv { font-size: 10px; color: var(--muted); transition: transform .16s var(--ease); }
+.dr-drop.open .cv { transform: rotate(180deg); }
+/* narrow: name, caps, health, context/output, calls, last check */
+@media (max-width: 860px) {
+  .dr-mrow { grid-template-columns: 150px 54px 54px 108px 62px minmax(90px, 1fr); }
+  .dr-mhead span:nth-child(6), .dr-mhead span:nth-child(7),
+  .dr-mrow > :nth-child(6), .dr-mrow > :nth-child(7) { display: none; }
 }
-.dr-model-card { padding: 10px 12px; border-radius: 10px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; }
-.dr-model-card .dr-head { margin-bottom: 6px; }
-.dr-model-acts { margin-left: 0; margin-bottom: 4px; }
+.dr-model-card { padding: 8px 10px; border-radius: 10px; background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line); min-width: 0; container-type: inline-size; }
+.dr-model-card .dr-head { margin-bottom: 8px; }
+/* a card narrower than its columns (beside the sidebar) drops the success/fail
+   and speed columns rather than clipping the last one */
+@container (max-width: 840px) {
+  .dr-mrow { grid-template-columns: 150px 54px 54px 108px 62px minmax(90px, 1fr); }
+  .dr-mhead span:nth-child(6), .dr-mhead span:nth-child(7),
+  .dr-mrow > :nth-child(6), .dr-mrow > :nth-child(7) { display: none; }
+}
 .dr-model-result { margin-top: 4px; }
 .dr-model-why { color: var(--faint); }
-.dr-model-rows .dr-model-row { align-items: center; gap: 8px; flex-wrap: wrap; }
-.dr-model-caps { display: inline-flex; gap: 4px; flex: none; }
-.dr-rank-period { margin-bottom: 10px; }
-.dr-rank-by { margin-bottom: 6px; }
 @media (max-width: 560px) {
-  .dr-why { max-width: 45%; }
-  .dr-when { display: none; }
-  .dr-rest, .dr-fail { flex-wrap: wrap; }
-  .dr-acts { margin-left: 0; }
+  .dr-facts-wrap { display: block; }
 }

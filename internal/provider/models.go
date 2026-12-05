@@ -3123,9 +3123,11 @@ func entryFor(p Provider, m catalog.Model, s settings.Settings) Entry {
 		e.AgentsV2 = slices.Contains(e.Efforts, "ultra")
 	}
 	// what a Test capabilities run settled of it (SetCaps), for the
-	// pickers' rows; a model not tested has none
+	// pickers' rows; a model not tested has none. The self-report and its
+	// verdict stay with the provider: an agent's list carries letters only
 	if c := p.Caps[m.ID]; c.settled() {
-		e.Caps = &c
+		letters := ModelCaps{Tools: c.Tools, Vision: c.Vision, Stream: c.Stream}
+		e.Caps = &letters
 	}
 	// one the user said takes no reasoning ask offers none and is sent
 	// none (SetModelReasonless), whatever its list says

@@ -92,6 +92,15 @@ type Record struct {
 	// has none: its 0 still reads as a miss.
 	CacheUnknown bool `json:"cache_unknown,omitempty"`
 	Reasoning    int  `json:"reasoning,omitempty"`
+	// SuspectUsage: the reply counted more tokens than the request and
+	// the reply magpie forwarded could hold (gateway.usageSanity), so a
+	// key's window counts the local estimates below, not these numbers,
+	// and the Usage page can say the vendor's are suspect (#relay-1).
+	SuspectUsage bool `json:"suspect_usage,omitempty"`
+	// PromptEstimate and OutputEstimate are the local bounds a suspect
+	// call was cut to for a key's window, in tokens; 0 for a normal call.
+	PromptEstimate int `json:"prompt_estimate,omitempty"`
+	OutputEstimate int `json:"output_estimate,omitempty"`
 	// Effort is the reasoning the model was asked for — a routing group's
 	// pick for the turn, or the agent's own — as it takes it; "" for none
 	Effort string `json:"effort,omitempty"`
@@ -636,6 +645,15 @@ const logRetainDays = 35
 // growth of its smallest possible size.
 const rotateKeptOverEvery = 24 * time.Hour
 
+// usageArchivesMaxBytes is how large the dated usage-*.jsonl archives may
+// grow after a rotation: the newest are kept while their sizes fit, older
+// ones are removed, and the one the rotation just made is always kept. A
+// rotation moves only records older than logRetainSince, the earliest
+// window any reader uses, so an archive is outside every reader's window
+// and is never read again: what is kept is a look back at the raw lines,
+// and the folder must not grow without bound (env-3). A test sets it small.
+var usageArchivesMaxBytes int64 = 64 << 20
+
 // renameLog is a test's seam for a rotation that can't rename.
 var renameLog = os.Rename
 
@@ -777,6 +795,7 @@ func rotateLog(path string) {
 	rotatedRows.Add(moved)
 	rotateSaid = time.Time{}
 	log.Printf("usage.jsonl: rotated %d record(s) older than %s to %s; %d record(s) kept in the active log", moved, keepFrom.Format("2006-01-02"), name, kept)
+	pruneRotatedLogs(path, name)
 	if at, err := statLogFile(path); err == nil && at != nil && at.Size() >= logMaxBytes {
 		// the kept window alone is over the limit: an attempt at once would
 		// pay a whole copy of the log to move the minutes of records that
@@ -784,6 +803,70 @@ func rotateLog(path string) {
 		rotateRetry = time.Now().Add(rotateKeptOverEvery)
 	} else {
 		rotateRetry = time.Time{}
+	}
+}
+
+// pruneRotatedLogs keeps path's dated archives within usageArchivesMaxBytes:
+// the newest first while their sizes fit, the older ones removed, and keep
+// — the archive the rotation just renamed — always kept whatever its size.
+// What it removes is outside every window the readers use (rotateLog moves
+// only older records), so no figure moves and no record a reader could
+// reach is lost; a file that can't be removed is left for the next rotation
+// rather than counted a rotation failure. The caller holds openWriteMu.
+func pruneRotatedLogs(path, keep string) {
+	dir, base := filepath.Split(path)
+	ext := filepath.Ext(base)
+	prefix := strings.TrimSuffix(base, ext) + "-"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type archive struct {
+		name string
+		size int64
+		mod  time.Time
+	}
+	var archives []archive
+	kept := int64(0)
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ext) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		if name == filepath.Base(keep) {
+			kept = info.Size() // the rotation just made it: never removed here
+			continue
+		}
+		archives = append(archives, archive{filepath.Join(dir, name), info.Size(), info.ModTime()})
+	}
+	if len(archives) == 0 {
+		return
+	}
+	// the newest first, by when each was written and then its name
+	sort.Slice(archives, func(i, j int) bool {
+		if !archives[i].mod.Equal(archives[j].mod) {
+			return archives[i].mod.After(archives[j].mod)
+		}
+		return archives[i].name > archives[j].name
+	})
+	cut := len(archives)
+	for i, a := range archives {
+		if kept+a.size > usageArchivesMaxBytes {
+			cut = i
+			break
+		}
+		kept += a.size
+	}
+	for _, a := range archives[cut:] {
+		if err := os.Remove(a.name); err != nil && !os.IsNotExist(err) {
+			// left for the next rotation, said so once: what is losing disk
+			// is a look-back copy, never a record a reader counts
+			log.Printf("usage.jsonl: could not remove the old archive %s: %v", a.name, err)
+		}
 	}
 }
 
@@ -956,6 +1039,40 @@ func (r Record) IsRejected() bool { return r.Rejected || r.Provider == "" && r.S
 // answers or remembered model) reads it, since it may be a backfill of
 // calls long past and none of them were magpie's to route.
 func (r Record) IsReported() bool { return r.Source == SourceReported }
+
+// Countable is r with the counts a key's window or a page may take: a
+// suspect record's prompt and output are cut to the local estimates the
+// gateway judged it against (gateway.usageSanity), so one vendor's
+// astronomical number can't fill a key (#relay-1). The record itself is
+// written as the vendor said it, marked SuspectUsage; this is what its
+// reader counts. A record with no estimate is left as it is: the bound is
+// unknown, and a missing one must not mean zero.
+func (r Record) Countable() Record {
+	if !r.SuspectUsage {
+		return r
+	}
+	if r.PromptEstimate > 0 {
+		prompt := r.Input + r.CacheRead + r.CacheWrite
+		if prompt > r.PromptEstimate {
+			r.Input = r.Input * r.PromptEstimate / prompt
+			r.CacheRead = r.CacheRead * r.PromptEstimate / prompt
+			r.CacheWrite = r.CacheWrite * r.PromptEstimate / prompt
+			if sum := r.Input + r.CacheRead + r.CacheWrite; sum < r.PromptEstimate {
+				r.Input += r.PromptEstimate - sum
+			}
+			if r.CacheWrite1h > r.CacheWrite {
+				r.CacheWrite1h = r.CacheWrite
+			}
+		}
+	}
+	if r.OutputEstimate > 0 && r.Output > r.OutputEstimate {
+		r.Output = r.OutputEstimate
+		if r.Reasoning > r.Output {
+			r.Reasoning = r.Output
+		}
+	}
+	return r
+}
 
 // Load streams complete records from the log. Historical request bodies are
 // not retained by a global cache after the caller finishes with this snapshot.

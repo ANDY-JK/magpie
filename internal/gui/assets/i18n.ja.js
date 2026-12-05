@@ -4639,5 +4639,6 @@ I18N.ja = Object.assign(I18N.ja || {}, {
     "SSH": "SSH",
     "Protocols": "プロトコル",
     "Plugin IDs": "プラグイン ID",
+    "Vendor updating": "提供元がメンテナンス中",
 });
 localeWordsHere.add("ja");

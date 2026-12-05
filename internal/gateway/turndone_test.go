@@ -135,7 +135,7 @@ func TestTurnDoneSaidAtTheTurnsEnd(t *testing.T) {
 func TestTurnDoneOff(t *testing.T) {
 	ends, _ := turnsFollowed(t, 0)
 	var ts turns
-	r := &Route{turn: true, Agent: "claude", Session: "s"}
+	r := &Route{Turn: true, Agent: "claude", Session: "s"}
 	ts.begin(r, time.Now())
 	ts.end(r, true, time.Now())
 	if len(ts.m) != 0 {
@@ -150,7 +150,7 @@ func TestTurnDoneWaitsForEveryRequest(t *testing.T) {
 	ends, _ := turnsFollowed(t, time.Minute)
 	var ts turns
 	t0 := time.Now().Add(-10 * time.Minute)
-	a, b := &Route{turn: true, Agent: "codex", Session: "s"}, &Route{turn: true, Agent: "codex", Session: "s"}
+	a, b := &Route{Turn: true, Agent: "codex", Session: "s"}, &Route{Turn: true, Agent: "codex", Session: "s"}
 	ts.begin(a, t0)
 	ts.begin(b, t0.Add(time.Second))
 	ts.end(a, true, t0.Add(2*time.Minute))
@@ -161,13 +161,36 @@ func TestTurnDoneWaitsForEveryRequest(t *testing.T) {
 	}
 
 	// a turn whose last reply was read as a tool call, then the user away
-	c := &Route{turn: true, Agent: "codex", Session: "s"}
+	c := &Route{Turn: true, Agent: "codex", Session: "s"}
 	ts.begin(c, t0)
 	ts.end(c, false, t0.Add(time.Second))
-	d := &Route{turn: true, Agent: "codex", Session: "s"}
+	d := &Route{Turn: true, Agent: "codex", Session: "s"}
 	ts.begin(d, t0.Add(time.Second+turnStale+time.Minute))
 	ts.end(d, true, t0.Add(time.Second+turnStale+time.Minute+30*time.Second))
 	noEnd(t, ends, "the stale turn's start isn't the new one's")
+}
+
+// A request held before routing is marked a turn as it ends, for the
+// availability fold (giveUp), though the done notification never followed
+// it: ending it must not take another request of the session with it, which
+// would say the turn done while its last request still goes.
+func TestTurnMarkedAsItEndsLeavesTheFollowedTurnAlone(t *testing.T) {
+	ends, _ := turnsFollowed(t, time.Minute)
+	var ts turns
+	t0 := time.Now().Add(-10 * time.Minute)
+	a, b := &Route{Turn: true, Agent: "codex", Session: "s"}, &Route{Turn: true, Agent: "codex", Session: "s"}
+	ts.begin(a, t0)
+	ts.begin(b, t0.Add(time.Second))
+	held := &Route{Agent: "codex", Session: "s"} // begun before its kind was read
+	ts.begin(held, t0.Add(2*time.Second))
+	held.Turn = true
+	ts.end(held, false, t0.Add(3*time.Second))
+	ts.end(a, true, t0.Add(4*time.Minute))
+	noEnd(t, ends, "b still going")
+	ts.end(b, true, t0.Add(5*time.Minute))
+	if e := gotEnd(t, ends); e.Took != 5*time.Minute || e.Agent != "codex" {
+		t.Fatalf("end %+v, want the turn to b's end", e)
+	}
 }
 
 // Concurrent tasks of an agent that sends no session id are told apart by
@@ -177,8 +200,8 @@ func TestTurnDoneWaitsForEveryRequest(t *testing.T) {
 func TestTurnDoneConcurrentTasksByTheirConversation(t *testing.T) {
 	ends, _ := turnsFollowed(t, time.Minute)
 	var ts turns
-	long := &Route{turn: true, Agent: "codex", Conv: "magpie-long"}
-	short := &Route{turn: true, Agent: "codex", Conv: "magpie-short"}
+	long := &Route{Turn: true, Agent: "codex", Conv: "magpie-long"}
+	short := &Route{Turn: true, Agent: "codex", Conv: "magpie-short"}
 	t0 := time.Now().Add(-time.Hour)
 	ts.begin(long, t0)
 	// the short task runs while the long one is going, and ends first
@@ -201,8 +224,8 @@ func TestTurnDoneSameSessionStillOneTurn(t *testing.T) {
 	ends, _ := turnsFollowed(t, time.Minute)
 	var ts turns
 	t0 := time.Now().Add(-time.Hour)
-	a := &Route{turn: true, Agent: "codex", Session: "s"}
-	b := &Route{turn: true, Agent: "codex", Session: "s"}
+	a := &Route{Turn: true, Agent: "codex", Session: "s"}
+	b := &Route{Turn: true, Agent: "codex", Session: "s"}
 	ts.begin(a, t0)
 	ts.begin(b, t0.Add(time.Minute))
 	ts.end(a, true, t0.Add(2*time.Minute))

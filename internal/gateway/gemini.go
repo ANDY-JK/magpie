@@ -140,6 +140,32 @@ func buildGemini(r *Request, model string) ([]byte, error) {
 	return marshalBody(req, "")
 }
 
+// geminiCarry writes the sampling fields a Gemini request's generationConfig
+// has of its own, from the IR's one set of carried fields: topK, seed,
+// presencePenalty and frequencyPenalty. A Chat client's logit_bias has no
+// Gemini field and is dropped; the rest of generationConfig (temperature,
+// topP, the output cap, the stop words) is shared with every protocol and
+// written where the request is built (buildCodeAssistSent).
+func geminiCarry(gen map[string]any, r *Request) {
+	if r.TopK != nil {
+		gen["topK"] = *r.TopK
+	}
+	if r.Seed != nil {
+		gen["seed"] = *r.Seed
+	}
+	if r.PresencePenalty != nil {
+		gen["presencePenalty"] = *r.PresencePenalty
+	}
+	if r.FrequencyPenalty != nil {
+		gen["frequencyPenalty"] = *r.FrequencyPenalty
+	}
+}
+
+// carryToGemini is the Gemini protocol's carry point, geminiCarry, named
+// with the other protocols' (carryToChat, carryToMessages, carryToResponses)
+// so the read side in this file and the one write point line up.
+func carryToGemini(gen map[string]any, r *Request) { geminiCarry(gen, r) }
+
 // geminiRequest is the request inside the Code Assist envelope that
 // buildCodeAssistSent builds for agent, unwrapped, with no stream field
 // and a systemInstruction with no role.
@@ -711,7 +737,7 @@ func (e *geminiEncoder) event(ev Event) {
 			e.args.WriteString(ev.Text)
 		}
 	case KError:
-		e.w.event("", map[string]any{"error": map[string]any{"code": 502, "message": ev.Text, "status": "UNAVAILABLE"}})
+		e.w.event("", map[string]any{"error": map[string]any{"code": 502, "message": saysPassing(ev.Status, ev.Text), "status": "UNAVAILABLE"}})
 	}
 	e.col.add(ev)
 }

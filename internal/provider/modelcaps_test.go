@@ -70,6 +70,72 @@ func capsOnDisk(t *testing.T, id string) map[string]ModelCaps {
 	return nil
 }
 
+// A full test's self-report is kept beside the letters with Go's verdict, so
+// the Doctor reads it after a restart; a model whose run settled only an
+// identity keeps that, and the agents' lists still carry letters alone.
+func TestModelCapsKeepIdentity(t *testing.T) {
+	capsHome(t)
+	relaySaved(t)
+	if err := SetCaps("relay", map[string]ModelCaps{
+		"m1": {Identity: "m1"},
+		"m2": {Tools: "yes", Identity: "GPT-4o"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := capsOnDisk(t, "relay")
+	if c := got["m1"]; c.Identity != "m1" || c.IdentityMatch != "same" {
+		t.Fatalf("m1 = %+v, want the self-report and a same verdict", c)
+	}
+	if c := got["m2"]; c.Identity != "GPT-4o" || c.IdentityMatch != "different" {
+		t.Fatalf("m2 = %+v, want the self-report and a different verdict", c)
+	}
+	// an identity alone is not a letter: the agents' lists say letters only
+	listed, _ := ListedFor("codex")
+	for _, e := range listed {
+		if e.Provider.ID == "relay" && e.Caps != nil && (e.Caps.Identity != "" || e.Caps.IdentityMatch != "") {
+			t.Fatalf("%s's entry carries %+v, want letters alone", e.Model, *e.Caps)
+		}
+	}
+	// a save without caps keeps the identity and its verdict
+	if err := Save(Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"m1", "m2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if c := capsOnDisk(t, "relay")["m2"]; c.Identity != "GPT-4o" || c.IdentityMatch != "different" {
+		t.Fatalf("after a save without caps: %+v", c)
+	}
+	// a capability-only run didn't ask the identity: it keeps the one kept
+	if err := SetCaps("relay", map[string]ModelCaps{"m2": {Tools: "no"}}); err != nil {
+		t.Fatal(err)
+	}
+	if c := capsOnDisk(t, "relay")["m2"]; c.Tools != "no" || c.Identity != "GPT-4o" || c.IdentityMatch != "different" {
+		t.Fatalf("after a caps-only run: %+v, want this run's letter and the kept identity", c)
+	}
+}
+
+// The Doctor's full run sends an entry for every model it asked, an
+// identity alone for one whose probes all said nothing (doctor/client.js's
+// one). An identity is not a letter: the run settled nothing of tools,
+// vision or stream, so what was kept of them stands (SetCaps's "a model the
+// run settled nothing of keeps its letters"), and the new self-report is
+// kept beside them.
+func TestModelCapsIdentityOnlyKeepsLetters(t *testing.T) {
+	capsHome(t)
+	relaySaved(t)
+	if err := SetCaps("relay", map[string]ModelCaps{"m1": {Tools: "yes", Vision: "no", Stream: "yes"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetCaps("relay", map[string]ModelCaps{"m1": {Identity: "GPT-4o"}}); err != nil {
+		t.Fatal(err)
+	}
+	got := capsOnDisk(t, "relay")["m1"]
+	if got.Tools != "yes" || got.Vision != "no" || got.Stream != "yes" || got.Identity != "GPT-4o" {
+		t.Fatalf("after an identity-only run: %+v, want the kept letters and the self-report", got)
+	}
+	if got.IdentityMatch != "different" {
+		t.Fatalf("the identity's verdict: %+v", got)
+	}
+}
+
 // A Test capabilities run's letters are kept with the provider
 // (providers.json), each the word the endpoint said; a word it didn't say
 // is no letter.

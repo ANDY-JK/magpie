@@ -53,12 +53,51 @@ func allResting(cs []candidate) bool {
 	return true
 }
 
+// hostOnly says every failed try of the request was the local plugin
+// host's, not a vendor's: a host that quit says nothing of the channels,
+// and its restart is no outage (scenario-5). A canceled try is the agent's,
+// not a failure; a request with no failed try at all is no host-only one.
+func hostOnly(tries []Try) bool {
+	failed := false
+	for _, tr := range tries {
+		if !tr.Done {
+			continue
+		}
+		if tr.Fail == failCanceled {
+			continue // the agent's doing, not a failure
+		}
+		if tr.Fail == "" {
+			if tr.Status >= 400 {
+				return false // a failure not read as the host's
+			}
+			continue // an answer
+		}
+		if tr.Fail != failHost {
+			return false
+		}
+		failed = true
+	}
+	return failed
+}
+
 // downSaid is what a failed request found: every candidate of the model
-// resting. The notice goes on the way into the outage, and while it holds
-// at most once a minute; none for a failure the agent itself caused (its
-// 499).
-func downSaid(cs []candidate, model string, status int) {
-	if AllDownAlert == nil || status == 499 || model == "" || !allResting(cs) {
+// resting, the failure not the local plugin host's alone. The notice goes
+// on the way into the outage, and while it holds at most once a minute;
+// none for a failure the agent itself caused (its 499).
+func downSaid(cs []candidate, model string, status int, tries []Try) {
+	if AllDownAlert == nil || status == 499 || model == "" || hostOnly(tries) || !allResting(cs) {
+		return
+	}
+	sayDown(model)
+}
+
+// heldSaid is downSaid for a request refused before any candidate was
+// asked because every key or account of the model was held at its usage
+// cap, barred, or held for the calling key. Nothing reached a vendor, and
+// the model is as unreachable as one whose every candidate rests: its
+// outage is said the same way, once an episode.
+func heldSaid(model string, status int) {
+	if AllDownAlert == nil || status == 499 || model == "" {
 		return
 	}
 	sayDown(model)

@@ -347,6 +347,11 @@ func traceRoutes(mux *http.ServeMux) {
 		writeJSON(rw, map[string]any{"names": sessions.CodexTitles(in.IDs), "parents": parents, "matched": matched,
 			"resetInferred": in.Day != "" && rows == nil})
 	})
+	// the Doctor's availability fold of today's routes: turns saved by a
+	// retry or a different member, and turns no member could answer
+	mux.HandleFunc("GET /api/doctor/availability", func(rw http.ResponseWriter, r *http.Request) {
+		writeJSON(rw, gateway.AvailabilityOf())
+	})
 	mux.HandleFunc("GET /api/gateway/route", func(rw http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
 		if err != nil || id <= 0 {

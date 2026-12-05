@@ -76,11 +76,17 @@ func TestPluginCheckinRunsAsTheBuiltinsDo(t *testing.T) {
 	now := time.Date(2026, 10, 6, 10, 0, 0, 0, beijing)
 	loop := pluginCheckiner{now: func() time.Time { return now }, only: func(id string) bool { return PluginCheckinOn(settings.Load(), id) }}
 
-	// off (as it is by default): nothing pressed
+	// off: nothing pressed. Set explicitly: a plugin that checks in itself is
+	// on unless the user turned it off (PluginCheckinOn).
+	s := settings.Load()
+	s.PluginCheckins = map[string]bool{"fakeco": false}
+	if err := settings.Save(s); err != nil {
+		t.Fatal(err)
+	}
 	if rs := loop.checkinNow(ctx, false); len(rs) != 0 || len(pressed(t, presses)) != 0 {
 		t.Fatalf("while off: %+v, pressed %q", rs, pressed(t, presses))
 	}
-	s := settings.Load()
+	s = settings.Load()
 	s.PluginCheckins = map[string]bool{"fakeco": true}
 	if err := settings.Save(s); err != nil {
 		t.Fatal(err)

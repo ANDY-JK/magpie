@@ -51,6 +51,20 @@ function strings() {
   return { I18N, files, twice, plugins };
 }
 
+// dynamicWords has the words the Usage and Doctor pages say from a table
+// rather than a t("…") call — rank-view.js's RANK_WORDS and doctor
+// client.js's DR_CAUSE — so the key check can see each value too. The
+// tables are read where they are written, not copied here.
+function dynamicWords() {
+  const rank = fs.readFileSync(path.join(assets, "plugins/usage/rank-view.js"), "utf8");
+  const RANK_WORDS = new Function("window", `${rank}\nreturn RANK_WORDS;`)({});
+  const doctor = fs.readFileSync(path.join(assets, "plugins/doctor/client.js"), "utf8");
+  const table = doctor.match(/const DR_CAUSE = (\{[^}]*\});/);
+  if (!table) throw new Error("doctor/client.js says no DR_CAUSE table");
+  const DR_CAUSE = new Function(`return (${table[1]});`)();
+  return { RANK_WORDS, DR_CAUSE };
+}
+
 // allWords has the page load every language's words, core and plugins: each
 // language is a file of its own now (i18n.js, plugins/<id>/i18n.js), and a
 // check that reads another language's key in the page must ask for it first.
@@ -60,4 +74,4 @@ async function allWords(page) {
   });
 }
 
-module.exports = { strings, allWords };
+module.exports = { strings, allWords, dynamicWords };

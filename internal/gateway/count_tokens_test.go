@@ -20,23 +20,24 @@ func TestCountTokensUpstreamErrors(t *testing.T) {
 	cases := []struct {
 		name, message, typ, retryAfter string
 		status                         int
+		hint                           string // the retry hint saysPassing adds for the agent
 	}{
-		{"authentication", "invalid API key", "authentication_error", "", 401},
-		{"permission", "access denied", "permission_error", "", 403},
-		{"prompt_too_long", "prompt is too long", "invalid_request_error", "", 400},
-		{"unsupported_image", "unsupported image format", "invalid_request_error", "", 400},
-		{"unsupported_tool", "count_tokens: unsupported tool type", "invalid_request_error", "", 400},
-		{"unsupported_image_in_count", "count_tokens unsupported image format", "invalid_request_error", "", 400},
-		{"unsupported_model", "model is not supported", "invalid_request_error", "", 400},
-		{"unsupported_api_key", "unsupported API key type", "invalid_request_error", "", 400},
-		{"unsupported_method_parameter", "unsupported method parameter in tool schema", "invalid_request_error", "", 400},
-		{"unsupported_tool_operation", "tool schema does not support operation foo", "invalid_request_error", "", 400},
-		{"unsupported_image_zh", "count_tokens 不支持该图片格式", "invalid_request_error", "", 400},
-		{"unsupported_tool_zh", "该接口不支持工具参数", "invalid_request_error", "", 400},
-		{"unsupported_model_zh", "模型不支持此请求", "invalid_request_error", "", 400},
-		{"prompt_too_long_zh", "输入内容超过模型最大上下文长度", "invalid_request_error", "", 400},
-		{"rate_limit", "slow down", "rate_limit_error", "7", 429},
-		{"unavailable", "temporarily unavailable", "api_error", "", 503},
+		{"authentication", "invalid API key", "authentication_error", "", 401, ""},
+		{"permission", "access denied", "permission_error", "", 403, ""},
+		{"prompt_too_long", "prompt is too long", "invalid_request_error", "", 400, ""},
+		{"unsupported_image", "unsupported image format", "invalid_request_error", "", 400, ""},
+		{"unsupported_tool", "count_tokens: unsupported tool type", "invalid_request_error", "", 400, ""},
+		{"unsupported_image_in_count", "count_tokens unsupported image format", "invalid_request_error", "", 400, ""},
+		{"unsupported_model", "model is not supported", "invalid_request_error", "", 400, ""},
+		{"unsupported_api_key", "unsupported API key type", "invalid_request_error", "", 400, ""},
+		{"unsupported_method_parameter", "unsupported method parameter in tool schema", "invalid_request_error", "", 400, ""},
+		{"unsupported_tool_operation", "tool schema does not support operation foo", "invalid_request_error", "", 400, ""},
+		{"unsupported_image_zh", "count_tokens 不支持该图片格式", "invalid_request_error", "", 400, ""},
+		{"unsupported_tool_zh", "该接口不支持工具参数", "invalid_request_error", "", 400, ""},
+		{"unsupported_model_zh", "模型不支持此请求", "invalid_request_error", "", 400, ""},
+		{"prompt_too_long_zh", "输入内容超过模型最大上下文长度", "invalid_request_error", "", 400, ""},
+		{"rate_limit", "slow down", "rate_limit_error", "7", 429, " (429: you can retry your request)"},
+		{"unavailable", "temporarily unavailable", "api_error", "", 503, " (502: you can retry your request)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -74,6 +75,8 @@ func TestCountTokensUpstreamErrors(t *testing.T) {
 			if tc.name == "prompt_too_long_zh" {
 				message = "prompt is too long: " + message
 			}
+			// the retry hint saysPassing adds is part of what the agent reads
+			message += tc.hint
 			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || rec.Code != tc.status || result.Type != "error" ||
 				result.Error.Type != tc.typ || result.Error.Message != message {
 				t.Fatalf("upstream error: %d %s (decode: %v)", rec.Code, rec.Body.String(), err)

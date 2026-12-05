@@ -138,6 +138,7 @@ func read(keyID string, start time.Time) *sums {
 	usage.Visit(start, func(r usage.Record) {
 		// a key issued under keyID spends from its limits too
 		if (r.CallerKeyID == keyID || r.CallerIssuerID == keyID) && counts(r) && !r.Time.Before(start) {
+			r = r.Countable()
 			c, ok := cost(r)
 			s.add(r, c, ok)
 		}
@@ -170,6 +171,7 @@ func Append(rec usage.Record) {
 	if !counts(rec) {
 		return
 	}
+	rec = rec.Countable()
 	var cost func(usage.Record) (float64, bool)
 	// the call counts for its key, and for the key that one was issued under
 	for _, id := range []string{rec.CallerKeyID, rec.CallerIssuerID} {

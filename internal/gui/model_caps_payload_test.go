@@ -107,6 +107,58 @@ func TestModelCapsRoutingAndProvidersSayThem(t *testing.T) {
 	}
 }
 
+// A TestModelsAll's self-report goes through provider/caps with the
+// letters, and /api/providers hands it and Go's verdict to the Doctor; a
+// later capability-only run keeps it.
+func TestModelCapsActionKeepsIdentity(t *testing.T) {
+	capsSandbox(t)
+	mux := http.NewServeMux()
+	providerRoutes(mux, nil)
+	post := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("POST", "/api/provider/caps", strings.NewReader(body)))
+		return w
+	}
+	if w := post(`{"id":"relay","capsResults":{"m1":{"tools":"yes","identity":"GPT-4o"},"m2":{"identity":"m2"}}}`); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	p, err := provider.Find("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := p.Caps["m1"]; c.Identity != "GPT-4o" || c.IdentityMatch != "different" || c.Tools != "yes" {
+		t.Fatalf("m1 = %+v, want the letters, the self-report and Go's verdict", c)
+	}
+	if c := p.Caps["m2"]; c.Identity != "m2" || c.IdentityMatch != "same" {
+		t.Fatalf("m2 = %+v, want the self-report and a same verdict", c)
+	}
+	found := false
+	for _, q := range providersState().Providers {
+		if q.ID != "relay" {
+			continue
+		}
+		found = true
+		if c := q.Caps["m1"]; c.Identity != "GPT-4o" || c.IdentityMatch != "different" {
+			t.Fatalf("/api/providers caps %+v, want the identity and its verdict", q.Caps)
+		}
+	}
+	if !found {
+		t.Fatal("no relay in /api/providers")
+	}
+	// Test capabilities asks no identity: its run keeps the one kept
+	if w := post(`{"id":"relay","capsResults":{"m1":{"tools":"no"}}}`); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	p, err = provider.Find("relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := p.Caps["m1"]; c.Tools != "no" || c.Identity != "GPT-4o" || c.IdentityMatch != "different" {
+		t.Fatalf("m1 after a caps-only run: %+v, want the letter and the kept identity", c)
+	}
+}
+
 // The caps action keeps a run's letters with the provider, and a model the
 // run settled nothing of keeps what was kept of it.
 func TestModelCapsActionKeepsTheRun(t *testing.T) {

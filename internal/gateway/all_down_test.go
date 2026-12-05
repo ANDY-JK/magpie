@@ -120,11 +120,11 @@ func TestAllDownNotSaidForACanceledRequest(t *testing.T) {
 	var said bool
 	AllDownAlert = func(string) { said = true }
 	t.Cleanup(func() { AllDownAlert = nil })
-	downSaid(cs, "m", 499)
+	downSaid(cs, "m", 499, nil)
 	if said {
 		t.Fatal("a canceled request was said all-down")
 	}
-	downSaid(cs, "m", 500)
+	downSaid(cs, "m", 500, nil)
 	if !said {
 		t.Fatal("a failed request with every candidate resting not said")
 	}

@@ -82,6 +82,15 @@ func TestHostStartDoesNotWaitOnHangingModelsDev(t *testing.T) {
 	hangModelsDev(t)
 	sandbox(t)
 	catalog.Reset()
+	// a host loads a plugin: with none listed, startOn starts nothing (env-4),
+	// and the models.dev wait this test is about never begins
+	plug, err := filepath.Abs("testdata/fake/index.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Add(context.Background(), plug); err != nil {
+		t.Fatal(err)
+	}
 
 	t.Run("alone", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)

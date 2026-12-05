@@ -587,7 +587,11 @@ func (s *Server) notDescribed(r *http.Request, call *Call, start time.Time) {
 			return
 		}
 	}
-	rt := s.trace.beginFor(r, Route{Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Kind: call.Kind, For: call.For, Model: call.Model, Provider: "magpie"})
+	// The row is the request's own, so the day's availability fold counts
+	// it as the turn it is: a describe that failed or was canceled cut the
+	// agent's turn short, and a row without the marker was dropped whole.
+	turn, _ := agentTurnOf(r, call.Kind)
+	rt := s.trace.beginFor(r, Route{Turn: turn, Time: start, Agent: call.Agent, Session: sessionOf(r.Header), Kind: call.Kind, For: call.For, Model: call.Model, Provider: "magpie"})
 	ms := time.Since(start).Milliseconds()
 	s.trace.update(rt, func(t *Route) {
 		t.Done, t.Status, t.Error, t.Millis = true, call.Status, call.Error, ms

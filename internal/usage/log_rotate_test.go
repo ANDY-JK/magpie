@@ -2,6 +2,7 @@ package usage
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
@@ -303,5 +304,139 @@ func TestLogRotationCoolsDownWhileTheKeptWindowIsOverTheLimit(t *testing.T) {
 	}
 	if recs := Load(time.Time{}); len(recs) != keptN+2 {
 		t.Fatalf("%d records in the active log, want the %d kept ones", len(recs), keptN+2)
+	}
+}
+
+// A successful rotation keeps the archives bounded: the dated usage-*.jsonl
+// files it made that no longer fit usageArchivesMaxBytes are removed, the
+// one the rotation just made stays, and files that are not archives are
+// left alone. No reader loses a record: a rotation moves only records older
+// than the earliest window any reader uses (env-3, P2-6).
+func TestLogRotationPrunesOldArchives(t *testing.T) {
+	pageHome(t)
+	wasMax, wasArchives := logMaxBytes, usageArchivesMaxBytes
+	logMaxBytes = 1           // every record crosses the limit: each write rotates
+	usageArchivesMaxBytes = 0 // keep only the archive the rotation just made
+	t.Cleanup(func() {
+		logMaxBytes, usageArchivesMaxBytes = wasMax, wasArchives
+		resetAppendsFailed()
+		resetLogRotations()
+		closeHeldLog()
+	})
+	resetAppendsFailed()
+	resetLogRotations()
+
+	dir := filepath.Dir(Path())
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// ten archives the folder kept before, and files that are not archives
+	from := time.Now().Add(-30 * 24 * time.Hour)
+	old := map[string]bool{}
+	for i := 0; i < 10; i++ {
+		at := from.Add(time.Duration(i) * time.Minute)
+		p := filepath.Join(dir, "usage-"+at.Format("20060102-150405")+".jsonl")
+		if err := os.WriteFile(p, bytes.Repeat([]byte("x"), 1024), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		old[p] = true
+	}
+	others := []string{
+		filepath.Join(dir, "usage-computer.json"),
+		filepath.Join(dir, "usage-keep-123.tmp"),
+	}
+	for _, p := range others {
+		if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	now := time.Now()
+	const moved = 40
+	for i := 0; i < moved; i++ {
+		Append(Record{Time: now.AddDate(0, 0, -400), Agent: "old", Provider: "relay", Model: "m", Input: i, Status: 200})
+	}
+	Flush()
+	if files, rows := LogRotations(); files == 0 || rows != moved {
+		t.Fatalf("%d rotation(s) moved %d row(s), want the %d old records", files, rows, moved)
+	}
+	if failures := LogRotateFailures(); failures != 0 {
+		t.Fatalf("%d rotation failure(s)", failures)
+	}
+	for p := range old {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("an archive beyond the cap was kept: %s (%v)", p, err)
+		}
+	}
+	for _, p := range others {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("a file that is not an archive was removed: %s (%v)", p, err)
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "usage-*.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var made []string
+	for _, p := range files {
+		if !old[p] {
+			made = append(made, p)
+		}
+	}
+	if len(made) != 1 {
+		t.Fatalf("%d archives made by the rotations survived, want the newest one: %v", len(made), made)
+	}
+	if recs := logRecordsAt(t, made[0]); len(recs) == 0 {
+		t.Fatalf("the kept archive holds no record: %s", made[0])
+	}
+	if drops := AppendsFailed(); drops != 0 {
+		t.Fatalf("%d records counted as dropped", drops)
+	}
+}
+
+// The archive cap keeps the newest archives whose sizes fit, and the one the
+// rotation just made whatever its size: older archives go, while the active
+// log and files that are not archives stay (env-3, P2-6).
+func TestPruneRotatedLogsKeepsWithinTheCap(t *testing.T) {
+	dir := t.TempDir()
+	was := usageArchivesMaxBytes
+	usageArchivesMaxBytes = 3100
+	t.Cleanup(func() { usageArchivesMaxBytes = was })
+	write := func(name string, size int, at time.Time) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, bytes.Repeat([]byte("x"), size), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, at, at); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	now := time.Now()
+	// the rotation's new archive and four older ones, 1 KiB each: the new
+	// one and the newest two old fit the cap
+	made := write("usage-20261204-120000.jsonl", 1024, now)
+	older := []string{
+		write("usage-20261203-120000.jsonl", 1024, now.Add(-24*time.Hour)),
+		write("usage-20261202-120000.jsonl", 1024, now.Add(-48*time.Hour)),
+		write("usage-20261201-120000.jsonl", 1024, now.Add(-72*time.Hour)),
+		write("usage-20261130-120000.jsonl", 1024, now.Add(-96*time.Hour)),
+	}
+	active := write("usage.jsonl", 512, now)
+	other := write("usage-computer.json", 512, now)
+	pruneRotatedLogs(filepath.Join(dir, "usage.jsonl"), made)
+	for _, p := range []string{made, older[0], older[1], active, other} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("a kept file was removed: %s (%v)", p, err)
+		}
+	}
+	for _, p := range older[2:] {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("an archive beyond the cap was kept: %s (%v)", p, err)
+		}
 	}
 }

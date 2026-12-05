@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
@@ -200,6 +202,23 @@ var (
 	errHostGone        = errors.New("the plugin host is gone")
 	errLineTooLong     = errors.New("the plugin host sent a line longer than the host reads")
 )
+
+// ErrHostGone and ErrHostQuit are the local plugin host's own failures, as
+// errors rather than words: the gateway tells them by errors.Is, so a host
+// that words its failure differently is still the host's, not a vendor's or
+// an account's. ErrHostGone says no call can reach the host; ErrHostQuit
+// says it quit, or a write to it failed, and it restarts by itself.
+var (
+	ErrHostGone = errHostGone
+	ErrHostQuit = errors.New("the plugin host quit")
+)
+
+// noRPC is the host's in until its RPC channel connects: a write before
+// then is errHostGone, and closing it is nothing.
+type noRPC struct{}
+
+func (noRPC) Write([]byte) (int, error) { return 0, errHostGone }
+func (noRPC) Close() error              { return nil }
 
 // callLimit is the most calls (streaming, RPC or retiring) the host holds at
 // once. It follows from the budget: the streaming share of it plus a reserve
@@ -485,6 +504,13 @@ type host struct {
 	// failOnce makes the one failure that ends the host run once, whatever
 	// noticed it (the stdout reader or the stdin writer).
 	failOnce sync.Once
+	// lastLine is when the child last wrote a line, ticks included: the
+	// stall watchdog reads it (watchStall).
+	lastLine atomic.Int64
+	// stallAfter is how long this host may send no line with a call
+	// waiting before watchStall ends it: hostStallAfter, taken when the
+	// host starts so a test's shorter wait reaches only the hosts it starts.
+	stallAfter time.Duration
 	// proxy is the proxy the host was started with (hostProxy), which
 	// host.js keeps for its life; proxyAt is when get last compared it
 	// with magpie's now (proxyMoved), zero for a host not started here.
@@ -742,6 +768,64 @@ func Restart() {
 	changed()
 }
 
+// Shutdown ends the hosts this process started, for the process's own end:
+// the current one, and the ones a Restart left finishing their calls
+// (retiring). Each has its stdin closed, so a host answering no call quits,
+// and one still busy is given until ctx ends before it is killed. A call
+// made after it starts a new host; calling it again, or with none up, does
+// nothing.
+func Shutdown(ctx context.Context) {
+	hostMu.Lock()
+	h := current
+	current = nil
+	hs := make([]*host, 0, len(retiring)+1)
+	for r := range retiring {
+		hs = append(hs, r)
+	}
+	hostMu.Unlock()
+	if h != nil {
+		hs = append(hs, h)
+	}
+	renewUntil := time.Now().Add(stopRenewing)
+	var wg sync.WaitGroup
+	for _, h := range hs {
+		wg.Add(1)
+		go func(h *host) {
+			defer wg.Done()
+			h.shutdown(ctx, renewUntil)
+		}(h)
+	}
+	wg.Wait()
+}
+
+// shutdown closes the host's stdin and waits for the child to end, killing
+// it once ctx does. A renewal under way is given until renewUntil (stop's
+// own 15 seconds from the end's start) even past ctx: a vendor that rotates
+// its refresh token has spent the old one, and the account is signed out
+// unless the new one is saved. A plugin waiting on a vendor's reply can keep
+// the host up past any wait, and magpie's end is not the place to wait for
+// it.
+func (h *host) shutdown(ctx context.Context, renewUntil time.Time) {
+	_ = h.in.Close()
+	select {
+	case <-h.dead:
+		return
+	case <-ctx.Done():
+	}
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for h.renewing.Load() > 0 && time.Now().Before(renewUntil) {
+		select {
+		case <-h.dead:
+			return
+		case <-tick.C:
+		}
+	}
+	if h.cmd.Process != nil {
+		_ = h.cmd.Process.Kill()
+	}
+}
+
 // retireWait is how long a retired host may go on answering its calls.
 var retireWait = 10 * time.Minute
 
@@ -789,7 +873,8 @@ func Running() bool {
 	return current != nil && current.alive()
 }
 
-// Warm starts the host if none is up and Bun is here. A plugin's page in
+// Warm starts the host if none is up, Bun is here, and some plugin on the
+// list runs in it. A plugin's page in
 // the window whose plugin has a part for the host too (a local service
 // its page goes to, as Magiczerowxy/magpie-chat's does) is served by the
 // host, which is otherwise started only by a call: at launch, while the
@@ -799,12 +884,36 @@ func Running() bool {
 // too, so one started before the gateway moved (hostAddr) is started
 // again with the address the page's service needs.
 func Warm(ctx context.Context) error {
-	if !Running() && !HasBun() {
+	if !Running() && (!HasBun() || !needsHost(Load())) {
 		return nil
 	}
 	_, err := get(ctx)
 	return err
 }
+
+// runsInHost is whether the host loads e: it is on, and not a plugin that
+// runs only in magpie (its page, gateway middleware or agent part).
+func runsInHost(e Entry) bool {
+	return !e.Off && !InMagpieOnly(Target(e.Spec))
+}
+
+// needsHost is whether the list has any plugin the host loads. A
+// plugins.json that keeps its entries after every one was turned off has
+// none, and no Bun host is started for none (env-4): the idle host cost
+// about 150MB.
+func needsHost(l List) bool {
+	for _, e := range l.Plugins {
+		if runsInHost(e) {
+			return true
+		}
+	}
+	return false
+}
+
+// errNoPlugins is startOn's answer when no plugin on the list runs in the
+// host: there is nothing to load, and an empty Bun process would sit at
+// about 150MB for it (env-4).
+var errNoPlugins = errors.New("no plugin runs in the host")
 
 func (h *host) alive() bool {
 	select {
@@ -948,9 +1057,82 @@ func cancelCatalogSyncs() {
 	catalogSyncing.Wait()
 }
 
+// rpcToken is the token the host connects to its RPC channel with: a
+// program a plugin starts never sees it, the host taking it out of its
+// environment before any plugin loads (host.js).
+func rpcToken() (string, error) {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// hostRPC accepts the host's RPC channel on ln and checks the token it
+// sends first. The channel is a loopback socket, not the host's stdin: a
+// program a plugin starts inherits stdin, which is the null device, and
+// neither the socket's address nor its token is left in the environment, so
+// it cannot read magpie's messages (plugin-1).
+func hostRPC(ctx context.Context, ln net.Listener, token string, dead <-chan struct{}) (net.Conn, error) {
+	type accepted struct {
+		c   net.Conn
+		err error
+	}
+	ch := make(chan accepted, 1)
+	go func() {
+		c, err := ln.Accept()
+		ch <- accepted{c, err}
+	}()
+	select {
+	case a := <-ch:
+		if a.err != nil {
+			return nil, a.err
+		}
+		c := a.c
+		_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		line, err := readLine(bufio.NewReader(c), 4096)
+		_ = c.SetReadDeadline(time.Time{})
+		if err != nil {
+			c.Close()
+			return nil, fmt.Errorf("the plugin host's RPC channel: %w", err)
+		}
+		got := strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			c.Close()
+			return nil, errors.New("the plugin host's RPC channel asked with the wrong token")
+		}
+		return c, nil
+	case <-dead:
+		return nil, fmt.Errorf("%w before its RPC channel opened", ErrHostQuit)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
 // startOn starts the host on the bun given; crashed is whether it died
 // before it started.
 func startOn(ctx context.Context, bun string) (*host, bool, error) {
+	l := Load()
+	type item struct {
+		Spec    string         `json:"spec"`
+		Target  string         `json:"target"`
+		Options map[string]any `json:"options,omitempty"`
+		Gateway string         `json:"gateway,omitempty"`
+	}
+	var items []item
+	for _, e := range l.Plugins {
+		// a plugin that is only gateway middleware or an agent runs in
+		// magpie (internal/middleware, internal/agentplug), not here
+		if !runsInHost(e) {
+			continue
+		}
+		items = append(items, item{e.Spec, Target(e.Spec), e.Options, Gateway(Target(e.Spec))})
+	}
+	if len(items) == 0 {
+		// nothing to load: no Bun process is started for an empty list
+		// (env-4), and Bun's download is not asked for either
+		return nil, false, errNoPlugins
+	}
 	js, err := hostFile()
 	if err != nil {
 		return nil, false, err
@@ -992,10 +1174,22 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 	cmd := bunCommand(context.Background(), bun, settings.Dir(), "run", js)
 	addr := hostAddr(cmd.Env)
 	cmd.Env = hostEnv(cmd.Env)
-	in, err := cmd.StdinPipe()
+	// magpie's messages go over this listener, not the host's stdin: a
+	// program a plugin starts inherits stdin (the null device) but not the
+	// channel, and the token leaves the host's environment before any
+	// plugin loads (host.js)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, false, err
 	}
+	defer ln.Close()
+	token, err := rpcToken()
+	if err != nil {
+		return nil, false, err
+	}
+	cmd.Env = append(cmd.Env, "MAGPIE_RPC_ADDR="+ln.Addr().String(), "MAGPIE_RPC_TOKEN="+token)
+	// no StdinPipe: with Stdin nil the child reads the null device, so a
+	// program a plugin starts reads nothing from magpie there either
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return nil, false, err
@@ -1009,42 +1203,38 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 	}
 	hctx, hcancel := context.WithCancel(context.Background())
 	h := &host{
-		cmd: cmd, in: in,
-		calls:    map[int64]*call{},
-		dead:     make(chan struct{}),
-		slots:    make(chan struct{}, callLimit()),
-		streams:  make(chan struct{}, streamLimit()),
-		out:      make(chan writeReq, callLimit()),
-		ctrl:     map[int64]*ctrl{},
-		ctrlWake: make(chan struct{}, 1),
-		ctx:      hctx,
-		cancel:   hcancel,
-		proxy:    proxy,
-		proxyAt:  time.Now(),
-		addr:     addr,
+		cmd: cmd, in: noRPC{},
+		calls:      map[int64]*call{},
+		dead:       make(chan struct{}),
+		slots:      make(chan struct{}, callLimit()),
+		streams:    make(chan struct{}, streamLimit()),
+		out:        make(chan writeReq, callLimit()),
+		ctrl:       map[int64]*ctrl{},
+		ctrlWake:   make(chan struct{}, 1),
+		ctx:        hctx,
+		cancel:     hcancel,
+		proxy:      proxy,
+		proxyAt:    time.Now(),
+		addr:       addr,
+		stallAfter: hostStallAfter,
 	}
 	go drainStderr(stderr)
 
+	h.lastLine.Store(time.Now().UnixNano())
+	// the reader first: a host that quits before it connects ends the wait
+	// below rather than leaving it to the start's deadline
 	go h.read(out)
+	conn, err := hostRPC(ctx, ln, token, h.dead)
+	if err != nil {
+		crashed := !h.alive()
+		h.stop()
+		return nil, crashed, fmt.Errorf("starting plugins: %w", err)
+	}
+	h.in = conn
 	go h.writerLoop()
 	go h.ctrlLoop()
 	generation.Add(1)
 
-	l := Load()
-	type item struct {
-		Spec    string         `json:"spec"`
-		Target  string         `json:"target"`
-		Options map[string]any `json:"options,omitempty"`
-		Gateway string         `json:"gateway,omitempty"`
-	}
-	var items []item
-	for _, e := range l.Plugins {
-		// a plugin that is only gateway middleware or an agent runs in
-		// magpie (internal/middleware, internal/agentplug), not here
-		if !e.Off && !InMagpieOnly(Target(e.Spec)) {
-			items = append(items, item{e.Spec, Target(e.Spec), e.Options, Gateway(Target(e.Spec))})
-		}
-	}
 	var res struct {
 		Plugins []Loaded `json:"plugins"`
 	}
@@ -1065,6 +1255,7 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 		"plugins":       items,
 		"loadMillis":    pluginLoadWait.Milliseconds(),
 		"listMillis":    pluginListWait.Milliseconds(),
+		"tickMillis":    hostTick.Milliseconds(),
 	}, &res)
 	if err != nil {
 		crashed := !h.alive()
@@ -1078,6 +1269,9 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 			log.Printf("plugin %s didn't load: %s", p.Spec, p.Error)
 		}
 	}
+	// once the host answers: its init has its own bound above, and a plugin
+	// blocked while loading is the start's failure, not a running host's
+	go h.watchStall()
 	return h, false, nil
 }
 
@@ -1089,7 +1283,52 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 var (
 	pluginLoadWait = 20 * time.Second
 	pluginListWait = 20 * time.Second
+	// hostTick is how often host.js writes {event: "tick"}, and
+	// hostStallAfter how long a host with a call waiting may send no line
+	// at all — no answer, no chunk, no tick — before it is taken to be
+	// stuck in synchronous work (a plugin's while(true), Bun.sleepSync or
+	// long spawnSync stops every timer in the process, ticks included) and
+	// restarted. The gap leaves room for two ticks to be missed on a busy
+	// machine without a healthy host being killed. Tests shorten both.
+	hostTick       = 10 * time.Second
+	hostStallAfter = 30 * time.Second
 )
+
+// watchStall ends a host whose event loop stopped answering. host.js ticks
+// at least every hostTick, so a line comes even when no call is being
+// answered; synchronous work in a plugin stops the ticks too, and no timer
+// inside the host can break it. With a call waiting and no line for
+// hostStallAfter the host is failed and killed: the waiting calls return an
+// error at once, so the request moves on to the next candidate, and the next
+// get starts a fresh host. It runs once the host has answered init, so a
+// start's own bound covers a plugin that blocks while loading.
+func (h *host) watchStall() {
+	stall := h.stallAfter
+	every := stall / 3
+	if every < 10*time.Millisecond {
+		every = 10 * time.Millisecond
+	}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-h.dead:
+			return
+		case <-t.C:
+		}
+		if !h.busy() {
+			continue
+		}
+		if time.Since(time.Unix(0, h.lastLine.Load())) <= stall {
+			continue
+		}
+		h.fail(fmt.Errorf("the plugin host sent no line for %v while a call was waiting: a plugin is stuck in synchronous work", stall))
+		if h.cmd.Process != nil {
+			_ = h.cmd.Process.Kill()
+		}
+		return
+	}
+}
 
 // drainStderr logs the child's stderr a line at a time. A line over 4 MiB
 // stops the scanner; the rest is read and dropped, so the child is never left
@@ -1111,6 +1350,7 @@ func (h *host) read(out io.Reader) {
 	for {
 		line, err := readLine(r, h.lineLimit())
 		if len(line) > 0 {
+			h.lastLine.Store(time.Now().UnixNano())
 			if m, ok := chunkFrame(line); ok {
 				h.dispatch(m)
 			} else if json.Unmarshal(line, &m) == nil {
@@ -1131,9 +1371,9 @@ func (h *host) read(out io.Reader) {
 	}
 	err := h.cmd.Wait()
 	if err == nil {
-		err = errors.New("the plugin host quit")
+		err = ErrHostQuit
 	}
-	h.fail(fmt.Errorf("the plugin host quit: %v", err))
+	h.fail(fmt.Errorf("%w: %v", ErrHostQuit, err))
 }
 
 var (
@@ -1372,9 +1612,13 @@ func (h *host) writerLoop() {
 			}
 			_, err := h.in.Write(req.b)
 			if err != nil {
-				// End the host before the writer's caller hears of it, so a
-				// caller freed by the failure finds the host already dead.
-				h.fail(fmt.Errorf("writing to the plugin host: %w", err))
+				// the host quit as far as its callers are concerned: the
+				// sentinel rides with the words, so the gateway doesn't have
+				// to match them. End the host before the writer's caller
+				// hears of it, so a caller freed by the failure finds the
+				// host already dead.
+				err = fmt.Errorf("%w: writing to the plugin host: %w", ErrHostQuit, err)
+				h.fail(err)
 			}
 			if req.done != nil {
 				req.done <- err
@@ -1608,7 +1852,7 @@ func (h *host) call(ctx context.Context, method string, params, out any) error {
 	case m := <-c.done:
 		c.release()
 		if m.Error != nil {
-			return errors.New(m.Error.Message)
+			return c.answerError(&m)
 		}
 		if out != nil && len(m.Result) > 0 {
 			return json.Unmarshal(m.Result, out)
@@ -1624,7 +1868,7 @@ func (h *host) call(ctx context.Context, method string, params, out any) error {
 		c.release()
 		if m != nil {
 			if m.Error != nil {
-				return errors.New(m.Error.Message)
+				return c.answerError(m)
 			}
 			if out != nil && len(m.Result) > 0 {
 				return json.Unmarshal(m.Result, out)
@@ -1633,6 +1877,18 @@ func (h *host) call(ctx context.Context, method string, params, out any) error {
 		}
 		return errHostGone
 	}
+}
+
+// answerError is the error a call ended with: the call's own failure when
+// the host was the reason — its sentinel says so — else the message the
+// child sent. A host that quit answers its calls with the error that failed
+// it; reading that answer back as words alone would lose the sentinel the
+// gateway tells the host's failures by.
+func (c *call) answerError(m *message) error {
+	if err := c.givenUp(); err != nil && (errors.Is(err, ErrHostGone) || errors.Is(err, ErrHostQuit)) {
+		return err
+	}
+	return errors.New(m.Error.Message)
 }
 
 // Call starts the host if need be and asks it method.
@@ -1668,9 +1924,13 @@ func callWithTimeout(ctx context.Context, method string, params, out any, timeou
 }
 
 // Plugins is how each plugin fared when the host loaded it, starting the
-// host if need be.
+// host if need be. A list with no plugin that runs in the host loaded
+// none, which is no failure.
 func Plugins(ctx context.Context) ([]Loaded, error) {
 	h, err := get(ctx)
+	if errors.Is(err, errNoPlugins) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1757,6 +2017,14 @@ func proxied(hp string) bool {
 // gateway's address (hostAddr): a port changed in Settings is the next
 // host's. Called under hostMu.
 func (h *host) proxyMoved() bool {
+	// the address is compared on every get: it is what a page's own service
+	// reaches magpie at, and a port changed in Settings must reach the host
+	// the next page opens, proxy or none. Reading it is a MAGPIE_ADDR lookup
+	// and Settings; reading the system's proxy (env) is the costly part, and
+	// is the one proxyLookEvery throttles below.
+	if h.addr != "" && hostAddr(os.Environ()) != h.addr {
+		return true
+	}
 	every := proxyLookEvery
 	if !proxied(h.proxy) {
 		every = min(every, proxyLookNone)
@@ -1766,7 +2034,7 @@ func (h *host) proxyMoved() bool {
 	}
 	h.proxyAt = time.Now()
 	e := env()
-	return hostProxy(e) != h.proxy || h.addr != "" && hostAddr(e) != h.addr
+	return hostProxy(e) != h.proxy
 }
 
 // hostAddr is the gateway's address a host is told, as MAGPIE_ADDR: the
@@ -1798,7 +2066,10 @@ func hostAddr(env []string) string {
 // *_PROXY named MAGPIE_*_PROXY: Bun
 // reads *_PROXY once and puts every fetch through them, so a provider set
 // to "direct" couldn't go around them. host.js gives each fetch the proxy
-// they name instead. A SOCKS5 one, which Bun can't use, is bridged.
+// they name instead. A SOCKS5 one, which Bun can't use, is bridged. The
+// RPC address and token are magpie's own for this start (startOn sets them
+// after this), so a copy inherited from magpie's environment is not passed
+// on.
 func hostEnv(env []string) []string {
 	out := make([]string, 0, len(env)+1)
 	addr := hostAddr(env)
@@ -1809,8 +2080,8 @@ func hostEnv(env []string) []string {
 			out = append(out, "MAGPIE_"+k+"="+netproxy.ForBun(v))
 		case "NO_PROXY":
 			out = append(out, "MAGPIE_"+k+"="+v)
-		case "MAGPIE_ADDR":
-			// an empty one is Settings' (hostAddr)
+		case "MAGPIE_ADDR", "MAGPIE_RPC_ADDR", "MAGPIE_RPC_TOKEN":
+			// magpie's own: the address below, the RPC pair after this
 		default:
 			out = append(out, e)
 		}
@@ -1898,7 +2169,7 @@ func (c *call) headRead(ctx context.Context) (head message, answer *message, err
 		}
 		if m := c.result(); m != nil {
 			if m.Error != nil {
-				return message{}, m, errors.New(m.Error.Message)
+				return message{}, m, c.answerError(m)
 			}
 			return message{}, m, errors.New("the plugin answered no response")
 		}
@@ -1910,7 +2181,7 @@ func (c *call) headRead(ctx context.Context) (head message, answer *message, err
 				return hm, &m, nil
 			}
 			if m.Error != nil {
-				return message{}, &m, errors.New(m.Error.Message)
+				return message{}, &m, c.answerError(&m)
 			}
 			return message{}, &m, errors.New("the plugin answered no response")
 		case <-ctx.Done():
@@ -1991,7 +2262,7 @@ func (b *body) Read(p []byte) (int, error) {
 			// the answer ends the reply: its error, or the end of it
 			b.c.release()
 			if b.answer.Error != nil {
-				return 0, errors.New(b.answer.Error.Message)
+				return 0, b.c.answerError(b.answer)
 			}
 			return 0, io.EOF
 		}

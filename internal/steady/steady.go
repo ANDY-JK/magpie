@@ -27,6 +27,13 @@ const (
 	pause = 10 * time.Millisecond
 )
 
+// renameTries bounds Rename's wait longer, two seconds: a file another
+// reader holds in a tight loop is open most of the time, and the half
+// second the other waits take found no gap for internal/plugin's store
+// (TestLoadConcurrentWithSavesAndEdits). Reads keep their shorter wait;
+// only a replacement waits this long.
+const renameTries = 200
+
 // goneTries and gonePause bound the wait on a file not there to 15ms or
 // so: the moment a rename over it leaves is a couple of milliseconds, and
 // a file that is really not there is waited on that long.
@@ -49,8 +56,12 @@ var (
 )
 
 func retry(f func() error) error {
+	return retryTimes(f, tries)
+}
+
+func retryTimes(f func() error, times int) error {
 	err := f()
-	for i := 0; err != nil && windows && !errors.Is(err, fs.ErrNotExist) && i < tries; i++ {
+	for i := 0; err != nil && windows && !errors.Is(err, fs.ErrNotExist) && i < times; i++ {
 		time.Sleep(pause)
 		err = f()
 	}
@@ -139,9 +150,11 @@ func ReadFile(p string) ([]byte, error) {
 	return b, err
 }
 
-// Rename is os.Rename, waiting out a reader holding newpath open.
+// Rename is os.Rename, waiting out a reader holding newpath open. It waits
+// longer than a read does (renameTries): the file is open most of the time
+// while others read it in a loop, and half a second found no gap.
 func Rename(oldpath, newpath string) error {
-	return retry(func() error { return os.Rename(oldpath, newpath) })
+	return retryTimes(func() error { return os.Rename(oldpath, newpath) }, renameTries)
 }
 
 // Sync is (*os.File).Sync; a test stands in for it to make a flush fail.

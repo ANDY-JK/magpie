@@ -79,9 +79,14 @@ stdout.write = line => {
   return blockOn !== 'all' && !(blockOn === 'chunk' && msg.event === 'chunk')
 }
 const rl = new EventEmitter()
+// the RPC channel the host connects to (host.js's socket): a mock, so no
+// port is opened; the requests are still delivered to rl by message()
+const rpc = new EventEmitter()
+rpc.write = () => {}
 const context = vm.createContext({
   Buffer, Headers, AbortController, DOMException, ReadableStream,
-  process: { stdout, stdin: {}, exit: () => { throw Error('unexpected exit') } },
+  process: { stdout, stderr: { write() {} }, stdin: {}, exit: () => { throw Error("unexpected exit") } },
+  net: { connect: () => rpc },
   readline: { createInterface: () => rl },
   options: async () => ({ fetch: async () => context.reply }),
   infoOf: async () => ({ models: {} }),
@@ -92,6 +97,7 @@ const context = vm.createContext({
 const run = code => vm.runInContext(code, context)
 run(section('const rpcWrite =', '// A plugin writing to stdout'))
 run('const hooks = []; const inflight = new Map(); const handlers = {}')
+run('const rpcAddr = "127.0.0.1:1", rpcToken = "test"')
 run(section('async function doFetch(', '// ---- the loop'))
 run(section('// Everything waits for init;'))
 const message = value => rl.emit('line', JSON.stringify(value))

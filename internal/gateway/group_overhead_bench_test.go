@@ -8,6 +8,14 @@ package gateway
 // catalog's group/gscore, group/gsmart and group/gfast measure Score, Smart
 // and Fastest over the same 64 members; both benchmarks report allocs/op
 // beside ns/op and cpu-ms/op (plan §六④).
+//
+// Baseline (2026-12-03, Windows 10.0.26300 x64, 16 threads): no absolute
+// figures are pinned here. Re-run the commands in docs/performance-baseline.md
+// and compare relative movement against the 2026-11-18 numbers above; this
+// change adds only allocs reporting to BenchmarkGroupLooksHeld and a new
+// fold benchmark, with no request-path change. Numbers gathered by that
+// document's implementation run are recorded there, not frozen in this
+// comment, since benchmark values move with machine load.
 
 import (
 	"bytes"

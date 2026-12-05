@@ -4637,5 +4637,6 @@ I18N["zh-TW"] = Object.assign(I18N["zh-TW"] || {}, {
     "SSH": "SSH",
     "Protocols": "協定",
     "Plugin IDs": "外掛 ID",
+    "Vendor updating": "廠商維護中",
 });
 localeWordsHere.add("zh-TW");

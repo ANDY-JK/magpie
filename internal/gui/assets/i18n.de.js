@@ -4639,5 +4639,6 @@ I18N.de = Object.assign(I18N.de || {}, {
     "SSH": "SSH",
     "Protocols": "Protokolle",
     "Plugin IDs": "Plugin-IDs",
+    "Vendor updating": "Anbieter aktualisiert",
 });
 localeWordsHere.add("de");

@@ -20,23 +20,59 @@ magpie.plugin("doctor", (ctx) => {
   // what the last read kept, so a tab switched to after its read draws
   const seen = {
     settings: null, busy: null, proc: null, rank: null, rows: [], total: 0,
-    hourly: null, mask: null, keys: null, plugs: null, speeds: null,
+    hourly: null, mask: null, keys: null, plugs: null, stats: null, modelStats: null,
+    availability: null,
   };
   // the period the performance and verdict tabs read; the ledger's month is
   // what "lately" meant before, and stays the default
   const DR_PERIODS = [["today", "Today"], ["7d", "7 days"], ["30d", "30 days"]];
   let period = "30d";
+  // the models tab's own period: a preset, or a calendar quarter/year to date
+  const DR_MODEL_PERIODS = [["today", "Today"], ["week", "Recent 7 days"], ["month", "Recent 30 days"], ["quarter", "This quarter"], ["year", "This year"], ["all", "All time"]];
+  let modelPeriod = "week";
+  function modelPeriodParam() {
+    if (modelPeriod === "today") return "today";
+    if (modelPeriod === "week") return "7d";
+    if (modelPeriod === "month") return "30d";
+    if (modelPeriod === "all") return "all";
+    // a calendar quarter or year, from its first day to today
+    const now = new Date(), y = now.getFullYear();
+    const start = modelPeriod === "year" ? new Date(y, 0, 1) : new Date(y, Math.floor(now.getMonth() / 3) * 3, 1);
+    const iso = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    return iso(start) + ".." + iso(now);
+  }
 
   ctx.slots.add("page", {
     key: "doctor",
     title: "Doctor",
     html: `
-  <div class="dr-tabs segs" id="drTabs" role="tablist" aria-label="Doctor">
-    <button type="button" role="tab" class="opt on" data-dr="verdict"></button>
-    <button type="button" role="tab" class="opt" data-dr="security"></button>
-    <button type="button" role="tab" class="opt" data-dr="performance"></button>
-    <button type="button" role="tab" class="opt" data-dr="host"></button>
-    <button type="button" role="tab" class="opt" data-dr="models"></button>
+  <div class="lib-head dr-bar">
+    <div class="dr-tabs segs lib-tabs" id="drTabs" role="tablist" aria-label="Doctor">
+      <button type="button" role="tab" class="opt on" data-dr="verdict"></button>
+      <button type="button" role="tab" class="opt" data-dr="security"></button>
+      <button type="button" role="tab" class="opt" data-dr="performance"></button>
+      <button type="button" role="tab" class="opt" data-dr="host"></button>
+      <button type="button" role="tab" class="opt" data-dr="models"></button>
+    </div>
+    <span class="lib-headacts dr-acts">
+      <span class="dr-act" data-dr-act="verdict">
+        <button class="text action" id="drCopyDiag" type="button"></button>
+        <button class="text action" id="drReload" type="button"></button>
+      </span>
+      <span class="dr-act" data-dr-act="security" hidden>
+        <button class="text action" id="drSecReload" type="button"></button>
+      </span>
+      <span class="dr-act" data-dr-act="performance" hidden>
+        <button class="text action" id="drPerfReload" type="button"></button>
+      </span>
+      <span class="dr-act" data-dr-act="host" hidden>
+        <button class="text action" id="drHostReload" type="button"></button>
+      </span>
+      <span class="dr-act" data-dr-act="models" hidden>
+        <input class="dr-model-search" id="drModelSearch" type="search" hidden />
+        <button class="text action" id="drModelReload" type="button"></button>
+      </span>
+    </span>
   </div>
 
   <div class="dr-part" id="drPart-verdict" data-dr-part="verdict">
@@ -44,8 +80,6 @@ magpie.plugin("doctor", (ctx) => {
       <div class="dr-title"><b id="drVerdictTitle"></b><span class="hint" id="drVerdictSub"></span></div>
       <span class="grow"></span>
       <span class="dr-read" id="drRead"></span>
-      <button class="text action" id="drCopyDiag" type="button"></button>
-      <button class="text action" id="drReload" type="button"></button>
     </div>
     <div class="dr-cards" id="drCards"></div>
     <p class="hint dr-health" id="drHealth" hidden></p>
@@ -61,10 +95,9 @@ magpie.plugin("doctor", (ctx) => {
     <div class="dr-head">
       <div class="dr-title"><b id="drSecTitle"></b><span class="hint" id="drSecSub"></span></div>
       <span class="grow"></span>
-      <button class="text action" id="drSecReload" type="button"></button>
     </div>
     <section class="dr-sec">
-      <div class="dr-sec-head"><span class="label" id="drEntryHead"></span></div>
+      <div class="dr-sec-head"><span class="label" id="drEntryHead"></span><span class="grow"></span><span class="dr-sec-go" id="drEntryGo"></span></div>
       <div class="list" id="drEntry"></div>
     </section>
     <section class="dr-sec">
@@ -77,15 +110,15 @@ magpie.plugin("doctor", (ctx) => {
       <div class="list" id="drIdle"></div>
     </section>
     <section class="dr-sec">
-      <div class="dr-sec-head"><span class="label" id="drMaskHead"></span><span class="grow"></span></div>
+      <div class="dr-sec-head"><span class="label" id="drMaskHead"></span><span class="grow"></span><span class="dr-sec-go" id="drMaskGo"></span></div>
       <div class="list" id="drMask"></div>
     </section>
     <section class="dr-sec">
-      <div class="dr-sec-head"><span class="label" id="drPlugHead"></span><span class="grow"></span></div>
+      <div class="dr-sec-head"><span class="label" id="drPlugHead"></span><span class="grow"></span><span class="dr-sec-go" id="drPlugGo"></span></div>
       <div class="list" id="drPlug"></div>
     </section>
     <section class="dr-sec">
-      <div class="dr-sec-head"><span class="label" id="drKeysHead"></span><span class="grow"></span></div>
+      <div class="dr-sec-head"><span class="label" id="drKeysHead"></span><span class="grow"></span><span class="dr-count" id="drKeysCount"></span><span class="dr-sec-go" id="drKeysGo"></span></div>
       <div class="list" id="drKeys"></div>
     </section>
     <p class="hint dr-note" id="drSecNote"></p>
@@ -95,10 +128,9 @@ magpie.plugin("doctor", (ctx) => {
   <div class="dr-part" id="drPart-performance" data-dr-part="performance" hidden>
     <div class="dr-head">
       <div class="dr-title"><b id="drPerfTitle"></b><span class="hint" id="drPerfSub"></span></div>
+      <div class="dr-per segs" id="drPeriod" role="tablist"></div>
       <span class="grow"></span>
-      <button class="text action" id="drPerfReload" type="button"></button>
     </div>
-    <div class="dr-per segs" id="drPeriod" role="tablist"></div>
     <div class="dr-stats" id="drPerfStats"></div>
     <section class="dr-sec">
       <div class="dr-sec-head"><span class="label" id="drBusyHead"></span></div>
@@ -116,23 +148,23 @@ magpie.plugin("doctor", (ctx) => {
     <div class="dr-head">
       <div class="dr-title"><b id="drHostTitle"></b><span class="hint" id="drHostSub"></span></div>
       <span class="grow"></span>
-      <button class="text action" id="drHostReload" type="button"></button>
+      <span class="dr-read" id="drReadHost"></span>
     </div>
+    <p class="hint dr-proc-id" id="drProcId" hidden></p>
     <div class="dr-stats" id="drHostStats"></div>
     <section class="dr-sec">
       <div class="dr-sec-head"><span class="label" id="drProcHead"></span></div>
       <div class="list" id="drProc"></div>
     </section>
-    <div class="dr-sec-head"><span class="label" id="drHostNote"></span></div>
     <div id="drMetricsHost"></div>
+    <p class="hint dr-note" id="drHostNote"></p>
   </div>
 
   <div class="dr-part" id="drPart-models" data-dr-part="models" hidden>
     <div class="dr-head">
       <div class="dr-title"><b id="drModelTitle"></b><span class="hint" id="drModelSub"></span></div>
+      <div class="segs dr-period" id="drModelPeriod" role="tablist" aria-label="Models"></div>
       <span class="grow"></span>
-      <input class="dr-model-search" id="drModelSearch" type="search" hidden />
-      <button class="text action" id="drModelReload" type="button"></button>
     </div>
     <p class="hint dr-legend" id="drModelLegend"></p>
     <div class="dr-model-list" id="drModelList"></div>
@@ -147,6 +179,11 @@ magpie.plugin("doctor", (ctx) => {
   <div class="plugin-slot" data-slot="doctor" hidden></div>`,
     mount(main) {
       page = main;
+      // the strip shows a hairline once the page scrolls under it; a redraw
+      // of the strip puts the class back at once
+      const barStuck = () => main.querySelector(".dr-bar")?.classList.toggle("stuck", main.scrollTop > 0);
+      main.addEventListener("scroll", barStuck, { passive: true });
+      barStuck();
       const tabNames = {
         verdict: "Doctor tab: Verdict", security: "Doctor tab: Security", performance: "Doctor tab: Performance",
         host: "Doctor tab: This machine", models: "Doctor tab: Models",
@@ -166,7 +203,7 @@ magpie.plugin("doctor", (ctx) => {
       main.querySelector("#drPlugHead").textContent = t("Plugin safety");
       main.querySelector("#drKeysHead").textContent = t("Allow list and callers");
       main.querySelector("#drNoRests").textContent = t("Nothing is resting now.");
-      main.querySelector("#drSecNote").textContent = t("A resting key or account is asked again by the gateway on its own; nothing here changes it.");
+      main.querySelector("#drSecNote").textContent = t("A resting key or account is asked again by the gateway on its own.");
       main.querySelector("#drPerfTitle").textContent = t("Doctor tab: Performance");
       main.querySelector("#drPerfSub").textContent = t("Did the requests succeed, how fast, and whose fault the failures are");
       main.querySelector("#drBusyHead").textContent = t("At this moment");
@@ -179,7 +216,7 @@ magpie.plugin("doctor", (ctx) => {
       main.querySelector("#drHostNote").textContent = t("The Metrics page has the same numbers and the per-request detail.");
       main.querySelector("#drModelTitle").textContent = t("Doctor tab: Models");
       main.querySelector("#drModelSub").textContent = t("Each provider's models, their answers and capabilities; test buttons send real requests.");
-      main.querySelector("#drModelLegend").textContent = t("T tools · V vision · S streaming; the first token and the output speed come from this week's streamed replies");
+      main.querySelector("#drModelLegend").textContent = t("T tools · V vision · S streaming; the first token and output speed come from the streamed replies of the chosen period");
       main.querySelector("#drModelReload").textContent = t("Read again");
       main.querySelector("#drNoProviders").textContent = t("No provider has models to show.");
       main.querySelector("#drQuotaHead").textContent = t("Quotas and balances");
@@ -192,10 +229,68 @@ magpie.plugin("doctor", (ctx) => {
       main.querySelector("#drReload").onclick = () => load(true);
       main.querySelector("#drSecReload").onclick = () => load(true);
       main.querySelector("#drPerfReload").onclick = () => load(true);
-      main.querySelector("#drHostReload").onclick = () => load(true);
       main.querySelector("#drModelReload").onclick = () => load(true);
       main.querySelector("#drCopyDiag").onclick = copyDiag;
       main.querySelector("#drModelSearch").oninput = () => drawModelTab(lastProviders);
+      // the performance tab's period: three presets, built once beside the title
+      const pp = main.querySelector("#drPeriod");
+      pp.setAttribute("aria-label", t("Doctor tab: Performance"));
+      for (const [k, l] of DR_PERIODS) {
+        const b = el("button", "opt" + (k === period ? " on" : ""));
+        b.type = "button";
+        b.setAttribute("role", "tab");
+        b.dataset.dp = k;
+        b.textContent = t(l);
+        b.onclick = () => {
+          if (period === k) return;
+          period = k;
+          for (const x of pp.querySelectorAll("button")) x.classList.toggle("on", x === b);
+          load();
+        };
+        pp.append(b);
+      }
+      // the link that opens the page which owns each section sits in its head
+      main.querySelector("#drEntryGo")?.append(linkBtn(t("Open network settings"), openSettingsTab("network"), "dr-open"));
+      main.querySelector("#drMaskGo")?.append(linkBtn(t("Open privacy settings"), openSettingsTab("privacy"), "dr-open"));
+      main.querySelector("#drPlugGo")?.append(linkBtn(t("Open plugins"), () => openView("plugins"), "dr-open"));
+      main.querySelector("#drKeysGo")?.append(linkBtn(t("Open gateway"), () => openView("gateway"), "dr-open"));
+      // the performance note's way out to the ledger
+      const pn = main.querySelector("#drPerfNote");
+      pn.textContent = t("The full ledger lives in Usage; this page names the causes.");
+      pn.append(" ", linkBtn(t("Open usage"), () => openView("usage"), "dr-open"));
+      // the host tab reads only the process on its own Reload, not every tab's read
+      main.querySelector("#drHostReload").onclick = async () => {
+        const say = main.querySelector("#drReadHost");
+        if (say) say.textContent = t("Reading…");
+        try {
+          await readPart("host");
+          partAt.host = Date.now();
+          if (say) say.textContent = t("Read {time}", { time: new Date().toLocaleTimeString(intlLang()) });
+        } catch (e) {
+          if (say) say.textContent = e.message || String(e);
+        }
+      };
+      // the models tab's period: a preset or the calendar quarter/year so far
+      const mp = main.querySelector("#drModelPeriod");
+      mp.setAttribute("aria-label", t("Doctor tab: Models"));
+      for (const [k, l] of DR_MODEL_PERIODS) {
+        const b = el("button", "opt" + (k === modelPeriod ? " on" : ""));
+        b.type = "button";
+        b.setAttribute("role", "tab");
+        b.setAttribute("aria-selected", String(k === modelPeriod));
+        b.dataset.dp = k;
+        b.textContent = t(l);
+        b.onclick = () => {
+          if (modelPeriod === k) return;
+          modelPeriod = k;
+          for (const x of mp.querySelectorAll("button")) {
+            x.classList.toggle("on", x === b);
+            x.setAttribute("aria-selected", String(x === b));
+          }
+          readPart("models");
+        };
+        mp.append(b);
+      }
       for (const b of main.querySelectorAll("#drTabs button")) b.onclick = () => switchPart(b.dataset.dr);
     },
     open() {
@@ -263,6 +358,7 @@ magpie.plugin("doctor", (ctx) => {
       if (on) b.setAttribute("aria-selected", "true"); else b.removeAttribute("aria-selected");
     }
     for (const part of page.querySelectorAll(".dr-part")) part.hidden = part.dataset.drPart !== name;
+    for (const a of page.querySelectorAll("[data-dr-act]")) a.hidden = a.dataset.drAct !== name;
     if (currentPart === "security" && name !== "security") unhostView("masking");
     if (currentPart === "host" && name !== "host") unhostView("metrics");
     if (name === "security") hostView("masking", "drMaskHost");
@@ -293,6 +389,15 @@ magpie.plugin("doctor", (ctx) => {
   let statsPeriod = null, statsAt = 0; // the verdict and performance share these
   const partAt = { verdict: 0, security: 0, performance: 0, host: 0, models: 0 };
 
+  // the read time shows in the part in sight: the verdict's head and the
+  // host's own head both carry one, and either can say a read failed
+  function setRead(text) {
+    for (const id of ["drRead", "drReadHost"]) {
+      const s = page?.querySelector("#" + id);
+      if (s) s.textContent = text;
+    }
+  }
+
   async function load(force) {
     if (!page) return;
     if (reading) { try { await reading; } catch {} }
@@ -304,8 +409,7 @@ magpie.plugin("doctor", (ctx) => {
     const partFresh = now - partAt[part] < TTL && (part !== "verdict" && part !== "performance" ? true : statsFresh);
     if (!force && baseFresh && partFresh) { drawPart(part); return; }
     reading = (async () => {
-      const say = page.querySelector("#drRead");
-      if (!force) say.textContent = t("Reading…");
+      if (!force) setRead(t("Reading…"));
       try {
         if (force || !baseFresh) {
           const [pv, set] = await Promise.all([
@@ -320,9 +424,9 @@ magpie.plugin("doctor", (ctx) => {
         }
         await readPart(part);
         partAt[part] = Date.now();
-        say.textContent = t("Read {time}", { time: new Date().toLocaleTimeString(intlLang()) });
+        setRead(t("Read {time}", { time: new Date().toLocaleTimeString(intlLang()) }));
       } catch (e) {
-        say.textContent = e.message || String(e);
+        setRead(e.message || String(e));
       } finally { reading = null; }
     })();
     return reading;
@@ -337,17 +441,19 @@ magpie.plugin("doctor", (ctx) => {
         drawPart(part);
         return;
       }
-      const [rank, rows, hourly, busy] = await Promise.all([
+      const [rank, rows, hourly, busy, availability] = await Promise.all([
         api("usage/rank?period=" + encodeURIComponent(period)).catch(() => null),
         api("usage/requests?failed=1&limit=200&period=" + encodeURIComponent(period)).catch(() => null),
         api("usage/hourly?hours=24").catch(() => null),
         api("busy").catch(() => null),
+        api("doctor/availability").catch(() => null),
       ]);
       seen.rank = rank;
       seen.rows = rows?.rows || [];
       seen.total = rows?.total ?? seen.rows.length;
       seen.hourly = hourly;
       seen.busy = busy;
+      seen.availability = availability;
       statsPeriod = period;
       statsAt = Date.now();
     } else if (part === "security") {
@@ -360,19 +466,17 @@ magpie.plugin("doctor", (ctx) => {
       seen.keys = keys;
       seen.plugs = plugs;
     } else if (part === "host") {
-      const [proc, busy] = await Promise.all([
-        api("process").catch(() => null),
-        api("busy").catch(() => null),
-      ]);
-      seen.proc = proc;
-      seen.busy = busy;
+      seen.proc = await api("process").catch(() => null);
     } else if (part === "models") {
-      const [speeds, busy, cats] = await Promise.all([
-        api("model-speeds").catch(() => null),
+      // the period's own numbers: every model with a call, its calls, failures
+      // and speed, and the ranking's score beside them where it has one. A
+      // model the ranking leaves ungraded is still here, not blank.
+      const [stats, busy, cats] = await Promise.all([
+        api("model-stats?period=" + encodeURIComponent(modelPeriodParam())).catch(() => null),
         api("busy").catch(() => null),
         api("doctor/model-catalogs").catch(() => ({ catalogs: [] })),
       ]);
-      seen.speeds = speeds;
+      seen.modelStats = stats;
       seen.busy = busy;
       lastCatalogs = cats?.catalogs || [];
     }
@@ -390,15 +494,31 @@ magpie.plugin("doctor", (ctx) => {
   // ---- helpers -----------------------------------------------------------
   const kindWords = (kind) => t(kind === "key" ? "Key" : kind === "account" ? "account" : "Provider");
 
-  // a row: who, what, and a right-hand number or state
-  function row(name, sub, right, cls) {
+  // a row: who, what, and a right-hand number or state; a long reason or
+  // list goes in a facts line under the name, not in the nowrap sub
+  function row(name, sub, right, cls, facts) {
     const r = el("div", "row" + (cls ? " " + cls : ""));
     const who = el("div", "who");
     who.append(el("div", "name", name));
     if (sub) who.append(el("div", "sub", sub));
+    if (facts) who.append(facts);
     r.append(who);
     if (right !== undefined && right !== null) r.append(el("div", "right", String(right)));
     return r;
+  }
+
+  // factsLine: the small line under a row's name; wrap lets a long sentence
+  // or name list break instead of running past the row
+  function factsLine(items, wrap) {
+    const f = el("div", "dr-facts" + (wrap ? " dr-facts-wrap" : ""));
+    for (const x of items) {
+      if (Array.isArray(x)) {
+        const s = el("span", "");
+        s.append(el("span", "dr-fk", x[0] + " "), el("span", "", x[1]));
+        f.append(s);
+      } else f.append(el("span", "", x));
+    }
+    return f;
   }
 
   // a link that opens the page that owns the thing
@@ -468,12 +588,17 @@ magpie.plugin("doctor", (ctx) => {
     return out;
   };
 
+  // drCause: a failure cause the Doctor names in words; the vendor's own
+  // type is left as it came
+  const DR_CAUSE = { notice: "Vendor updating" };
+  const drCause = (k) => t(DR_CAUSE[k] || k);
+
   // failsOf: the failed requests, by provider, why and which key answered
   const failsOf = (rows) => {
     const by = new Map();
     for (const r of rows) {
       const name = r.providerName || r.provider || "?";
-      const why = r.err_type || (r.status ? String(r.status) : t("Failed"));
+      const why = r.err_type ? drCause(r.err_type) : (r.status ? String(r.status) : t("Failed"));
       const who = r.providerKeyName || r.providerAccount || "";
       const at = name + "\u0000" + why + "\u0000" + who;
       const g = by.get(at) || { name, why, who, n: 0, last: null, said: "" };
@@ -502,15 +627,25 @@ magpie.plugin("doctor", (ctx) => {
   const restName = (r) => (r.status ? r.status + " · " : "") + keyRestWords(r) + (r.model ? " · " + r.model : "");
 
   // ---- the verdict tab ---------------------------------------------------
+  // summary: the counts the cards and Copy diagnosis share, so they cannot
+  // drift from each other
+  function summary() {
+    return {
+      rests: lastProviders.flatMap(restLines),
+      idle: idleLines(lastProviders, lastUnmoved),
+      on: lastProviders.filter((p) => !p.off).length,
+      failed: seen.total,
+    };
+  }
+
   function drawVerdict() {
-    const rests = lastProviders.flatMap(restLines);
-    const idle = idleLines(lastProviders, lastUnmoved);
+    const { rests, idle, on, failed } = summary();
     const fails = failsOf(seen.rows);
-    const on = lastProviders.filter((p) => !p.off).length;
+    const periodName = (DR_PERIODS.find(([id]) => id === period) || DR_PERIODS[2])[1];
     page.querySelector("#drCards").replaceChildren(
-      card(on, t("providers"), () => jump("models", "#drModelList")),
-      card(rests.length, t("resting"), () => jump("security", "#drRestHead")),
-      card(seen.total, t("Failed lately"), () => jump("performance", "#drFailHead")),
+      card(on, t("Providers in use"), () => jump("models", "#drModelList")),
+      card(rests.length, t("Resting keys & accounts"), () => jump("security", "#drRestHead")),
+      card(failed, t("Failed requests") + " · " + t(periodName), () => jump("performance", "#drFailHead")),
       card(idle.length, t("Not in use"), () => jump("security", "#drIdleSec")),
     );
     // the gateway's own state and the last 24 hours
@@ -522,22 +657,29 @@ magpie.plugin("doctor", (ctx) => {
       const said = [t("Gateway") + " " + t(lastGateway.running ? "running" : "not running")];
       if (lastGateway.url) said.push(lastGateway.url);
       if (pts.length) said.push(t("{calls} calls · {errors} failed in 24 hours", { calls, errors }));
+      const av = seen.availability;
+      if (av && av.turns) said.push(t("{turns} turns · {saved} kept going · {lost} ended", { turns: av.turns, saved: av.recovered, lost: av.lost }));
       health.textContent = said.join(" · ");
       health.hidden = false;
     } else health.hidden = true;
 
     // what is worth doing first: the rests that don't lift by themselves,
     // then the failures that repeat, then what nobody serves
+    const badRests = rests.filter((x) => restBad(x.rest));
+    const unserved = idle.filter((x) => x.state === "Unserved");
     const top = [];
-    for (const x of rests) {
-      if (!restBad(x.rest)) continue;
+    let restShown = 0, failShown = 0, idleShown = 0;
+    for (const x of badRests) {
       top.push({
         name: x.p.name + (x.name ? " · " + x.name : ""),
         sub: adviceFor(x.rest) || restName(x.rest),
         right: restBack(x.rest.until),
+        cls: "dr-bad",
+        label: t("Open provider"),
         go: () => openProvider(x.p.id),
       });
-      if (top.length >= 3) break;
+      restShown++;
+      if (restShown >= 3) break;
     }
     for (const f of fails) {
       if (top.length >= 5) break;
@@ -545,27 +687,44 @@ magpie.plugin("doctor", (ctx) => {
         name: f.name,
         sub: [f.why, f.who].filter(Boolean).join(" · "),
         right: f.n + "×",
-        go: () => openView("usage"),
+        label: t("Open performance"),
+        go: () => jump("performance", "#drFailHead"),
       });
+      failShown++;
     }
-    for (const x of idle) {
+    for (const x of unserved) {
       if (top.length >= 5) break;
-      if (x.state !== "Unserved") continue;
       top.push({
         name: x.p.name,
         sub: t("Its built-in subscription is retired and its accounts haven't moved; nothing serves them."),
-        right: t("Nobody serves it"),
-        go: () => openView("providers"),
+        label: t("Open security"),
+        go: () => jump("security", "#drIdleSec"),
       });
+      idleShown++;
     }
     const list = page.querySelector("#drTop");
     list.replaceChildren();
     for (const x of top) {
-      const r = row(x.name, x.sub, x.right);
-      const b = linkBtn(t("Open provider"), x.go);
+      const r = row(x.name, x.sub, x.right, x.cls);
+      const b = linkBtn(x.label, x.go);
       b.classList.add("dr-open");
       r.append(b);
       list.append(r);
+    }
+    // what the caps left out: a last line says how many and where they are
+    const moreLine = (text, label, go) => {
+      const p = el("div", "hint dr-more");
+      p.append(el("span", "", text), linkBtn(label, go));
+      return p;
+    };
+    if (restShown < badRests.length) {
+      list.append(moreLine(t("{n} more resting keys and accounts", { n: badRests.length - restShown }), t("Open security"), () => jump("security", "#drRestHead")));
+    }
+    if (failShown < fails.length) {
+      list.append(moreLine(t("{n} more failed requests", { n: fails.length - failShown }), t("Open performance"), () => jump("performance", "#drFailHead")));
+    }
+    if (idleShown < unserved.length) {
+      list.append(moreLine(t("{n} more not in use", { n: unserved.length - idleShown }), t("Open security"), () => jump("security", "#drIdleSec")));
     }
     page.querySelector("#drNoTop").hidden = !!top.length;
   }
@@ -579,21 +738,25 @@ magpie.plugin("doctor", (ctx) => {
     // who can reach the gateway
     const entry = page.querySelector("#drEntry");
     entry.replaceChildren();
-    entry.append(row(t("Shared on the LAN"), (gw.lanURLs || []).join(" · ") || t("Off"), gw.lan ? t("On") : t("Off")));
+    entry.append(row(t("Shared on the LAN"), (gw.lanURLs || []).join(" · "), gw.lan ? t("On") : t("Off")));
     if ((gw.lanPublic || []).length) {
       entry.append(row(t("Reachable from the internet"), gw.lanPublic.join(", "), t("Check")));
     }
-    entry.append(row(t("Listening address"), gw.onNetwork ? t("Beyond this computer (MAGPIE_ADDR)") : gw.url || t("This computer only"), ""));
-    entry.append(row(t("Proxy or tunnel"), t("Not collected yet"), ""));
-    const secBtn = linkBtn(t("Open settings"), openSettingsTab("network"), "dr-open");
-    entry.lastChild.append(secBtn);
+    entry.append(row(t("Listening address"), gw.onNetwork ? t("Beyond this computer (MAGPIE_ADDR)") : gw.url || t("This computer only")));
+    // the proxy the settings say is at work, and where that choice came from
+    const set = seen.settings;
+    const proxy = set ? set.proxyNow || t("Direct") : t("Not collected yet");
+    const pr = row(t("Proxy or tunnel"), proxy);
+    if (set?.proxySource) pr.title = set.proxySource;
+    entry.append(pr);
 
     // the rests
     page.querySelector("#drRestCount").textContent = rests.length ? t("{n} keys and accounts", { n: rests.length }) : "";
     const rl = page.querySelector("#drRests");
     rl.replaceChildren();
     for (const x of rests) {
-      const r = row(x.p.name + (x.name ? " · " + x.name : ""), [restName(x.rest), adviceFor(x.rest)].filter(Boolean).join(" · "), restBack(x.rest.until), restBad(x.rest) ? "dr-bad" : "");
+      const said = [restName(x.rest), adviceFor(x.rest)].filter(Boolean).join(" · ");
+      const r = row(x.p.name + (x.name ? " · " + x.name : ""), "", restBack(x.rest.until), restBad(x.rest) ? "dr-bad" : "", factsLine([said], true));
       const b = linkBtn(t("Open provider"), () => openProvider(x.p.id), "dr-open");
       r.append(b);
       rl.append(r);
@@ -610,57 +773,60 @@ magpie.plugin("doctor", (ctx) => {
     const il = page.querySelector("#drIdle");
     il.replaceChildren();
     for (const x of idle) {
-      const r = row(x.p.name + (x.name ? " · " + x.name : ""), x.unmoved ? t("Its built-in subscription is retired and its accounts haven't moved.") : "", t(x.state), x.unmoved ? "dr-bad" : "");
+      const facts = x.unmoved
+        ? factsLine([t("Its built-in subscription is retired and its accounts haven't moved; nothing serves them.")], true)
+        : null;
+      const r = row(x.p.name + (x.name ? " · " + x.name : ""), "", t(x.state), x.unmoved ? "dr-bad" : "", facts);
       const b = linkBtn(t("Open provider"), () => openView("providers"), "dr-open");
       r.append(b);
       il.append(r);
     }
 
-    // the sensitive data and what masking did
+    // the sensitive data and what masking did: the window is the last 7 days
     const mask = seen.mask;
     const ml = page.querySelector("#drMask");
     ml.replaceChildren();
     if (!mask) {
-      ml.append(row(t("Masking"), t("Not collected yet"), ""));
+      ml.append(row(t("Masking"), t("Not collected yet")));
     } else {
-      ml.append(row(t("Values masked"), t("{n} values in {r} requests", { n: mask.n || 0, r: mask.requests || 0 })));
+      ml.append(row(t("Values masked"), t("{n} values in {r} requests", { n: mask.n || 0, r: mask.requests || 0 }) + " · " + t("Past 7 days")));
       const kinds = Object.entries(mask.by || {}).sort((a, b) => b[1] - a[1]);
       if (kinds.length) ml.append(row(t("By finder"), kinds.map(([k, n]) => k + " " + n).join(" · ")));
       if (mask.blocked) ml.append(row(t("Requests held back"), t("The request was not sent"), mask.blocked, "dr-bad"));
       if (mask.warned) ml.append(row(t("Sent as written"), t("Masking found it but let it go"), mask.warned));
-      const b = linkBtn(t("Open settings"), openSettingsTab("privacy"), "dr-open");
-      ml.lastChild.append(b);
     }
 
-    // the plugins
+    // the plugins: the count is the row's right column, the names are facts
     const plugs = seen.plugs;
     const pl = page.querySelector("#drPlug");
     pl.replaceChildren();
     const list = plugs?.plugins || [];
     if (!plugs) {
-      pl.append(row(t("Plugins"), t("Not collected yet"), ""));
+      pl.append(row(t("Plugins"), t("Not collected yet")));
     } else {
       const on2 = list.filter((x) => x.on).length;
       const errs = list.filter((x) => x.error).length;
       const newer = list.filter((x) => x.latest && x.version && x.latest !== x.version).length;
       const signed = list.filter((x) => x.signedIn).length;
-      pl.append(row(t("Installed"), t("{n} plugins · {o} on", { n: list.length, o: on2 })));
-      if (errs) pl.append(row(t("A plugin didn't load"), list.filter((x) => x.error).map((x) => x.name).join(" · "), errs, "dr-bad"));
+      pl.append(row(t("Installed"), t("{o} on", { o: on2 }), list.length));
+      if (errs) {
+        const names = list.filter((x) => x.error).map((x) => x.name).join(" · ");
+        pl.append(row(t("A plugin didn't load"), "", errs, "dr-bad", factsLine([names], true)));
+      }
       if (newer) pl.append(row(t("A newer version is out"), "", newer));
-      if (signed) pl.append(row(t("Signed in"), t("{n} plugins keep a sign-in; the tokens stay in the encrypted store", { n: signed })));
-      const mid = plugs.plugins?.find?.((x) => x.middleware);
-      pl.append(row(t("Gateway middleware"), mid ? t("On · every request passes a plugin's script") : t("Off"), mid ? t("On") : t("Off"), mid ? "dr-bad" : ""));
-      pl.append(row(t("Install source"), plugs.registry?.url || "npm", ""));
-      const b = linkBtn(t("Open plugins"), () => openView("plugins"), "dr-open");
-      pl.lastChild.append(b);
+      if (signed) pl.append(row(t("Signed in"), t("plugins keep a sign-in; the tokens stay in the encrypted store"), signed));
+      const mid = list.find((x) => x.middleware);
+      pl.append(row(t("Gateway middleware"), mid ? t("On · every request passes a plugin's script") : t("Off"), null, mid ? "dr-bad" : ""));
+      pl.append(row(t("Install source"), plugs.registry?.url || "npm"));
     }
 
     // the allow list and the callers
     const kl = page.querySelector("#drKeys");
     kl.replaceChildren();
     const keys = seen.keys?.keys || [];
+    page.querySelector("#drKeysCount").textContent = seen.keys ? t("{n} keys", { n: keys.length }) : "";
     if (!seen.keys) {
-      kl.append(row(t("Keys that call the gateway"), t("Not collected yet"), ""));
+      kl.append(row(t("Keys that call the gateway"), t("Not collected yet")));
     } else if (!keys.length) {
       kl.append(row(t("Keys that call the gateway"), t("No key calls the gateway yet"), 0));
     } else {
@@ -669,24 +835,15 @@ magpie.plugin("doctor", (ctx) => {
         const used = k.Used?.tokens || k.used?.tokens || 0;
         kl.append(row(k.Name || k.name || t("Key"), lim ? t("{u} of {l} tokens used", { u: used, l: lim }) : t("No limit"), lim || ""));
       }
-      const b = linkBtn(t("Open gateway"), () => openView("gateway"), "dr-open");
-      kl.lastChild.append(b);
     }
   }
 
   // ---- the performance tab ----------------------------------------------
   function drawPerformance() {
-    // the period
-    const seg = page.querySelector("#drPeriod");
-    seg.replaceChildren();
-    for (const [id, name] of DR_PERIODS) {
-      const b = el("button", "opt" + (id === period ? " on" : ""), t(name));
-      b.type = "button";
-      b.setAttribute("role", "tab");
-      b.setAttribute("aria-selected", String(id === period));
-      b.onclick = () => { if (id !== period) { period = id; drawPerformance(); load(); } };
-      seg.append(b);
-    }
+    // the period strip is built once in mount; the page head states its window
+    const periodName = (DR_PERIODS.find(([id]) => id === period) || DR_PERIODS[2])[1];
+    const sub = page.querySelector("#drPerfSub");
+    if (sub) sub.textContent = t("Did the requests succeed, how fast, and whose fault the failures are") + " · " + t(periodName);
 
     // the numbers the period holds
     const ps = seen.rank?.providers || [];
@@ -707,25 +864,31 @@ magpie.plugin("doctor", (ctx) => {
     stats.append(stat(t("Output speed"), dout ? Math.round(dout / (dms / 1000)) + " tok/s" : "—", t("After the first token")));
     stats.append(stat(t("Succeeded on the first try"), calls ? ((calls - retried) / calls * 100).toFixed(1) + "%" : "—", t("Without a retry")));
 
-    // what is running right now
+    // what is running right now: one row, the four numbers in one line
     const busy = seen.busy;
     const bl = page.querySelector("#drBusy");
     bl.replaceChildren();
     if (!busy || !busy.owner) {
-      bl.append(row(t("Gateway"), busy ? t("Another magpie on this computer serves it") : t("The gateway is not running"), ""));
+      bl.append(row(t("Gateway"), busy ? t("Another magpie on this computer serves it") : t("The gateway is not running")));
     } else {
       const b = busy.busy || {};
-      bl.append(row(t("Requests running"), t("{n} running · {w} waiting · {t} waiting for a tool", { n: b.requests || 0, w: b.waiting || 0, t: b.tools || 0 }), b.requests || 0));
-      bl.append(row(t("Active requests"), t("{n} in flight", { n: (busy.active || []).length }), (busy.active || []).length));
+      const active = (busy.active || []).length;
+      bl.append(row(t("Requests running"),
+        t("{n} running · {w} waiting · {t} waiting for a tool", { n: b.requests || 0, w: b.waiting || 0, t: b.tools || 0 }) + " · " + t("{n} in flight", { n: active })));
     }
 
-    // the failures, by cause
+    // the failures, by cause: the right column counts, the facts say when and why
     const fails = failsOf(seen.rows);
-    page.querySelector("#drFailCount").textContent = seen.total ? t("{n} requests", { n: seen.total }) : "";
+    page.querySelector("#drFailCount").textContent = seen.total ? t("{shown} / {total} failed requests", { shown: seen.rows.length, total: seen.total }) : "";
     const fl = page.querySelector("#drFails");
     fl.replaceChildren();
     for (const f of fails) {
-      fl.append(row(f.name, [f.why, f.who].filter(Boolean).join(" · "), f.n + "×"));
+      const facts = f.last
+        ? factsLine([t("Last seen {time}", { time: new Date(f.last.t).toLocaleString(intlLang(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) })], true)
+        : null;
+      const r = row(f.name, [f.why, f.who].filter(Boolean).join(" · "), f.n + "×", "dr-bad", facts);
+      if (f.said) r.title = f.said;
+      fl.append(r);
     }
     page.querySelector("#drNoFails").hidden = !!fails.length;
   }
@@ -734,10 +897,13 @@ magpie.plugin("doctor", (ctx) => {
   function drawHost() {
     const p = seen.proc;
     const stats = page.querySelector("#drHostStats");
+    const idl = page.querySelector("#drProcId");
+    const pl = page.querySelector("#drProc");
     stats.replaceChildren();
+    pl.replaceChildren();
     if (!p) {
       stats.append(stat(t("Memory"), t("Not collected yet"), ""));
-      page.querySelector("#drProc").replaceChildren();
+      if (idl) idl.hidden = true;
       return;
     }
     const mb = (b) => Math.round((b || 0) / 1048576) + " MB";
@@ -745,10 +911,12 @@ magpie.plugin("doctor", (ctx) => {
     stats.append(stat(t("Processor time"), p.cpuKnown ? Math.round(p.cpuTotal || 0) + " s" : t("This system does not report it"), p.numCPU ? t("{n} cores", { n: p.numCPU }) : ""));
     stats.append(stat(t("Go threads"), p.goroutines || 0, t("Threads Go is running")));
     stats.append(stat(t("Usage records dropped"), p.usageDrops || 0, p.usageDrops ? t("The ledger could not write them") : t("None")));
-    const pl = page.querySelector("#drProc");
-    pl.replaceChildren();
-    pl.append(row(t("Orphan agent processes"), t("Not collected yet"), ""));
-    pl.append(row(t("This machine's CPU, memory and disk"), t("Not collected yet"), ""));
+    // the process the page is talking to, from the read it already made
+    if (idl) {
+      idl.textContent = [t("The process serving this page"), p.program, p.pid ? "pid " + p.pid : "", p.uptime].filter(Boolean).join(" · ");
+      idl.hidden = false;
+    }
+    pl.append(row(t("Orphan agent processes"), t("Not collected yet")));
   }
 
   // ---- the models tab ----------------------------------------------------
@@ -764,13 +932,13 @@ magpie.plugin("doctor", (ctx) => {
   function copyDiag() {
     const btn = page?.querySelector("#drCopyDiag");
     if (!btn) return;
-    const rests = lastProviders.flatMap(restLines);
+    const { rests, on, failed } = summary();
     const lines = ["magpie Doctor · " + new Date().toLocaleString(intlLang())];
     if (lastGateway) lines.push(t("Gateway") + " " + t(lastGateway.running ? "running" : "not running"));
     lines.push([
-      t("providers") + ": " + lastProviders.filter((p) => !p.off).length,
-      t("Resting now") + ": " + rests.length,
-      t("failed lately") + ": " + seen.total,
+      t("Providers in use") + ": " + on,
+      t("Resting keys & accounts") + ": " + rests.length,
+      t("Failed requests") + ": " + failed,
     ].join(" · "));
     for (const x of rests) lines.push("- " + [x.p.name, x.name, restName(x.rest), restBack(x.rest.until)].filter(Boolean).join(" · "));
     copy(lines.join("\n"), t("Diagnosis"), btn);
@@ -794,6 +962,17 @@ magpie.plugin("doctor", (ctx) => {
     const ids = p.chosen?.length ? p.chosen : (p.models || []).filter((m) => m.on).map((m) => m.id);
     return ids.filter((id) => p.decideTest || !drDecides(p, id));
   };
+  // testLabel is the button's and the question's line: how many models a
+  // run would ask, singular when it is one
+  const testLabel = (n, question) => {
+    if (question) return n === 1 ? t("Test {n} model?", { n }) : t("Test {n} models?", { n });
+    return n === 1 ? t("Test {n} model", { n }) : t("Test {n} models", { n });
+  };
+  // testOutcomeText is a run's last line: how many passed, and each failed
+  // model with why, drawn the same after a redraw as when the run ended
+  const testOutcomeText = (o) => o.failed
+    ? t("{passed} passed, {failed} failed: {list}", { passed: o.passed, failed: o.failed, list: o.fails.map((f) => f.mid + " — " + (f.why || t("no answer"))).join("; ") })
+    : t("{passed} passed, {failed} failed", { passed: o.passed, failed: 0 });
   const drCapBadges = (caps) => {
     const out = [];
     for (const [k, letter] of [["tools", "T"], ["vision", "V"], ["stream", "S"]]) {
@@ -807,6 +986,175 @@ magpie.plugin("doctor", (ctx) => {
   };
 
   let modelTesting = 0; // a Test models run in flight: don't redraw its card
+  // each provider's last Test models outcome, so a redraw (the tab's own
+  // 45-second read, a search, a period switch) keeps the counts and the
+  // failed models' reasons instead of dropping them with the button's line
+  const testOutcome = new Map();
+  // the providers whose turned-off models are unfolded, by provider id
+  const openOff = new Set();
+  // what each model said it is, by "provider/model": kept in localStorage so
+  // a look at it stays across a restart too. It is a self-report, not a
+  // secret, so it is safe there; kept to the last 400 models.
+  const IDENT_KEY = "magpie.doctor.ident";
+  const identOf = (() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(IDENT_KEY) || "{}");
+      return new Map(Object.entries(v && typeof v === "object" ? v : {}));
+    } catch {
+      return new Map();
+    }
+  })();
+  const saveIdent = () => {
+    try {
+      let o = Object.fromEntries(identOf);
+      const ks = Object.keys(o);
+      if (ks.length > 400) o = Object.fromEntries(ks.slice(-400).map((k) => [k, o[k]]));
+      localStorage.setItem(IDENT_KEY, JSON.stringify(o));
+    } catch {}
+  };
+  // the T·V·S a Test all settled, by "provider/model": kept in localStorage
+  // too, so a test's result stays across a restart (the last 400)
+  const CAPS_KEY = "magpie.doctor.caps";
+  const capsOf = (() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(CAPS_KEY) || "{}");
+      return new Map(Object.entries(v && typeof v === "object" ? v : {}));
+    } catch {
+      return new Map();
+    }
+  })();
+  const saveCaps = () => {
+    try {
+      let o = Object.fromEntries(capsOf);
+      const ks = Object.keys(o);
+      if (ks.length > 400) o = Object.fromEntries(ks.slice(-400).map((k) => [k, o[k]]));
+      localStorage.setItem(CAPS_KEY, JSON.stringify(o));
+    } catch {}
+  };
+  // the last failure's words, by "provider/model", for this visit
+  const testErr = new Map();
+  // modelStatOf is the model's numbers in the tab's period, by provider/model:
+  // its calls, failures, first token and speed, and the ranking's score and
+  // grade where the period held enough calls to rank it. A model under the
+  // ranking's gate is still here, without a score.
+  function modelStatOf(p, m) {
+    const all = seen.modelStats?.models || seen.modelStats || {};
+    return all[p.id + "/" + m.id] || null;
+  }
+  const kNum = (n) => (n == null || n === 0 ? "—" : n >= 1e6 ? Math.round(n / 1e5) / 10 + "M" : n >= 1000 ? Math.round(n / 1000) + "k" : String(n));
+  function healthCell(grade, score) {
+    if (!grade) {
+      const dash = el("div", "dr-num dr-hcell", "—");
+      dash.title = t("Not ranked in this period");
+      return dash;
+    }
+    const h = el("div", "dr-hcell");
+    h.append(el("span", "dr-gr " + grade, grade), el("span", "dr-hs", score != null ? String(score) : ""));
+    return h;
+  }
+  // what this visit's Test all said of each model, by "provider/model":
+  // the identity itself is kept in localStorage too, the verdict comes
+  // from Go (provider.CompareIdentity) and is this visit's until the next
+  // reload reads the persisted one
+  const verdictOf = new Map();
+  // modelIdentity reads a model's self-report: the server's kept copy
+  // (providers.json's caps or caps.json's probe) first, so a restart shows
+  // it, then this visit's own store; it is a self-report, not proof.
+  function modelIdentity(p, m) {
+    return p.caps?.[m.id]?.identity || p.capProbe?.models?.[m.id]?.identity || identOf.get(p.id + "/" + m.id) || "";
+  }
+  // identityVerdict is Go's comparison of the self-report with the label:
+  // "same", "different" or "unknown" — never the window's own guess.
+  function identityVerdict(p, m) {
+    return verdictOf.get(p.id + "/" + m.id) || p.caps?.[m.id]?.identityMatch || p.capProbe?.models?.[m.id]?.identityMatch || "";
+  }
+  // factsFor is the small line under a row: the score's parts, what it failed
+  // with, the upstream name requests go out under, and what it is — the
+  // numbers are the row's columns
+  function factsFor(p, m, st) {
+    const ref = p.id + "/" + m.id;
+    const box = el("div", "dr-facts");
+    const add = (k, v) => { if (v == null || v === "") return; const s = el("span", ""); s.append(el("span", "dr-fk", k + " "), el("span", "", String(v))); box.append(s); };
+    const push = (txt) => { const s = el("span", ""); s.append(el("span", "dr-fk", txt)); box.append(s); };
+    if (st && st.parts && st.parts.length) {
+      const pv = (key) => { const x = st.parts.find((z) => z.key === key); return x ? Math.round(x.points) : 0; };
+      push(t("Score parts: served {a}, stood {b}, fast {c}, soon {d}, fresh {e}", { a: pv("served"), b: pv("stood"), c: pv("fast"), d: pv("soon"), e: pv("fresh") }));
+    }
+    if (st && st.causes && st.causes.length) push(t("Failure causes") + ": " + st.causes.map((c) => drCause(c.key) + " " + c.count).join(" · "));
+    add(t("Input"), m.inputs && m.inputs.length ? m.inputs.join("/") : "");
+    add(t("Output"), m.outputs && m.outputs.length ? m.outputs.join("/") : "");
+    add(t("Model reasoning levels"), m.efforts && m.efforts.length ? (m.efforts.length > 1 ? m.efforts[0] + "…" + m.efforts[m.efforts.length - 1] : m.efforts[0]) : "");
+    if (m.free) add(t("Model price"), t("Free"));
+    else if (m.price && (m.price.input || m.price.output)) add(t("Model price"), "$" + m.price.input + "/$" + m.price.output + "/M");
+    add(t("Release day"), m.released);
+    add(t("Protocol"), m.api || (m.auto && m.auto.length ? m.auto.join("/") : ""));
+    // the upstream name is what requests go out under, always shown: the
+    // wire name, else the vendor's id, else magpie's own, with the id it
+    // differs from
+    const up = m.wire || m.vendor || m.id;
+    if (up) add(t("Upstream model name"), up + (up !== m.id ? " · " + t("renamed from {id}", { id: m.id }) : ""));
+    if (m.load != null) add(t("Model load"), Math.round(m.load) + "%");
+    const known = modelIdentity(p, m);
+    if (known) {
+      push(t("It says: {text} (self-report, for reference only)", { text: known }));
+      if (identityVerdict(p, m) === "different") push(t("Its self-report names another model: {text}", { text: known }));
+    }
+    const terr = testErr.get(ref);
+    if (terr) push(t("Last test failed: {why}", { why: terr }));
+    return box;
+  }
+  // buildRow is one model's row: name, T·V·S, health, context/output, calls,
+  // success/fail, first token/speed, last check — the period's model stats
+  function buildRow(p, m) {
+    const ref = p.id + "/" + m.id;
+    const st = modelStatOf(p, m);
+    const r = el("div", "dr-mrow");
+    r.setAttribute("data-dr-model", m.id);
+    const who = el("div", "dr-mname");
+    const txt = el("div", "dr-mtext");
+    txt.append(el("div", "name", m.name || m.id));
+    if (m.name && m.name !== m.id) txt.append(el("div", "sub", m.id));
+    who.append(txt, el("span", "dr-tick", ""));
+    r.append(who);
+    const caps = el("div", "dr-mcaps");
+    caps.append(...drCapBadges(capsOf.get(ref) || p.caps?.[m.id]));
+    r.append(caps);
+    const hcell = healthCell(st?.grade, st?.score);
+    const mismatch = identityVerdict(p, m) === "different";
+    if (mismatch) {
+      const flag = el("span", "dr-mismatch", "≠");
+      flag.title = t("Its self-report names another model: {text}", { text: modelIdentity(p, m) });
+      hcell.append(flag);
+    }
+    if (st && st.calls > 0 && st.calls < 20) {
+      const thin = el("span", "dr-thin", "?");
+      thin.title = t("Only {n} calls this period — the score has a small sample", { n: st.calls });
+      hcell.append(thin);
+    }
+    r.append(hcell);
+    r.append(el("div", "dr-num dr-ctx", kNum(m.context) + " / " + kNum(m.output)));
+    const calls = st?.calls || 0;
+    r.append(el("div", "dr-num dr-calls", calls ? kNum(calls) : "—"));
+    const errors = st?.errors || 0;
+    r.append(el("div", "dr-num dr-rate", calls ? Math.round(((calls - errors) / calls) * 100) + "% / " + errors : "—"));
+    const ttft = st?.timed && st.ttft ? Math.round(st.ttft) : 0;
+    const speed = st?.tps ? Math.round(st.tps) : 0;
+    r.append(el("div", "dr-num dr-speed", (ttft ? ttft + "ms" : "—") + " / " + (speed ? speed + "t/s" : "—")));
+    const at = p.capProbe?.models?.[m.id];
+    const when = at
+      ? (at.ok ? "" : t("failed") + " · ") +
+        (at.at ? new Date(at.at).toLocaleString(intlLang(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "") +
+        (at.interval ? " · " + t("checked every {n} day(s)", { n: Math.round(at.interval / 86400000) }) : "")
+      : t("Not collected yet");
+    r.append(el("div", "dr-num dr-mcheck", when));
+    return r;
+  }
+  function modelBlock(p, m, off) {
+    const box = el("div", "dr-mblock" + (off ? " dr-off" : ""));
+    box.append(buildRow(p, m), factsFor(p, m, modelStatOf(p, m)));
+    return box;
+  }
+
   function drawModelTab(providers) {
     if (modelTesting) return;
     const list = page.querySelector("#drModelList");
@@ -817,24 +1165,170 @@ magpie.plugin("doctor", (ctx) => {
     const matchP = (p) => !q || [p.id, p.name].some((s) => (s || "").toLowerCase().includes(q));
     const matchM = (m) => (m.id || "").toLowerCase().includes(q) || (m.name || "").toLowerCase().includes(q);
     list.replaceChildren();
+    const isSel = (p, m) => (p.chosen && p.chosen.length ? p.chosen.includes(m.id) : m.on !== false);
     const have = (providers || []).filter((p) => (p.models || []).length);
-    const rows = [];
+    const blocks = [];
     for (const p of have) {
       const pm = matchP(p);
-      const models = (p.models || []).filter((m) => pm || matchM(m));
-      if (pm || models.length) rows.push({ p, models });
+      const all = p.models || [];
+      const matched = all.filter((m) => pm || matchM(m));
+      const used = q ? matched : all.filter((m) => isSel(p, m));
+      const unused = q ? [] : all.filter((m) => !isSel(p, m));
+      if (used.length || unused.length) blocks.push({ p, used, unused });
     }
     if (search) search.hidden = !have.length;
     none.hidden = !!have.length;
-    noMatch.hidden = !(q && have.length && !rows.length);
+    noMatch.hidden = !(q && have.length && !blocks.length);
     if (q) noMatch.textContent = t("No model matches “{q}”.", { q });
-    if (!rows.length) return;
-    for (const { p, models } of rows) {
+    if (!blocks.length) return;
+    for (const { p, used, unused } of blocks) {
       const card = el("section", "dr-model-card");
       const head = el("div", "dr-head");
       const open = linkBtn(t("Open provider"), () => openProvider(p.id), "dr-open");
-      head.append(el("b", "", p.name || p.id), el("span", "grow"), open);
+      // the dropdown after the provider opens its turned-off models
+      const drop = el("button", "dr-drop" + (openOff.has(p.id) ? " open" : ""));
+      drop.type = "button";
+      drop.append(el("span", "lbl", openOff.has(p.id) ? t("Hide {n} not in use", { n: unused.length }) : t("Show {n} not in use", { n: unused.length })), el("span", "cv", "▾"));
+      if (unused.length) drop.onclick = () => { if (openOff.has(p.id)) openOff.delete(p.id); else openOff.add(p.id); drawModelTab(lastProviders); };
+      else drop.hidden = true;
+      // the test button sits in the provider's own row, beside Open provider
+      const ids = drTestIds(p);
+      const why = drNoTest(p);
+      const controls = [];
+      let run = "";
+      const say = el("div", "hint dr-model-result");
+      const was = testOutcome.get(p.id);
+      if (was) say.textContent = testOutcomeText(was);
+      const stop = () => {
+        for (const ctl of controls.splice(0)) ctl.abort();
+        if (run) api("provider/teststop", { run }).catch(() => {});
+      };
+      // one button for all three, one request for the provider's models:
+      // does it answer, what can it do (T·V·S), and what does it say it is;
+      // each row ticks as its own answer lands
+      let tb = null;
+      const runTest = async (btn) => {
+        run = Math.random().toString(36).slice(2);
+        const ctl = new AbortController();
+        controls.push(ctl);
+        modelTesting++;
+        testOutcome.delete(p.id);
+        btn.textContent = t("Stop");
+        const total = ids.length;
+        let done = 0;
+        const fails = [];
+        say.textContent = t("Tested {n} of {total}", { n: 0, total });
+        const tick = (mid, bad, why) => {
+          const row = card.querySelector(`[data-dr-model="${CSS.escape(mid)}"]`);
+          if (row) row.classList.add(bad ? "dr-err" : "dr-done");
+          const mark = row?.querySelector(".dr-tick");
+          if (mark) { mark.textContent = bad ? "✗" : "✓"; if (bad && why) mark.title = why; }
+          if (bad) {
+            testErr.set(p.id + "/" + mid, why);
+            fails.push({ mid, why });
+          }
+          done += 1;
+          say.textContent = t("Tested {n} of {total}", { n: done, total });
+        };
+        try {
+          // one request for every model: the server asks them a few at a
+          // time, and each answer lands on its own row
+          const r = await api("provider/test", { id: p.id, test: ids, caps: true, identity: true, run }, null, ctl.signal);
+          const results = new Map((r.results || []).map((got) => [got.model, got]));
+          const kept = {};
+          for (const mid of ids) {
+            const got = results.get(mid);
+            if (got) {
+              const ref = p.id + "/" + mid;
+              const row = card.querySelector(`[data-dr-model="${CSS.escape(mid)}"]`);
+              const r2 = card.querySelector(`[data-dr-model="${CSS.escape(mid)}"] .dr-mcaps`);
+              if (r2 && got.caps) {
+                capsOf.set(ref, got.caps);
+                saveCaps();
+                r2.replaceChildren(...drCapBadges(got.caps));
+              }
+              if (got.identity) {
+                identOf.set(ref, got.identity);
+                saveIdent();
+                verdictOf.set(ref, got.identityMatch || "");
+                // the row's flag appears as the answer lands, as a reload
+                // would draw it from the kept verdict
+                if (got.identityMatch === "different" && row) {
+                  const hcell = row.querySelector(".dr-hcell");
+                  if (hcell && !hcell.querySelector(".dr-mismatch")) {
+                    const flag = el("span", "dr-mismatch", "≠");
+                    flag.title = t("Its self-report names another model: {text}", { text: got.identity });
+                    hcell.append(flag);
+                  }
+                }
+              }
+              // the result goes with the provider too (providers.json,
+              // POST provider/caps), so the Doctor reads it after a restart
+              // instead of only from localStorage
+              const one = { ...(got.caps || {}) };
+              if (got.identity) one.identity = got.identity;
+              if (Object.keys(one).length) {
+                // the page's own copy too, so a redraw this visit reads the
+                // answer just in, not the one before it
+                if (!p.caps) p.caps = {};
+                p.caps[mid] = { ...(p.caps[mid] || {}), ...one };
+                if (got.identity) p.caps[mid].identityMatch = got.identityMatch || "";
+                kept[mid] = one;
+              }
+            }
+            tick(mid, !got || !!got.error, got?.error);
+          }
+          // one post for every model's result, not one a model: the run's
+          // answers go with the provider together
+          if (Object.keys(kept).length) api("provider/caps", { id: p.id, capsResults: kept }).catch(() => {});
+          if (!ctl.signal.aborted) {
+            // the run's outcome stays, on this line and through a redraw:
+            // how many passed, and each failed model with its reason,
+            // where the read time used to replace it
+            const failed = fails.length, passed = total - failed;
+            const outcome = { passed, failed, fails };
+            testOutcome.set(p.id, outcome);
+            say.textContent = testOutcomeText(outcome);
+          }
+        } catch (e) {
+          if (!ctl.signal.aborted) for (const mid of ids) tick(mid, true, String(e?.message || e));
+        } finally {
+          const i = controls.indexOf(ctl);
+          if (i >= 0) controls.splice(i, 1);
+          modelTesting--;
+          if (!controls.length) btn.textContent = btn.dataset.label;
+        }
+      };
+      if (ids.length && !why) {
+        const label = testLabel(ids.length, false);
+        tb = el("button", "text action dr-testbtn", label);
+        tb.type = "button";
+        tb.dataset.label = label;
+        // a real, billable run: say how many models and what each one asks
+        // for before the first request goes out
+        tb.onclick = async () => {
+          if (controls.length) { stop(); return; }
+          // hold the card while the question is open, so a read landing
+          // behind it can't replace the button the run then draws into
+          modelTesting++;
+          let ok = false;
+          try {
+            ok = await confirmAction(
+              testLabel(ids.length, true),
+              t("Each model is sent up to 5 real requests to its provider: one answer, three capability probes and one identity question. They may be billed or may use up a rate limit."),
+              label,
+            );
+          } finally {
+            modelTesting--;
+          }
+          if (ok) await runTest(tb);
+        };
+      }
+      head.append(el("b", "", p.name || p.id), drop, el("span", "grow"), open);
+      if (tb) head.append(tb);
       card.append(head);
+      if (why) card.append(el("p", "hint dr-model-why", why));
+      if (tb) card.append(say);
       // what a desktop app on this computer lists and magpie does not: the
       // real model list is read from the app's own config, read-only
       const cat = (lastCatalogs || []).find((c) => c.provider === p.id && (c.models || []).length);
@@ -846,90 +1340,29 @@ magpie.plugin("doctor", (ctx) => {
           card.append(el("p", "hint dr-cat-miss", t("On {app}'s list, not here: {ids}", { app: cat.app, ids: said })));
         }
       }
-      const ids = drTestIds(p);
-      const why = drNoTest(p);
-      if (ids.length && !why) {
-        const acts = el("div", "dr-acts dr-model-acts");
-        const controls = [];
-        let run = "";
-        const say = el("div", "hint dr-model-result");
-        const stop = () => {
-          for (const ctl of controls.splice(0)) ctl.abort();
-          api("provider/teststop", { run }).catch(() => {});
-        };
-        const button = (label, caps) => {
-          const b = el("button", "text action", label);
-          b.type = "button";
-          b.dataset.label = label;
-          b.onclick = () => (controls.length ? stop() : runTest(b, caps));
-          return b;
-        };
-        const tm = button(t("Test models"), false), tc = button(t("Test capabilities"), true);
-        acts.append(tm, tc);
-        const runTest = async (btn, caps) => {
-          run = Math.random().toString(36).slice(2);
-          const ctl = new AbortController();
-          controls.push(ctl);
-          modelTesting++;
-          for (const b of [tm, tc]) b.textContent = t("Stop");
-          say.textContent = "";
-          try {
-            const body = { id: p.id, test: ids, run };
-            if (caps) body.caps = true;
-            const r = await api("provider/test", body, null, ctl.signal);
-            const byModel = new Map((r.results || []).map((x) => [x.model, x]));
-            for (const m of (p.models || [])) {
-              const r2 = card.querySelector(`[data-dr-model="${CSS.escape(m.id)}"] .dr-mcaps`);
-              if (!r2) continue;
-              const got = byModel.get(m.id);
-              if (got?.caps) r2.replaceChildren(...drCapBadges(got.caps));
-            }
-            say.textContent = t("Read {time}", { time: new Date().toLocaleTimeString(intlLang()) });
-          } catch (e) {
-            if (!ctl.signal.aborted) statusErr(e);
-          } finally {
-            const i = controls.indexOf(ctl);
-            if (i >= 0) controls.splice(i, 1);
-            modelTesting--;
-            if (!controls.length) {
-              tm.textContent = tm.dataset.label;
-              tc.textContent = tc.dataset.label;
-            }
-          }
-        };
-        card.append(acts, say);
-      } else if (why) {
-        card.append(el("p", "hint dr-model-why", why));
+      // the used models in the table; a turned-off one waits behind the
+      // provider's dropdown (a search shows its matches alone)
+      const headCells = () => {
+        const h = el("div", "dr-mrow dr-mhead");
+        h.append(
+          el("span", "", t("Model")), el("span", "", "T · V · S"), el("span", "", t("Model health")),
+          el("span", "", t("Context / output")), el("span", "", t("Calls in the period")),
+          el("span", "", t("Success / fail")), el("span", "", t("First token / speed")),
+          el("span", "", t("Last automatic check")),
+        );
+        return h;
+      };
+      if (used.length) {
+        const list2 = el("div", "dr-mtable");
+        list2.append(headCells());
+        for (const m of used) list2.append(modelBlock(p, m, false));
+        card.append(list2);
       }
-      // the dimensions, named: what the checks settle, how fast it answers,
-      // and when it was last asked on its own
-      const list2 = el("div", "dr-mtable");
-      const head2 = el("div", "dr-mrow dr-mhead");
-      head2.append(el("span", "", t("Model")), el("span", "", "T · V · S"), el("span", "", t("First token")), el("span", "", t("Output speed")), el("span", "", t("Last automatic check")));
-      list2.append(head2);
-      for (const m of models) {
-        const r = el("div", "dr-mrow");
-        r.setAttribute("data-dr-model", m.id);
-        const who = el("div", "dr-mname");
-        who.append(el("div", "name", m.name || m.id));
-        if (m.name && m.name !== m.id) who.append(el("div", "sub", m.id));
-        r.append(who);
-        const caps = el("div", "dr-mcaps");
-        caps.append(...drCapBadges(p.caps?.[m.id]));
-        r.append(caps);
-        const sp = seen.speeds?.[p.id + "/" + m.id];
-        r.append(el("div", "dr-mnum", sp?.ttft ? Math.round(sp.ttft) + " ms" : "—"));
-        r.append(el("div", "dr-mnum", sp?.tps ? Math.round(sp.tps) + " tok/s" : "—"));
-        const at = p.capProbe?.models?.[m.id];
-        const when = at
-          ? (at.ok ? "" : t("failed") + " · ") +
-            (at.at ? new Date(at.at).toLocaleString(intlLang(), { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "") +
-            (at.interval ? " · " + t("checked every {n} day(s)", { n: Math.round(at.interval / 86400000) }) : "")
-          : t("Not collected yet");
-        r.append(el("div", "dr-mcheck", when));
-        list2.append(r);
+      if (openOff.has(p.id) && unused.length) {
+        const lu = el("div", "dr-mtable dr-mtable-off");
+        for (const m of unused) lu.append(modelBlock(p, m, true));
+        card.append(lu);
       }
-      card.append(list2);
       list.append(card);
     }
   }

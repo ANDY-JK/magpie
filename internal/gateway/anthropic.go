@@ -1071,11 +1071,8 @@ func anthropicBody(r *Request, model, host string, replay bool) []byte {
 			out["top_p"] = *r.TopP
 		}
 		// top_k goes beside whichever of the two is sent; thinking takes
-		// none of the three. A Chat client's seed, penalties and logit_bias
-		// have no Messages field and are dropped.
-		if r.TopK != nil {
-			out["top_k"] = *r.TopK
-		}
+		// none of the three (see carryToMessages)
+		carryToMessages(out, r)
 	}
 	if s := r.Format.schema(); len(s) > 0 {
 		oc, _ := out["output_config"].(map[string]any)
@@ -1147,6 +1144,17 @@ func anthropicBody(r *Request, model, host string, replay bool) []byte {
 	}
 	b, _ := marshalBody(out, "messages")
 	return b
+}
+
+// carryToMessages writes the sampling fields a Messages request has of its
+// own, from the IR's one set of carried fields: top_k alone. A Chat
+// client's seed, frequency_penalty, presence_penalty and logit_bias have no
+// Messages field and are dropped. The caller writes top_k only where
+// thinking is off: thinking takes none with it.
+func carryToMessages(out map[string]any, r *Request) {
+	if r.TopK != nil {
+		out["top_k"] = *r.TopK
+	}
 }
 
 // pairToolBlocks mends the tool exchange of a request built for a Messages
@@ -1733,7 +1741,7 @@ func (e *anthropicEncoder) event(ev Event) {
 			// the same type a 413 JSON body carries (writeErrorSaid)
 			typ = "request_too_large"
 		}
-		failed := map[string]any{"type": typ, "message": ev.Text}
+		failed := map[string]any{"type": typ, "message": saysPassing(ev.Status, ev.Text)}
 		if ev.Code != "" {
 			failed["code"] = ev.Code // preserve the upstream error type, including refusals
 		}

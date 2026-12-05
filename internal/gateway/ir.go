@@ -252,8 +252,10 @@ type Request struct {
 	// (top_k is no Chat field, but some clients send it and a Messages
 	// upstream takes it), and a Gemini request's generationConfig seed,
 	// presencePenalty, frequencyPenalty and topK. A protocol with no such
-	// field is sent the request without it, the rest unchanged (buildChat,
-	// anthropicBody, buildCodeAssistSent).
+	// field is sent the request without it, the rest unchanged: each
+	// protocol's carry point writes what its API has (carryToChat,
+	// carryToMessages, carryToGemini), and Responses has none of them
+	// (carryToResponses).
 	Seed             *int64
 	FrequencyPenalty *float64
 	PresencePenalty  *float64

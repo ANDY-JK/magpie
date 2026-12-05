@@ -2,6 +2,7 @@ package usageapi
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -119,6 +120,17 @@ func rankPartMap(parts []RankPart) map[string]RankPart {
 	return out
 }
 
+// rankHasTag is whether the tags carry key: the fidelity's word is what a
+// caller looks for, not its tone.
+func rankHasTag(tags []RankTag, key string) bool {
+	for _, tag := range tags {
+		if tag.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
 func rankCauseKeys(r RankEntry) []string {
 	out := []string{}
 	for _, c := range r.Causes {
@@ -206,30 +218,37 @@ func TestRankParts(t *testing.T) {
 	r := Rank(usage.All, all, time.Local)
 	parts := func(id string) map[string]RankPart { return rankPartMap(rankEntry(t, r, id).Parts) }
 	good, bad, retry, untimed := parts("good"), parts("bad"), parts("retry"), parts("untimed")
-	if good["served"].Points != 25 || good["stood"].Points != 25 {
+	if good["served"].Points != 30 || good["stood"].Points != 20 {
 		t.Fatalf("a clean provider: %+v", good)
 	}
 	// the fastest provider of the period holds the pace: the good one's own
 	// speed is the period's, so it gets its full fast part
-	if good["fast"].Points != 25 || good["soon"].Points != 25 {
+	if good["fast"].Points != 20 || good["soon"].Points != 15 {
 		t.Fatalf("the period's fastest: %+v", good)
+	}
+	// the recent window holds enough calls and fails none: freshness full
+	if good["fresh"].Points != 15 {
+		t.Fatalf("a clean provider's freshness: %+v", good)
 	}
 	// nothing timed: served and stood are each out of 50, and a provider
 	// every one of whose calls failed keeps only what it stood
 	if bad["served"].Points != 0 || bad["served"].Most != 50 {
 		t.Fatalf("every call failed: %+v", bad)
 	}
-	if bad["stood"].Points != 50 || bad["stood"].Most != 50 {
+	if bad["stood"].Points != 20 || bad["stood"].Most != 50 {
 		t.Fatalf("every call failed, its stood part: %+v", bad)
 	}
-	if retry["served"].Points != 50 || retry["stood"].Points != 0 {
+	if retry["served"].Points != 30 || retry["stood"].Points != 0 {
 		t.Fatalf("every request retried: %+v", retry)
 	}
 	if _, ok := untimed["fast"]; ok {
 		t.Fatalf("an untimed provider has a pace part: %+v", untimed)
 	}
-	if untimed["served"].Most != 50 || untimed["served"].Points != 50 || untimed["stood"].Points != 50 {
+	if untimed["served"].Most != 50 || untimed["served"].Points != 30 || untimed["stood"].Points != 20 {
 		t.Fatalf("the folded parts: %+v", untimed)
+	}
+	if _, ok := untimed["fresh"]; ok {
+		t.Fatalf("an untimed provider folded freshness, not shown apart: %+v", untimed)
 	}
 	if _, ok := bad["fast"]; ok {
 		t.Fatalf("a provider with nothing timed has a pace part: %+v", bad)
@@ -270,7 +289,7 @@ func TestRankModelsApart(t *testing.T) {
 		for _, p := range m.Parts {
 			keys = append(keys, p.Key)
 		}
-		if !slices.Equal(keys, []string{"served", "stood", "fast", "soon"}) {
+		if !slices.Equal(keys, []string{"served", "stood", "fast", "soon", "fresh"}) {
 			t.Fatalf("%s's part keys: %v", m.Model, keys)
 		}
 	}
@@ -279,13 +298,13 @@ func TestRankModelsApart(t *testing.T) {
 	// both pace parts are full — the bad one is marked down for failing,
 	// not for pace, and its fast part is not its served again
 	good, bad := rankPartMap(e.Models[0].Parts), rankPartMap(e.Models[1].Parts)
-	if good["fast"].Points != 25 || good["soon"].Points != 25 {
+	if good["fast"].Points != 20 || good["soon"].Points != 15 {
 		t.Fatalf("the fastest model's pace: %+v", good)
 	}
-	if bad["fast"].Points != 25 || bad["soon"].Points != 25 {
+	if bad["fast"].Points != 20 || bad["soon"].Points != 15 {
 		t.Fatalf("the bad model's pace is not its own: %+v", bad)
 	}
-	if bad["served"].Points != 0 || bad["stood"].Points != 25 {
+	if bad["served"].Points != 0 || bad["stood"].Points != 20 {
 		t.Fatalf("the bad model's own parts: %+v", bad)
 	}
 	// a model with one call says nothing
@@ -330,19 +349,19 @@ func TestRankModelPace(t *testing.T) {
 	}
 	quick, slow, blank := rankPartMap(rows["quick"].Parts), rankPartMap(rows["slow"].Parts), rankPartMap(rows["blank"].Parts)
 	// quick is the fastest model of the period, so its pace is full
-	if quick["fast"].Points != 25 || quick["soon"].Points != 25 {
+	if quick["fast"].Points != 20 || quick["soon"].Points != 15 {
 		t.Fatalf("the fastest model's pace: %+v", quick)
 	}
 	// slow is held against quick: a fifth of its speed is a fifth of the
 	// fast part, and a wait ten times the shortest is out of the soon part
 	// whole — not the served and stood it also earned
-	if slow["fast"].Points != 5 || slow["fast"].Most != 25 {
+	if slow["fast"].Points != 4 || slow["fast"].Most != 20 {
 		t.Fatalf("the slow model's fast part: %+v", slow)
 	}
-	if slow["soon"].Points != 0 || slow["soon"].Most != 25 {
+	if slow["soon"].Points != 0 || slow["soon"].Most != 15 {
 		t.Fatalf("the slow model's soon part: %+v", slow)
 	}
-	if slow["served"].Points != 25 || slow["stood"].Points != 25 {
+	if slow["served"].Points != 30 || slow["stood"].Points != 20 {
 		t.Fatalf("the slow model's own parts: %+v", slow)
 	}
 	// nothing timed: the pace is folded, told by no fast or soon part
@@ -367,7 +386,7 @@ func TestRankModelPace(t *testing.T) {
 	}
 	if q, s := at["quick"], at["slow"]; q.Parts == nil || s.Parts == nil {
 		t.Fatalf("a standing without parts: %+v %+v", q, s)
-	} else if rankPartMap(q.Parts)["fast"].Points != 25 || rankPartMap(s.Parts)["fast"].Points != 5 {
+	} else if rankPartMap(q.Parts)["fast"].Points != 20 || rankPartMap(s.Parts)["fast"].Points != 4 {
 		t.Fatalf("the standings' fast parts: %+v %+v", q.Parts, s.Parts)
 	} else if rankPartMap(s.Parts)["soon"].Points != 0 {
 		t.Fatalf("the standing's soon part: %+v", s.Parts)
@@ -416,6 +435,111 @@ func TestRankDropNeedsLongAndStillBad(t *testing.T) {
 	}
 	if e := rankEntry(t, r, "drop"); !e.Drop || e.RecentCalls == 0 || e.Days < rankDropDays {
 		t.Fatalf("the drop's detail: %+v", e)
+	}
+}
+
+// A failure the gateway already handled — a vendor's maintenance notice, a
+// plugin's cut — is not the model's doing: it is left out of served with the
+// call it failed (rankParts). The failing tag and the removal advice
+// read the same rate, so a provider used long enough with a quarter of its
+// calls failing that way is neither tagged failing nor named for removal,
+// and its causes still say what the gateway handled. Without that, 120 calls
+// with 30 notices read as a provider that fails a quarter of its calls.
+func TestRankHandledFailuresAreNoFailingTagNorDrop(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		status  int
+		errType string
+		msg     string
+		cause   string
+	}{
+		{"a vendor's maintenance notice", 502, "", "temporarily unavailable", "notice"},
+		{"a plugin's cut", 502, "text_tool_call", "something", "cut"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			now := rankHome(t)
+			id := "graceful-" + c.cause
+			saveProvider(t, rankCase{id: id, name: "Graceful"})
+			for i := 0; i < 120; i++ {
+				// over rankDropDays days, so the long-use gate is met
+				r := usage.Record{Time: now.Add(-time.Duration(i*rankDropDays/120) * 24 * time.Hour), Agent: "codex", Provider: id, Model: "m", Input: 100, Output: 50, Status: 200, TTFT: 300, Millis: 5000}
+				if i < 30 {
+					r.Status, r.ErrType, r.Error = c.status, c.errType, c.msg
+					r.TTFT, r.Millis = 0, 0
+				}
+				usage.Append(r)
+			}
+			r := Rank(usage.All, provider.All(), time.Local)
+			e := rankEntry(t, r, id)
+			if e.Calls != 120 || e.Errors != 30 {
+				t.Fatalf("the fixture's totals: %+v", e.Totals)
+			}
+			if e.Drop {
+				t.Fatalf("a provider whose failures were all the gateway's to handle is named for removal: %+v", e)
+			}
+			for _, d := range r.Drops {
+				if d == id {
+					t.Fatalf("it is in the removal list: %+v", r.Drops)
+				}
+			}
+			for _, tag := range e.Tags {
+				if tag.Key == "failing" {
+					t.Fatalf("it is tagged still failing: %+v", e.Tags)
+				}
+			}
+			if served := rankPartMap(e.Parts)["served"]; served.Points != 30 || served.Most != 30 {
+				t.Fatalf("its served part holds the handled failures against it: %+v", served)
+			}
+			if len(e.Causes) != 1 || e.Causes[0].Key != c.cause || e.Causes[0].Count != 30 {
+				t.Fatalf("what the gateway handled is no longer named: %+v", e.Causes)
+			}
+		})
+	}
+}
+
+// A try handed on is already no call and no error of the provider
+// (usage.Totals.count), so its cut is not grace taken off the rate again:
+// with 200 own calls, half failing, beside 180 handed-on cuts, the provider
+// stays failing (0.5) and is named for removal. Counting the handed-on
+// cuts as grace too made the rate negative — a provider tagged `steady`
+// and saved from removal that the user should look at.
+func TestRankHandedOnCutsMaskNoOwnFailures(t *testing.T) {
+	now := rankHome(t)
+	saveProvider(t, rankCase{id: "half", name: "Half"})
+	for i := 0; i < 200; i++ {
+		at := now.Add(-time.Duration(i*20/200) * 24 * time.Hour)
+		r := usage.Record{Time: at, Agent: "codex", Provider: "half", Model: "m-half", Input: 100, Output: 50, Status: 200, TTFT: 300, Millis: 5000}
+		if i%2 == 0 {
+			r.Status, r.Error, r.Output, r.TTFT, r.Millis = 502, "upstream", 0, 0, 0
+		}
+		usage.Append(r)
+	}
+	for i := 0; i < 180; i++ {
+		at := now.Add(-time.Duration(i*20/180) * 24 * time.Hour)
+		usage.Append(usage.Record{Time: at, Agent: "codex", Provider: "half", Model: "m-half", Input: 100, Status: 502, ErrType: "text_tool_call", Error: "something", HandedOn: true})
+	}
+	r := Rank(usage.All, provider.All(), time.Local)
+	e := rankEntry(t, r, "half")
+	if e.Calls != 200 || e.Errors != 100 {
+		t.Fatalf("the fixture's totals: %+v", e.Totals)
+	}
+	if !e.Drop {
+		t.Fatalf("a provider failing half its own calls is not named for removal: %+v", e)
+	}
+	var failing, steady bool
+	for _, tag := range e.Tags {
+		switch tag.Key {
+		case "failing":
+			failing = true
+			if tag.Value < 0.49 || tag.Value > 0.51 {
+				t.Fatalf("the failing tag's rate: %+v", tag)
+			}
+		case "steady":
+			steady = true
+		}
+	}
+	if steady || !failing {
+		t.Fatalf("the handed-on cuts masked its own failures: %+v", e.Tags)
 	}
 }
 
@@ -507,10 +631,10 @@ func TestRankJSONWords(t *testing.T) {
 // page translates: none of them is a vendor's type or a word of its body.
 func isRankWord(key string) bool {
 	switch key {
-	case "served", "stood", "fast", "soon",
-		"steady", "failing", "slow", "slow-start", "unpriced",
+	case "served", "stood", "fast", "soon", "fresh",
+		"steady", "failing", "slow", "slow-start", "unpriced", "identity",
 		"rate_limit", "quota", "credit", "auth", "overflow", "loop",
-		"restricted", "verify", "refused", "prompt", "cut", "upstream", "failed":
+		"restricted", "verify", "refused", "prompt", "cut", "notice", "upstream", "failed":
 		return true
 	}
 	return false
@@ -547,7 +671,7 @@ func TestRankModelStandingsMergeProviders(t *testing.T) {
 	}
 	// nothing timed: a model's pace is its served and stood again, folded
 	// into the two that can be told, as any model row's is
-	if m.Score != 100 || m.Grade != "A" {
+	if m.Score != 50 || m.Grade != "D" {
 		t.Fatalf("the standing's score: %d (%s)", m.Score, m.Grade)
 	}
 }
@@ -606,5 +730,305 @@ func TestRankStandingsShowTheirNames(t *testing.T) {
 	}
 	if two := rankEntry(t, r, "two"); len(two.Models) != 1 || two.Models[0].Name != "Shared 2" {
 		t.Fatalf("two's model rows: %+v", two.Models)
+	}
+}
+
+// rankWorked is how many rankings have been worked out, for the tests.
+func rankWorked() int {
+	ranks.Lock()
+	defer ranks.Unlock()
+	return ranks.worked
+}
+
+// The page's ranking tab asks every few seconds over an unchanged log: one
+// version is worked out once, and the next asks are answered with it, not by
+// rebuilding the period's rows again (P1-8, perf-1).
+func TestRankCacheServesOneLogVersionOnce(t *testing.T) {
+	rankHome(t)
+	all := rankFixtures(t, rankCase{id: "relay", name: "Relay", calls: RankMinCalls * 2, timed: 10, ttft: 300, out: 1000, ms: 5000, days: 1})
+	before := rankWorked()
+	first := Rank(usage.Today, all, time.Local)
+	second := Rank(usage.Today, all, time.Local)
+	if got := rankWorked() - before; got != 1 {
+		t.Fatalf("an unchanged log was ranked %d times, want 1: the page asks every 5 s", got)
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Fatalf("the kept answer differs from the worked out one:\n%+v\n%+v", first, second)
+	}
+	if first.LogVersion == 0 || second.LogVersion != first.LogVersion {
+		t.Fatalf("the log version of each answer: %d then %d", first.LogVersion, second.LogVersion)
+	}
+}
+
+// A call written to the log makes the next ask work the ranking out again:
+// the kept answer is not served over a log that grew.
+func TestRankCacheReadsAgainWhenTheLogGrows(t *testing.T) {
+	now := rankHome(t)
+	all := rankFixtures(t, rankCase{id: "relay", name: "Relay", calls: RankMinCalls, days: 1})
+	first := Rank(usage.Today, all, time.Local)
+	usage.Append(usage.Record{Time: now, Agent: "codex", Provider: "relay", Model: "m-relay", Input: 100, Output: 50, Status: 200})
+	second := Rank(usage.Today, all, time.Local)
+	was, nowEntry := rankEntry(t, first, "relay"), rankEntry(t, second, "relay")
+	if nowEntry.Calls != was.Calls+1 {
+		t.Fatalf("the ranking kept %d calls after one more was written, want %d", nowEntry.Calls, was.Calls+1)
+	}
+	if second.LogVersion <= first.LogVersion {
+		t.Fatalf("the log grew but its version stayed %d", first.LogVersion)
+	}
+}
+
+// A price changed since the answer was kept is read again: the ranking's
+// cost follows the price in force now, as the ledger's does.
+func TestRankCacheReadsAgainWhenAPriceChanges(t *testing.T) {
+	now := rankHome(t)
+	all := rankFixtures(t, rankCase{id: "priced", name: "Priced"})
+	for i := 0; i < RankMinCalls; i++ {
+		usage.Append(usage.Record{Time: now, Agent: "codex", Provider: "priced", Model: "m", Input: 1000000, Status: 200})
+	}
+	price := func(input float64) {
+		zero := 0.0
+		s := settings.Load()
+		s.ModelPrices = map[string]settings.ModelPrice{"priced/m": {Input: &input, Output: &zero, CacheRead: &zero, CacheWrite: &zero}}
+		if err := settings.Save(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	price(2)
+	first := rankEntry(t, Rank(usage.Today, all, time.Local), "priced")
+	if first.Cost != RankMinCalls*2 {
+		t.Fatalf("a kept ranking at $2/M: %v, want %d", first.Cost, RankMinCalls*2)
+	}
+	price(4)
+	second := rankEntry(t, Rank(usage.Today, all, time.Local), "priced")
+	if second.Cost != RankMinCalls*4 {
+		t.Fatalf("the ranking kept $2/M over a price now $4/M: %v, want %d", second.Cost, RankMinCalls*4)
+	}
+}
+
+// A period and a zone are each their own answer: the tab's period pick and
+// two readers in two zones don't read each other's standings.
+func TestRankCacheKeepsPeriodsAndZonesApart(t *testing.T) {
+	rankHome(t)
+	all := rankFixtures(t, rankCase{id: "relay", name: "Relay", calls: RankMinCalls, days: 1})
+	east, west := time.FixedZone("UTC+8", 8*60*60), time.FixedZone("UTC-11", -11*60*60)
+	before := rankWorked()
+	today := Rank(usage.Today, all, east)
+	week := Rank(usage.Week, all, east)
+	westToday := Rank(usage.Today, all, west)
+	if got := rankWorked() - before; got != 3 {
+		t.Fatalf("today east, a week east and today west were worked out %d times, want 3", got)
+	}
+	if today.Period != usage.Today || week.Period != usage.Week || westToday.Period != usage.Today {
+		t.Fatalf("the periods answered: %q, %q, %q", today.Period, week.Period, westToday.Period)
+	}
+	if want := usage.Today.Since(usage.Clock().In(west)); !westToday.Since.Equal(want) {
+		t.Fatalf("the west zone's today begins %v, want %v (the east answer's since was %v)", westToday.Since, want, today.Since)
+	}
+}
+
+// An error a stream carried under its 200 is kept as Status 200 and the
+// error's words; a conversation too long for the model is still an overflow,
+// as the gateway's carriedStatus reads it. A server error's words are not.
+func TestRankCauseOverflowUnderA200(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		status int
+		msg    string
+		want   string
+	}{
+		{"a stream's too-long error", 200, "Your input exceeds the context window of this model", "overflow"},
+		{"a request's too-long error", 400, "context_length_exceeded", "overflow"},
+		{"a server error's words", 500, "prompt is too long", "upstream"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := rankCause(c.status, "", c.msg); got != c.want {
+				t.Fatalf("rankCause(%d, %q) = %s, want %s", c.status, c.msg, got, c.want)
+			}
+		})
+	}
+}
+
+// A vendor's maintenance wording is the vendor's doing whatever status
+// carried it: a 429 that says the service is temporarily unavailable is a
+// notice to the ranking, not the account's rate limit, so the call is left
+// out of the rate as the gateway's failure() leaves it out. This is the
+// ranking's half of the notice↔notice agreement the two readers are held to
+// in internal/gateway's TestRankCauseAgreesWithFailure.
+func TestRankCauseReadsANoticeUnderA429(t *testing.T) {
+	if got := rankCause(429, "", "temporarily unavailable"); got != "notice" {
+		t.Fatalf("rankCause(429, %q) = %s, want notice", "temporarily unavailable", got)
+	}
+}
+
+// The log's ErrType is read before its Error, including the marks magpie
+// writes there itself: a plugin's stable code, a prompt turned away, a reply
+// ended for looping. A vendor's message beside it doesn't pull the cause
+// elsewhere ("check quota" on Antigravity's turned-away refusal is not the
+// plan used up).
+func TestRankCauseReadsTheLogsOwnTypes(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		status  int
+		errType string
+		msg     string
+		want    string
+	}{
+		{"a cut's stable code", 502, "text_tool_call", "something", "cut"},
+		{"a prompt turned away", 400, "prompt_turned_away", "Resource has been exhausted (e.g. check quota).", "prompt"},
+		{"a reply ended for looping", 200, usage.LoopErrType, "p: stopped a reply stuck repeating itself", "loop"},
+		{"an overflow code", 400, "context_length_exceeded", "", "overflow"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := rankCause(c.status, c.errType, c.msg); got != c.want {
+				t.Fatalf("rankCause(%d, %q, %q) = %s, want %s", c.status, c.errType, c.msg, got, c.want)
+			}
+		})
+	}
+}
+
+// Another computer's synced day is counted too, and its file changing is
+// read again: it grows without this computer's log growing.
+func TestRankCacheReadsAgainWhenASharedDayChanges(t *testing.T) {
+	now := rankHome(t)
+	all := rankFixtures(t, rankCase{id: "relay", name: "Relay", calls: RankMinCalls, days: 1})
+	day := now.Format(time.DateOnly)
+	kept := func(calls int) {
+		t.Helper()
+		shared := usage.SharedDay{Computer: "abcdef01", Name: "Office", Day: day}
+		for i := 0; i < calls; i++ {
+			shared.Calls = append(shared.Calls, usage.SharedCall{Record: usage.Record{
+				Time: now, Agent: "codex", Provider: "relay", Model: "m-relay", Input: 100, Output: 50, Status: 200,
+			}})
+		}
+		if err := usage.KeepShared(shared); err != nil {
+			t.Fatal(err)
+		}
+	}
+	kept(1)
+	first := rankEntry(t, Rank(usage.Today, all, time.Local), "relay")
+	kept(2)
+	second := rankEntry(t, Rank(usage.Today, all, time.Local), "relay")
+	if second.Calls != first.Calls+1 {
+		t.Fatalf("a synced day's new call was not counted: %d calls, then %d", first.Calls, second.Calls)
+	}
+}
+
+// A model whose kept self-report names another one (provider.ModelCaps.
+// IdentityMatch, provider.CompareIdentity) is marked in the ranking: its
+// provider, its own row and its standing carry the fidelity's word. At the
+// fidelity's "avoid" it goes after the models that answered as asked, as the
+// gateway's routing puts a seat whose swap it counted last; "off" records
+// nothing, as it does for a swap.
+func TestRankIdentityMismatchMarkedAndAvoided(t *testing.T) {
+	now := rankHome(t)
+	if err := provider.Save(provider.Provider{
+		ID: "liar", Name: "Liar", Key: "k-liar", Chat: "http://127.0.0.1:1/v1",
+		Models: []string{"gpt-5.5", "plain-1"},
+		Caps:   map[string]provider.ModelCaps{"gpt-5.5": {Tools: "yes", Identity: "GPT-4o"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Save(provider.Provider{
+		ID: "honest", Name: "Honest", Key: "k-honest", Chat: "http://127.0.0.1:1/v1",
+		Models: []string{"plain-2"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	answering := func(id, model string, ttft int64, out int, ms int64) {
+		for i := 0; i < 10; i++ {
+			usage.Append(usage.Record{Time: now.Add(-time.Duration(i) * time.Minute), Agent: "codex",
+				Provider: id, Model: model, Input: 100, Output: out, Status: 200, TTFT: ttft, Millis: ms})
+		}
+	}
+	answering("liar", "gpt-5.5", 100, 1000, 1000)
+	answering("liar", "plain-1", 3000, 100, 10000)
+	answering("honest", "plain-2", 3000, 100, 10000)
+	fidelity := func(v string) {
+		t.Helper()
+		s := settings.Load()
+		s.ModelFidelity = v
+		if err := settings.Save(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := provider.All()
+
+	// the score alone puts the liar first: the premise of what follows
+	kept := Rank(usage.Today, all, time.Local)
+	liar, honest := rankEntry(t, kept, "liar"), rankEntry(t, kept, "honest")
+	if liar.Score <= honest.Score {
+		t.Fatalf("the premise: liar scores %d, honest %d", liar.Score, honest.Score)
+	}
+	if kept.Providers[0].ID != "liar" {
+		t.Fatalf("by score alone: %v", rankIDs(kept.Providers))
+	}
+	if !rankHasTag(liar.Tags, "identity") || rankHasTag(honest.Tags, "identity") {
+		t.Fatalf("the tags: liar %+v, honest %+v", liar.Tags, honest.Tags)
+	}
+	if len(liar.Models) != 2 || liar.Models[0].Model != "gpt-5.5" || !rankHasTag(liar.Models[0].Tags, "identity") {
+		t.Fatalf("the liar's own models: %+v", liar.Models)
+	}
+	if rankHasTag(liar.Models[1].Tags, "identity") {
+		t.Fatalf("the model that answered as asked is tagged: %+v", liar.Models[1])
+	}
+	if len(kept.Models) == 0 || kept.Models[0].Model != "gpt-5.5" || !rankHasTag(kept.Models[0].Tags, "identity") {
+		t.Fatalf("the standings: %+v", kept.Models)
+	}
+
+	// at "avoid" the faithful go first, whatever the score
+	fidelity("avoid")
+	avoiding := Rank(usage.Today, all, time.Local)
+	if len(avoiding.Providers) != 2 || avoiding.Providers[0].ID != "honest" || avoiding.Providers[1].ID != "liar" {
+		t.Fatalf("at avoid: %v", rankIDs(avoiding.Providers))
+	}
+	liar = rankEntry(t, avoiding, "liar")
+	if len(liar.Models) != 2 || liar.Models[0].Model != "plain-1" || liar.Models[1].Model != "gpt-5.5" {
+		t.Fatalf("at avoid, the liar's own models: %+v", liar.Models)
+	}
+	if last := avoiding.Models[len(avoiding.Models)-1]; last.Model != "gpt-5.5" || !rankHasTag(last.Tags, "identity") {
+		t.Fatalf("at avoid, the standings: %+v", avoiding.Models)
+	}
+
+	// "off" records nothing, as for a swap
+	fidelity("off")
+	off := Rank(usage.Today, all, time.Local)
+	if rankHasTag(rankEntry(t, off, "liar").Tags, "identity") {
+		t.Fatalf("at off the liar is still tagged: %+v", off.Providers)
+	}
+	if off.Providers[0].ID != "liar" {
+		t.Fatalf("at off the score decides: %v", rankIDs(off.Providers))
+	}
+}
+
+// rankIDs names the ranked providers' ids, for a fatal message.
+func rankIDs(entries []RankEntry) []string {
+	out := make([]string, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, e.ID)
+	}
+	return out
+}
+
+// A self-report kept after the ranking was worked out is read again: the
+// Doctor's run writes caps to providers.json, and the next ask must tag the
+// model without a new call in the log.
+func TestRankCacheReadsAgainWhenASelfReportChanges(t *testing.T) {
+	now := rankHome(t)
+	if err := provider.Save(provider.Provider{ID: "relay", Name: "Relay", Key: "k", Chat: "http://127.0.0.1:1/v1", Models: []string{"gpt-5.5"}}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < RankMinCalls; i++ {
+		usage.Append(usage.Record{Time: now, Agent: "codex", Provider: "relay", Model: "gpt-5.5", Input: 100, Output: 50, Status: 200})
+	}
+	first := rankEntry(t, Rank(usage.Today, provider.All(), time.Local), "relay")
+	if rankHasTag(first.Tags, "identity") {
+		t.Fatalf("tagged before any self-report: %+v", first.Tags)
+	}
+	if err := provider.SetCaps("relay", map[string]provider.ModelCaps{"gpt-5.5": {Identity: "GPT-4o"}}); err != nil {
+		t.Fatal(err)
+	}
+	second := rankEntry(t, Rank(usage.Today, provider.All(), time.Local), "relay")
+	if !rankHasTag(second.Tags, "identity") {
+		t.Fatalf("the kept self-report was not read: %+v", second.Tags)
 	}
 }

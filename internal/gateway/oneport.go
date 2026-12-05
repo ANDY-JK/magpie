@@ -31,6 +31,9 @@ var clientPrefixes = []string{
 	// the key page (KeyPagePath): a key's holder opens it at the address
 	// they give their agents
 	KeyPagePath,
+	// the process's probes (probes.go): a proxy or an orchestrator checking
+	// the one address `magpie web` serves asks there, not on a page route
+	"/healthz", "/readyz",
 }
 
 // ClientPath: p is one of the gateway's client routes, which `magpie web`

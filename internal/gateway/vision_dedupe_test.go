@@ -248,7 +248,7 @@ func TestCanceledRequestAsksNoMoreDescriptions(t *testing.T) {
 func TestCanceledWhileDescribingKeepsItsRoute(t *testing.T) {
 	s, _ := canceledWhileDescribing(t)
 	rs := routesOf(s, "probe/text")
-	if len(rs) != 1 || !rs[0].Done || rs[0].Status != 499 || !strings.Contains(rs[0].Error, "canceled") {
+	if len(rs) != 1 || !rs[0].Done || !rs[0].Turn || rs[0].Status != 499 || !strings.Contains(rs[0].Error, "canceled") {
 		t.Fatalf("the canceled request's routes: %+v", rs)
 	}
 }

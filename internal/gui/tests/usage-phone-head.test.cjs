@@ -80,7 +80,10 @@ const HEAD = () => {
   });
   return { tabs: r("#usageTab"), opts, menu: r("#usageRangeMenu"), menuText: document.querySelector("#usageRangeMenu").textContent,
     period: r("#period"), sess: r("#sessRange"), cost: r("#usageCost"), every: r("#usageEvery"), live: document.querySelector("#usageEvery").classList.contains("live"),
-    wide: [document.documentElement, document.querySelector(".usage-head")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className || e.tagName} ${e.scrollWidth}/${e.clientWidth}`) };
+    // the head's frosted strip reaches 12px into the view's padding by design
+    // (.lib-head::before), so the bar's own scrollWidth is not the measure;
+    // what must not run wider than the phone is the page itself
+    wide: [document.documentElement].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => `${e.className || e.tagName} ${e.scrollWidth}/${e.clientWidth}`) };
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {

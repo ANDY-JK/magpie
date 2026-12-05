@@ -99,6 +99,9 @@ func TestGatewayKeyAccountsHoldAKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	setAccounts(t, keys[0].ID, "codex/me@example.com")
+	var said []string
+	AllDownAlert = func(model string) { said = append(said, model) }
+	t.Cleanup(func() { AllDownAlert = nil })
 	*heads = nil
 	code, body := post(secrets[0])
 	var e struct {
@@ -108,6 +111,9 @@ func TestGatewayKeyAccountsHoldAKey(t *testing.T) {
 	if code != 403 || e.Error.Type != "permission_error" || !strings.Contains(e.Error.Message, `"Held"`) ||
 		!strings.Contains(e.Error.Message, "is not allowed to use the accounts behind") || !strings.Contains(e.Error.Message, "codex/me@example.com") {
 		t.Fatalf("every account held out: %d %s", code, body)
+	}
+	if len(said) != 1 || said[0] == "" {
+		t.Fatalf("the held-out outage said as %v, want it once", said)
 	}
 	if len(*heads) != 0 {
 		t.Fatalf("a held-out request reached a provider: %v", *heads)

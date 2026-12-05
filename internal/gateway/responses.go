@@ -1484,6 +1484,9 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 			out["top_p"] = *r.TopP
 		}
 	}
+	// the sampling fields the other protocols carry have no Responses
+	// field, and are left out here (carryToResponses)
+	carryToResponses(out, r)
 	// Fast goes to OpenAI's own backends; another's may not know the tier
 	if r.Fast && (host == "chatgpt.com" || host == "api.openai.com") {
 		out["service_tier"] = "priority"
@@ -1566,6 +1569,14 @@ func buildResponses(r *Request, model, host string, rejectTemp bool) []byte {
 	// every turn after it too (#2222)
 	return pairToolItems(b)
 }
+
+// carryToResponses leaves the IR's carried sampling fields out: a Responses
+// request has no seed, frequency_penalty, presence_penalty, top_k or
+// logit_bias, so one translated to Responses is sent without them, the rest
+// unchanged. It stands beside the other protocols' carry points
+// (carryToChat, carryToMessages, carryToGemini) so a field added to the IR
+// is looked for here too.
+func carryToResponses(map[string]any, *Request) {}
 
 // responsesTool is t as a Responses function tool. strict is said, as
 // Codex says it: left out, the ChatGPT backend holds the schema to strict
@@ -2399,7 +2410,7 @@ func (e *responsesEncoder) event(ev Event) {
 		if ev.Code != "" {
 			code = ev.Code
 		}
-		failed := map[string]any{"code": code, "message": ev.Text}
+		failed := map[string]any{"code": code, "message": saysPassing(ev.Status, ev.Text)}
 		saidError(failed, ev.Said)
 		e.send("response.failed", map[string]any{"response": e.response("failed", map[string]any{"error": failed})})
 	}

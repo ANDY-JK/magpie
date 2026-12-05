@@ -133,6 +133,25 @@ func TestCodexCompactCutSummaryIsNoSummary(t *testing.T) {
 	}
 }
 
+// A summary stream broken off with an ordinary error — an upstream that
+// fell over, a quota reached — is the compaction failing: Codex is told
+// 502, never handed the words before it as the summary, nor magpie's own.
+// Only a stream whose words say the request was too large lets the
+// compaction go on as text (summaryTooLargeSaid): read as a 413 alone,
+// every failure was a byte cap and the turn ended 200 with a local
+// summary.
+func TestCodexCompactBrokenOffStreamStaysAFailure(t *testing.T) {
+	f := &fake{t: t, reply: sse(`data: {"type":"response.failed","response":{"id":"r1","status":"failed","error":{"code":"server_error","message":"upstream fell over"}}}`)}
+	setup(t, provider.Responses, f)
+	code, body := codexPost(t, compact404Request)
+	if code != 502 || !strings.Contains(body, "upstream fell over") {
+		t.Fatalf("the broken-off summary was not the compaction's failure: %d %s", code, body)
+	}
+	if strings.Contains(body, magpieCompaction) {
+		t.Errorf("the failure became magpie's own summary: %s", body)
+	}
+}
+
 // With nobody left to fail over to, a summary stream the candidate cut
 // short is followed by magpie's own summary, as when no model can be asked
 // at all (#3526): Codex, told a 502, asked the same huge summary over three

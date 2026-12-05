@@ -23,7 +23,10 @@ import (
 // fresh record, a failure not yet due, and one due the same day it failed
 // wait.
 func TestCapProbeDueByItsGates(t *testing.T) {
-	now := time.Now()
+	// midday today: a record an hour old is still the same day's, whatever
+	// hour the test runs (a run just after midnight made it yesterday's)
+	today := time.Now()
+	now := time.Date(today.Year(), today.Month(), today.Day(), 12, 0, 0, 0, today.Location())
 	if !capProbeDueNow(capProbeRecord{}, false, now) {
 		t.Fatal("never asked: due")
 	}
@@ -258,6 +261,27 @@ func TestCapProbesOutliveRestart(t *testing.T) {
 	}
 }
 
+// A probe's self-report and Go's verdict on it are kept in caps.json and
+// read again after a restart: the Doctor reads them there, not only from
+// the browser's own store.
+func TestCapProbeIdentityOutlivesRestart(t *testing.T) {
+	resetCapProbes()
+	t.Cleanup(func() { resetCapProbes() })
+	capProbesDone(capProbeKey{"p", "gpt-5.5"}, true, "T✓", "GPT-4o")
+	// the process that made it is gone: only the file is left
+	capProbes.Lock()
+	capProbes.recs = map[capProbeKey]capProbeRecord{}
+	capProbes.Unlock()
+	capProbesLoaded.Lock()
+	capProbesLoaded.from = map[string]bool{}
+	capProbesLoaded.Unlock()
+	loadCapProbes()
+	at, ok := CapProbeOf("p").Models["gpt-5.5"]
+	if !ok || at.Identity != "GPT-4o" || at.IdentityMatch != "different" {
+		t.Fatalf("the kept identity: %+v, %v, want the self-report and a different verdict", at, ok)
+	}
+}
+
 // A probe that fails marks nothing but its own record: no note to the
 // health a route reads, no letters kept with the provider, and the next
 // ask waits the backoff out.
@@ -401,13 +425,17 @@ func TestCapProbeOneAsksAndKeeps(t *testing.T) {
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 		switch {
+		case bytes.Contains(b, []byte("Reply with only the name")):
+			// the identity probe: its answer names the model, as a real
+			// model's would, in the API's own shape
+			w.Write([]byte(`{"choices":[{"message":{"content":"m"}}]}`))
 		case bytes.Contains(b, []byte(`"stream":true`)):
 			// the stream probe: events, then the end
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.Write([]byte("data: {\"delta\":\"hi\"}\n\ndata: [DONE]\n\n"))
 		case bytes.Contains(b, []byte("image_url")):
 			// the vision probe: answered
-			w.Write([]byte("blue"))
+			w.Write([]byte(`{"choices":[{"message":{"content":"blue"}}]}`))
 		default:
 			// the test itself, and the tools probe: a call made
 			w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"magpie_probe","arguments":"{}"}}]}}]}`))
@@ -424,12 +452,20 @@ func TestCapProbeOneAsksAndKeeps(t *testing.T) {
 	if !ok || !r.OK || r.Said != "T✓ V✓ S✓" {
 		t.Fatalf("what the ask settled: %+v, %v", r, ok)
 	}
+	if r.Identity != "m" {
+		t.Fatalf("the identity the probe kept: %q, want the model's own words", r.Identity)
+	}
+	if at := CapProbeOf("capprobe").Models["m"]; at.Identity != "m" || at.IdentityMatch != "same" {
+		t.Fatalf("the probe state's identity: %+v, want the words and Go's verdict", at)
+	}
 	saved, err := provider.Find("capprobe")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if caps := saved.Caps["m"]; caps.Tools != "yes" || caps.Vision != "yes" || caps.Stream != "yes" {
 		t.Fatalf("what the provider keeps: %+v", caps)
+	} else if caps.Identity != "m" || caps.IdentityMatch != "same" {
+		t.Fatalf("the provider keeps identity %+v, want it beside the letters", caps)
 	}
 }
 

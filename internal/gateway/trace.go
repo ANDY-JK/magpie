@@ -53,12 +53,20 @@ type Route struct {
 	imageTurn     string
 	imageCaller   string
 	imageProvider string
-	// turn: a request of an agent's turn, for the notification that it is
-	// done (turns); dirOf, the folder its body says, read once as a turn
-	// starts; tools, whether its reply called a tool; offFeed, it left
-	// the trace unfinished (drop, trim) and the route-events feed was
-	// told it went, so it hears no more of it
-	turn          bool
+	// Turn: a request of an agent's turn, for the notification that it is
+	// done (turns), and for the day's availability fold, which counts a
+	// turn but not the calls an agent makes on the side. It is written
+	// without omitempty, so a line says "turn": false as surely as true;
+	// only an older line, without the field, leaves the fold guessing.
+	// dirOf, the folder its body says, read once as a turn starts; tools,
+	// whether its reply called a tool; offFeed, it left the trace
+	// unfinished (drop, trim) and the route-events feed was told it went,
+	// so it hears no more of it
+	Turn bool `json:"turn"`
+	// turnBegun: turns.begin counted this route (turndone.go). A row marked
+	// a turn as it ends — a request held before routing, giveUp — was never
+	// counted, and its end takes no other request's place in the turn.
+	turnBegun     bool
 	offFeed       bool
 	dirOf         func() string
 	tools         *toolScan
@@ -872,6 +880,18 @@ func (t *trace) restsOf(r *Route) []Rest {
 		}
 	}
 	return out
+}
+
+// triesOf is a copy of r's tries, read under the trace's lock: a reader
+// outside the serve loop (downSaid) tells the local plugin host's failure
+// from a vendor's without touching the route in place.
+func (t *trace) triesOf(r *Route) []Try {
+	if r == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]Try{}, r.Tries...)
 }
 
 func (t *trace) update(r *Route, f func(r *Route)) {

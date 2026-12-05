@@ -118,14 +118,18 @@ func TestHistoryLineOmitsUnreadCandidateFields(t *testing.T) {
 
 	// The day's tallies still fold the line: both order candidates counted,
 	// the answered one's try counted.
-	var tallies = map[string]*Tally{}
-	foldTally(tallies, line)
-	k1, _ := json.Marshal([]string{"codex", "alice"})
-	k2, _ := json.Marshal([]string{"codex", "bob"})
-	if a := tallies[string(k1)]; a == nil || a.Tried != 1 || a.OK != 1 || a.Provider != "codex" || a.Model != "gpt-5.5" {
-		t.Errorf("the answered candidate's tally: %+v (want %s)", a, k1)
+	var tallies = map[tallyID]*Tally{}
+	var decoded tallied
+	if err := json.Unmarshal(line, &decoded); err != nil {
+		t.Fatal(err)
 	}
-	if a := tallies[string(k2)]; a == nil || a.Provider != "codex" || a.Kind != "account" {
-		t.Errorf("the other candidate's tally: %+v (want %s)", a, k2)
+	foldTally(tallies, &decoded)
+	k1 := tallyKey(talliedWeighed{Kind: "account", Provider: "codex", Who: "alice"})
+	k2 := tallyKey(talliedWeighed{Kind: "account", Provider: "codex", Who: "bob"})
+	if a := tallies[k1]; a == nil || a.Tried != 1 || a.OK != 1 || a.Provider != "codex" || a.Model != "gpt-5.5" {
+		t.Errorf("the answered candidate's tally: %+v (want %s)", a, k1.key())
+	}
+	if a := tallies[k2]; a == nil || a.Provider != "codex" || a.Kind != "account" {
+		t.Errorf("the other candidate's tally: %+v (want %s)", a, k2.key())
 	}
 }

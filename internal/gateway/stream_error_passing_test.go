@@ -75,6 +75,11 @@ func TestGroupLastFailureInStreamSaysItPasses(t *testing.T) {
 	k := keepHeldAfter
 	keepHeldAfter = 30 * time.Millisecond
 	t.Cleanup(func() { keepHeldAfter = k })
+	// the keepalive must come before the FirstToken deadline below, not at
+	// the same instant: watch looks every watchEvery, so 10ms of it
+	w := watchEvery
+	watchEvery = 10 * time.Millisecond
+	t.Cleanup(func() { watchEvery = w })
 	fresh(t)
 	keepFast(t, keepaliveGap, 20*time.Millisecond, keepaliveLongest)
 	a := &slowStart{wait: 10 * time.Second}

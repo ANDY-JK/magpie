@@ -105,7 +105,10 @@ func (h *holdWriter) passOver(b []byte) {
 	if o.spoke && len(o.pending) > 0 {
 		rest := o.pending
 		o.pending = nil
-		h.refusalAfter(rest)
+		if keep, cut := h.refusalAfter(rest); cut {
+			h.noticeCut(rest, keep)
+			return
+		}
 		h.out(rest)
 	}
 	h.flush()

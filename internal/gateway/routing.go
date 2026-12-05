@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/catalog"
+	"github.com/yetone/magpie/internal/failwords"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/routes"
 	"github.com/yetone/magpie/internal/settings"
@@ -436,17 +437,15 @@ var (
 	// RESOURCE_EXHAUSTED. A 5xx's words don't: a relay's 500 "当前模型 …
 	// 负载已经达到上限，请稍后重试" is its load's limit, not the plan's (#1418).
 	quotaCodes = regexp.MustCompile(`(?i)limit reached\|\d{10}\b|usage_limit_reached|RESOURCE_EXHAUSTED`)
-	// cutWords: a plugin's own error for the turn its upstream's stream
-	// died mid-call: the model wrote its tool call as text, the text
-	// stopped before the call was whole, and the plugin ends the turn as a
-	// failure "the gateway can retry or fail over" — its words, shared by
-	// the plugins that read text-form calls (magpie-community/plugins#38,
-	// packages/trae and packages/qoder's CUT_SHORT; #2873). The Qoder
-	// plugin's NAMELESS is one too: qfmodel began a native tool call and
-	// never named it, twice, before anything of the reply was given — the
-	// model's glitch, not the account's, and asked again it mostly answers
-	// (magpie-community/plugins#579)
-	cutWords = regexp.MustCompile(`(?i)tool call, written as text, was cut short|native tool call has no name; it is not sent on as a tool`)
+	// keyQuotaExhausted: sub2api's middleware code for a key's own total
+	// quota used up (API_KEY_QUOTA_EXHAUSTED), whose message words it as
+	// "额度已用完" — the key's allowance, not the account's money, so it is
+	// read before fundingWords. Not quotaCodes as a whole: a 429's
+	// RESOURCE_EXHAUSTED may still be a limit per minute (minuteLimit).
+	keyQuotaExhausted = regexp.MustCompile(`(?i)API_KEY_QUOTA_EXHAUSTED`)
+	// The words that end a turn nobody is at fault for — a plugin's cut, a
+	// vendor's maintenance notice, a conversation too long — live in
+	// internal/failwords: the one place failure() and the ranking read.
 )
 
 // Why a candidate failed, as rest tells it.
@@ -521,6 +520,16 @@ const (
 	// "the gateway can retry or fail over"). The cut isn't the account's
 	// doing: the request is asked again, and nobody rests (#2873)
 	failCut = "cut"
+	// failNotice: the vendor answered 200 with nothing but one
+	// maintenance/upgrade announcement sentence. The account did nothing
+	// wrong; a 200's notice is asked again once, then the next member, and
+	// a 429's next member at once: nobody rests
+	failNotice = "notice"
+	// failHost: the local plugin host quit, is gone, or a write to it
+	// failed (internal/plugin/host.go). Nothing of the vendor or the
+	// account is at fault; the host restarts by itself, the request is
+	// asked again, and nobody rests and no health is counted (scenario-5)
+	failHost = "host"
 )
 
 // loopErrType is the usage log's ErrType for a reply ended for looping
@@ -560,8 +569,14 @@ func carriedStatus(status int, body []byte) int {
 	return status
 }
 
-// failure says why a reply failed.
-func failure(status int, body []byte) string {
+// failure says why a reply failed. errs are the errors a stream's read ended
+// on, when it had any: the local plugin host's own failure is read from its
+// sentinel first, however it words it (hostFailedAny), and its words are the
+// fallback below.
+func failure(status int, body []byte, errs ...error) string {
+	if hostFailedAny(errs...) {
+		return failHost
+	}
 	status = carriedStatus(status, body)
 	if status == http.StatusBadGateway && (proxyDown.Match(body) || bytes.Contains(body, []byte(closedUnsentWords))) {
 		// the proxy didn't take the connection, or the network closed
@@ -578,14 +593,25 @@ func failure(status int, body []byte) string {
 	// the words are matched decoded, too
 	body = wordsOf(body)
 	switch {
-	case cutWords.Match(body):
+	case hostFailed(body):
+		// the local plugin host quit or is restarting: nothing of the
+		// vendor or the account is at fault, and the host comes back by
+		// itself (scenario-5)
+		return failHost
+	case failwords.CutBytes(body):
 		// a plugin ended the turn on purpose: its upstream's stream died
 		// mid-call, and the call it was reading isn't the answer
 		// (plugins#38). The cut is transient and nobody's fault — the next
 		// answer mostly isn't one — so the request is asked again, and
 		// nobody rests (#2873)
 		return failCut
-	case fundingWords.Match(body):
+	case keyQuotaExhausted.Match(body):
+		// the relay's own code for the key's total quota used up: its
+		// allowance, not its money, so it rests as quota although its
+		// message also says "额度已用完", which fundingWords takes for
+		// credit (sub2api)
+		return failQuota
+	case fundingWords.Match(body) && !shortReset(status, body):
 		// an account's own pot of money is spent (scnet's 433 "The team's
 		// funding limit has reached the maximum"): another account of the
 		// provider may still be paid for, so the account rests out of
@@ -598,7 +624,7 @@ func failure(status int, body []byte) string {
 		return failRestricted
 	case restrictedSaid(status, body):
 		return failRestricted
-	case overflowed(status, body):
+	case failwords.Overflow(status, string(body)):
 		// Kimi's "exceeded model token limit" is the conversation's
 		// length, not the plan's
 		return failOther
@@ -621,16 +647,26 @@ func failure(status int, body []byte) string {
 		// a limit per minute, whatever it calls itself: back in a
 		// minute, not a plan used up (minuteWords)
 		return failRate
-	case status == 429 && !creditWords.Match(body) && backSoon(body):
+	case shortReset(status, body):
 		// back within a wait a provider's patience can cover, as it says
 		// itself, whatever else it says: a LAN aggregator's "Usage has
 		// exceeded the frequency limit. … Your usage limit for the
 		// original model will reset in 1 minutes." read as a plan used up
 		// ("usage limit") and went to the agent at once, never waited
 		// for (zoecats on Discord). A limit that says it is back in
-		// hours stays out of quota below
+		// hours stays out of quota below. A vendor's maintenance notice
+		// that also says when it is back is still the notice (failNotice,
+		// as rankCause reads it), not this account's wait.
 		return failRate
 	case status == 429 && rateWords.Match(body) && !plannedWords.Match(urlWords.ReplaceAll(body, nil)):
+		if failwords.NoticeBytes(body) && !rateLimitSaid(body) {
+			// the vendor's maintenance/upgrade wording, typed
+			// "rate_limit_error" like every 429's body is (writeErrorSaid
+			// writes that type for magpie's own answers, and vendors type
+			// theirs so too), with no rate limit of its own words: the
+			// notice it is, and the account isn't charged for the upgrade
+			return failNotice
+		}
 		return failRate
 	case status == http.StatusBadRequest && outputCapWords.Match(body):
 		// the reply's max_tokens, not the account's allowance: "exceeded"
@@ -638,10 +674,29 @@ func failure(status int, body []byte) string {
 		return failOther
 	case status >= 500 && quotaCodes.Match(body), status < 500 && usedUpWords.Match(body), status == 429 && plannedWords.Match(body):
 		return failQuota
+	case status == 429 && failwords.NoticeBytes(body):
+		// a 429 that carries the vendor's maintenance/upgrade wording: the
+		// ranking reads the notice words before a bare rate limit too
+		// (rankCause), so the account isn't charged for the vendor's
+		// upgrade. A plain rate limit under 429 stays failRate below.
+		return failNotice
 	case status == 429:
 		return failRate
+	case failwords.NoticeBytes(body):
+		// a 200 that is only a vendor maintenance/upgrade notice: not an
+		// answer, and not the account's fault — ask again, then the next
+		return failNotice
 	}
 	return failOther
+}
+
+// shortReset says a 429 names a wait a provider's patience covers, with no
+// money spent in it: back soon as it says, whatever plan words it also
+// carries ("额度已用完，30秒后再试": its 30 seconds are the rate, not the
+// account's money). A vendor's maintenance notice is not one (failNotice).
+func shortReset(status int, body []byte) bool {
+	return status == http.StatusTooManyRequests && !creditWords.Match(body) &&
+		backSoon(body) && !failwords.NoticeBytes(body)
 }
 
 // minuteLimit says a 429's words name a limit per minute or less
@@ -651,6 +706,18 @@ func failure(status int, body []byte) string {
 func minuteLimit(body []byte) bool {
 	body = urlWords.ReplaceAll(body, nil)
 	return minuteWords.Match(body) && !longWords.Match(body) && !brokeWords.Match(body) && !bytes.Contains(body, []byte("insufficient_quota"))
+}
+
+// rateLimitSaid says a 429's own words name a rate limit (rateWords), not
+// just the type the body carries by shape: every 429 magpie answers with is
+// typed "rate_limit_error" (writeErrorSaid), and the vendors' bodies mostly
+// are too, whatever their message says. A maintenance notice whose message
+// names no rate is the notice it is, not a rate limit of the account's.
+func rateLimitSaid(body []byte) bool {
+	if t := provider.ErrorType(body); t != "" {
+		body = bytes.ReplaceAll(body, []byte(t), nil)
+	}
+	return rateWords.Match(body)
 }
 
 // dashScopeTokenRate: DashScope's (Model Studio's) 429 for the tokens
@@ -682,8 +749,13 @@ func dashScopeRate(p provider.Provider, status int, body []byte) bool {
 // failureOf says why c's reply failed: a Claude account's sign-in that
 // Anthropic refused is told as one (provider/claude_auth.go), passed over
 // till it is signed in again; another vendor saying the same words fails
-// as failure says, and rests as before.
-func failureOf(c candidate, status int, body []byte) string {
+// as failure says, and rests as before. errs are the errors a stream's read
+// ended on: the local plugin host's own failure is read from its sentinel
+// before any of it.
+func failureOf(c candidate, status int, body []byte, errs ...error) string {
+	if hostFailedAny(errs...) {
+		return failHost
+	}
 	status = carriedStatus(status, body)
 	if status >= 400 && c.p.Account != nil && c.p.Account.Agent == "claude" && provider.ClaudeSignInRequired(string(body)) {
 		return failAuth
@@ -1378,8 +1450,10 @@ func endpointPage(body []byte) bool {
 }
 
 // restAfter sets a failed candidate aside for as long as its failure says.
-func (s *Server) restAfter(c candidate, status int, header http.Header, body []byte) Rest {
-	return s.restAfterMarked(c, status, header, body, openRouterSharedPool(body))
+// errs are the errors a stream's read ended on, when it had any: the local
+// plugin host's own failure rests nobody.
+func (s *Server) restAfter(c candidate, status int, header http.Header, body []byte, errs ...error) Rest {
+	return s.restAfterMarked(c, status, header, body, openRouterSharedPool(body), errs...)
 }
 
 // restAfterMarked keeps an upstream routing fact through gateway error
@@ -1389,16 +1463,17 @@ func (s *Server) restAfter(c candidate, status int, header http.Header, body []b
 // quota or credit, a key its vendor refuses, a restriction — while a rate
 // limit's minute to half hour, a proxy the user must start (no time set),
 // a content filter and the request's own cut (By "off") are not.
-func (s *Server) restAfterMarked(c candidate, status int, header http.Header, body []byte, sharedPool bool) Rest {
+func (s *Server) restAfterMarked(c candidate, status int, header http.Header, body []byte, sharedPool bool, errs ...error) Rest {
 	noteSaidLimit(c, status, body)
-	r := s.restAfterFailure(c, status, header, body, sharedPool)
+	r := s.restAfterFailure(c, status, header, body, sharedPool, errs...)
 	noteHardRest(r, time.Now())
 	return r
 }
 
 // restAfterFailure works the rest out: the failure's kind, the time its
-// refusal names or its ladder has reached, and the id it rests by.
-func (s *Server) restAfterFailure(c candidate, status int, header http.Header, body []byte, sharedPool bool) Rest {
+// refusal names or its ladder has reached, and the id it rests by. errs are
+// the errors a stream's read ended on, when it had any.
+func (s *Server) restAfterFailure(c candidate, status int, header http.Header, body []byte, sharedPool bool, errs ...error) Rest {
 	// an error carried under a 200 rests as its own status would, and
 	// says that status where the rest is shown
 	status = carriedStatus(status, body)
@@ -1408,11 +1483,23 @@ func (s *Server) restAfterFailure(c candidate, status int, header http.Header, b
 	// in-flight cap was hit, and every account of it shares the address
 	// the vendor counts (zcodeBusyRest)
 	busy := false
-	why := failureOf(c, status, body)
+	why := failureOf(c, status, body, errs...)
+	if why == failHost {
+		// the local plugin host quit or is restarting (scenario-5): the
+		// vendor and the account are as good as they were, and the host is
+		// asked again once it is back; no rest and no failure counted
+		return Rest{Why: why, Status: status, By: "off", Until: now}
+	}
 	if why == failCut {
 		// a plugin ended the turn on purpose, its upstream's stream having
 		// died mid-call (plugins#38): the account is as good as it was, the
 		// request is asked again, and no rest and no failure counted (#2873)
+		return Rest{Why: why, Status: status, By: "off", Until: now}
+	}
+	if why == failNotice {
+		// the vendor's maintenance/upgrade notice: the account is as good
+		// as it was, and nobody rests — the request is asked again or of
+		// the next member (failNotice), wherever it is rested from
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
 	if header.Get(zdrHeader) != "" || zdrRefused(status, body) {
@@ -1797,8 +1884,10 @@ func (s *Server) restAfterFailure(c candidate, status int, header http.Header, b
 		id = c.restID()
 	}
 	// a ZCode Start Plan trial entry ended or spent is that entry's: the
-	// account's GLM Coding Plan models still answer (#3661)
-	if why == failQuota && zcodeTrialRefused(c, status, body) {
+	// account's GLM Coding Plan models still answer (#3661). The refusal may
+	// have been translated for the client and read again, its message ending
+	// with the agent's retry hint: the trial's own words are what is matched.
+	if why == failQuota && zcodeTrialRefused(c, status, withoutRetryHint(body)) {
 		id = c.restID()
 	}
 	// a relay's 429 that names the model whose credentials cooled down is

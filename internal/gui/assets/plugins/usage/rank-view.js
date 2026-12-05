@@ -6,11 +6,12 @@
 // A caller passes the tier's "still" days and, when it may remove a provider,
 // an onRemove(id, button) callback; without one no Remove button is drawn.
 const RANK_WORDS = {
-  served: "Answers reached", stood: "First try", fast: "Writing pace", soon: "First token",
+  served: "Answers reached", stood: "First try", fast: "Writing pace", soon: "First token", fresh: "Still good now",
   steady: "Reliable", failing: "Still failing", "slow-start": "Late start", unpriced: "No prices held",
   rate_limit: "Rate limited", quota: "Allowance spent", credit: "Out of credit", auth: "Sign-in refused",
   overflow: "Context too long", loop: "Reply loop", restricted: "Account restricted", verify: "Verification asked",
-  refused: "Content refused", prompt: "Prompt refused", cut: "Reply cut short", upstream: "Vendor error", failed: "Failed",
+  refused: "Content refused", prompt: "Prompt refused", cut: "Reply cut short", notice: "Vendor updating", upstream: "Vendor error", failed: "Failed",
+  identity: "Names another model",
 };
 const rankWord = (key) => t(RANK_WORDS[key] || "Failed");
 const rankNum = (n) => Number(n || 0).toLocaleString(intlLang());
@@ -99,7 +100,9 @@ const rankModel = (m, tierStill, onRemove) => {
   const name = el("span", "rank-model-name", m.name || m.model);
   if (m.name && m.name !== m.model) name.title = m.model;
   head.append(name, el("span", "grade " + m.grade.toLowerCase(), m.grade), el("span", "rank-model-score", t("{n} points", { n: rankNum(m.score) })), el("span", "rank-metric", t("{n} requests", { n: rankNum(m.calls) })));
-  row.append(head, rankDetails(m, m.name || m.model, tierStill, onRemove));
+  row.append(head);
+  if (m.tags?.length) row.append(rankTags(m));
+  row.append(rankDetails(m, m.name || m.model, tierStill, onRemove));
   return row;
 };
 const rankCard = (x, tierStill, onRemove) => {

@@ -539,6 +539,9 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 		out["prompt_cache_key"] = r.CacheKey
 	}
 	if r.Stream {
+		// saysItsEnd reads a Chat stream that stops with no finish_reason,
+		// [DONE] or usage as a cut when magpie sent this (a translated
+		// request): this line is the "magpie asked for usage" in that rule.
 		out["stream_options"] = map[string]any{"include_usage": true}
 	}
 	// Cursor's plugin reads fast mode here, as the built-in told Cursor;
@@ -564,20 +567,9 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 			out["top_p"] = *r.TopP
 		}
 	}
-	// the sampling fields Chat has of its own. top_k has none: it goes to a
-	// Messages upstream (anthropicBody), and is left out here.
-	if r.Seed != nil {
-		out["seed"] = *r.Seed
-	}
-	if r.FrequencyPenalty != nil {
-		out["frequency_penalty"] = *r.FrequencyPenalty
-	}
-	if r.PresencePenalty != nil {
-		out["presence_penalty"] = *r.PresencePenalty
-	}
-	if len(r.LogitBias) > 0 {
-		out["logit_bias"] = r.LogitBias
-	}
+	// the sampling fields Chat has of its own, which top_k is not (see
+	// carryToChat)
+	carryToChat(out, r)
 	if len(r.Stop) > 0 {
 		out["stop"] = r.Stop
 	}
@@ -629,6 +621,25 @@ func buildChat(r *Request, model, host string, rejectTemp bool) []byte {
 	}
 	b, _ := marshalBody(out, "messages")
 	return b
+}
+
+// carryToChat writes the sampling fields a Chat request has of its own,
+// from the IR's one set of carried fields: seed, frequency_penalty,
+// presence_penalty and logit_bias. top_k has no Chat field: it goes to a
+// Messages upstream alone (carryToMessages), and is left out here.
+func carryToChat(out map[string]any, r *Request) {
+	if r.Seed != nil {
+		out["seed"] = *r.Seed
+	}
+	if r.FrequencyPenalty != nil {
+		out["frequency_penalty"] = *r.FrequencyPenalty
+	}
+	if r.PresencePenalty != nil {
+		out["presence_penalty"] = *r.PresencePenalty
+	}
+	if len(r.LogitBias) > 0 {
+		out["logit_bias"] = r.LogitBias
+	}
 }
 
 // pairToolMessages mends the tool exchange of a Chat request's messages
@@ -1668,7 +1679,7 @@ func (e *chatEncoder) event(ev Event) {
 			// the same type a 413 JSON body carries (writeErrorSaid)
 			typ = "request_too_large"
 		}
-		failed := map[string]any{"message": ev.Text, "type": typ}
+		failed := map[string]any{"message": saysPassing(ev.Status, ev.Text), "type": typ}
 		if ev.Code != "" {
 			failed["code"] = ev.Code // preserve the upstream error type, including refusals
 		}

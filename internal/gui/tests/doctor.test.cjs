@@ -5,13 +5,16 @@
 // no button that writes (no gateway/unrest, no provider edits).
 //
 // What it checks: the tabs and that only one panel shows at a time; the
-// verdict's counts, health line and "worth doing first"; the security tab's
-// entry points, resting keys (read-only, with the reason), the unmoved
-// built-in, the masking summary, the plugin numbers and the caller keys;
-// the performance tab's numbers, its period strip and the failures by
-// cause; the host tab's numbers and what is not collected; and Copy
-// diagnosis. English and Chinese, Chromium and WebKit; no backend, the API
-// is faked.
+// verdict's counts, health line and "worth doing first" (a rest first, its
+// own label per destination, the cap line at the end); the security tab's
+// entry points (the proxy from the settings), resting keys (read-only, the
+// reason in a facts line), the unmoved built-in, the masking summary, the
+// plugin numbers (counts in the right column) and the caller keys; the
+// performance tab's numbers, its period strip in the page head, one busy
+// row, and the failures by cause (bad, last seen in a facts line); the
+// host tab's numbers, its process identity line and what is not collected;
+// and Copy diagnosis. English and Chinese, Chromium and WebKit; no
+// backend, the API is faked.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -81,6 +84,7 @@ function server(lang, state) {
       return json({ rows: ROWS, total: ROWS.length, offset: 0 });
     }
     if (url.pathname === "/api/usage/hourly") return json({ hours: 24, points: [{ calls: 10, errors: 1 }, { calls: 5, errors: 0 }] });
+    if (url.pathname === "/api/doctor/availability") return json({ day: "today", turns: 17, recovered: 4, lost: 1, causes: { notice: 1 } });
     if (url.pathname === "/api/masking/summary") return json({ requests: 20, n: 33, distinct: 5, warned: 2, blocked: 1, by: { API_KEY: 21, COOKIE: 9 }, kinds: [], agents: [], providers: [], values: [], hours: [] });
     if (url.pathname === "/api/caller-keys") return json({ keys: [{ Name: "laptop", Limit: 1000, Used: { tokens: 250 } }], accountNames: [] });
     if (url.pathname === "/api/plugins") {
@@ -115,11 +119,15 @@ const L = {
     rest: "Resting now", idle: "Not in use", mask: "Sensitive data and masking", plug: "Plugin safety",
     keys: "Allow list and callers", entry: "Entry points", busy: "At this moment", fail: "Failed lately",
     top: "Worth doing first", gateway: "Gateway", running: "running", plugFailed: "A plugin didn't load", today: "Today",
+    cards: ["Providers in use", "Resting keys & accounts", "Failed requests · 30 days", "Not in use"],
+    period30: "30 days",
   },
   zh: {
     rest: "正在休息", idle: "未在使用", mask: "敏感信息与脱敏", plug: "插件安全",
     keys: "白名单与调用方", entry: "入口", busy: "此刻", fail: "最近的失败",
     top: "最该先处理的事", gateway: "网关", running: "运行中", plugFailed: "加载失败", today: "今天",
+    cards: ["供应商在用", "休息中的 key 与账号", "失败请求 · 30 天", "未在使用"],
+    period30: "30 天",
   },
 };
 
@@ -149,11 +157,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const health = (await page.locator("#drHealth").textContent()).trim();
       assert(health.includes(w.gateway) && health.includes(w.running), health);
       assert(health.includes("15") && health.includes("1"), health);
+      assert(health.includes("17") && health.includes("4"), "the availability fold names turns and recoveries: " + health);
       const cards = await page.$$eval("#drCards .dr-card b", (els) => els.map((e) => e.textContent.trim()));
       assert.deepEqual(cards, ["2", "1", "3", "2"], "providers on, resting, failed, not in use");
+      // the cards name themselves, and the failed one names its period
+      const cardWords = await page.$$eval("#drCards .dr-card span", (els) => els.map((e) => e.textContent.trim()));
+      assert.deepEqual(cardWords, w.cards, cardWords.join(" | "));
+      assert(cardWords[2].includes(w.period30), cardWords[2]);
       assert.equal((await page.locator("#drTopHead").textContent()).trim(), w.top);
       const top = await page.locator("#drTop .row").first().textContent();
       assert(top.includes("Relay") && top.includes("Backup"), top);
+      // a bad rest is coloured, and its button names where it goes
+      assert(await page.locator("#drTop .row").first().evaluate((e) => e.classList.contains("dr-bad")), "the bad rest is bad");
+      assert((await page.locator("#drTop .row button").first().textContent()).includes(lang === "zh" ? "供应商" : "provider"));
 
       // the security tab: who can reach it, what rests, what is masked, plugins
       await page.click('#drTabs [data-dr="security"]');
@@ -190,9 +206,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal((await page.locator("#drBusyHead").textContent()).trim(), w.busy);
       const busy = await page.locator("#drBusy").textContent();
       assert(busy.includes("7"), busy);
+      // the queue is one row: both the running and the in-flight numbers in it
+      assert.equal(await page.locator("#drBusy .row").count(), 1);
+      assert(busy.includes("2"), busy);
       assert.equal((await page.locator("#drFailHead").textContent()).trim(), w.fail);
       const fails = await page.$$eval("#drFails .row .right", (els) => els.map((e) => e.textContent.trim()));
       assert.deepEqual(fails, ["2×", "1×"], fails.join(" | "));
+      // a failure is coloured, and its facts line says when it was last seen
+      const failRow = page.locator("#drFails .row").first();
+      assert(await failRow.evaluate((e) => e.classList.contains("dr-bad")));
+      assert(await failRow.locator(".dr-facts").textContent().then((s) => s.length > 0));
       // the period strip asks for another period
       assert(state.ledgerReads.every((q) => q.includes("period=30d")), JSON.stringify(state.ledgerReads));
       await page.click(`#drPeriod button:has-text("${w.today}")`);
@@ -207,6 +230,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert(host.includes("186 MB") && host.includes("42"), host);
       const proc = await page.locator("#drProc").textContent();
       assert(proc.includes("agent"), proc);
+      // the process behind the page is named over its numbers
+      const procId = await page.locator("#drProcId").textContent();
+      assert(procId.includes("magpie"), procId);
 
       // Copy diagnosis: what the page says, as text
       await page.click('#drTabs [data-dr="verdict"]');

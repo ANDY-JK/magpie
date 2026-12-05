@@ -88,7 +88,7 @@ func sessionTurnKey(r *Route) string {
 func (ts *turns) begin(r *Route, now time.Time) {
 	dir := r.dirOf
 	r.dirOf = nil // the body it holds isn't kept with the route
-	if !r.turn {
+	if !r.Turn {
 		return
 	}
 	if turnAfter() <= 0 {
@@ -121,12 +121,16 @@ func (ts *turns) begin(r *Route, now time.Time) {
 		st.timer = nil
 	}
 	st.going++
+	r.turnBegun = true
 }
 
 // end is a request of a turn ending; final when its reply went whole to
-// the agent, finished, and called no tool (turnFinal).
+// the agent, finished, and called no tool (turnFinal). Only a route begin
+// counted is ended: a request held before routing is marked a turn as it
+// ends, for the availability fold, and was no part of the turn followed
+// here.
 func (ts *turns) end(r *Route, final bool, now time.Time) {
-	if !r.turn {
+	if !r.turnBegun {
 		return
 	}
 	ts.mu.Lock()

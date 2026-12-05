@@ -16,8 +16,8 @@ magpie.plugin("usage", (ctx) => {
     key: "usage",
     title: "Usage",
     html: `
-  <div class="usage-head">
-    <div class="segs" id="usageTab"></div>
+  <div class="usage-head lib-head">
+    <div class="segs lib-tabs" id="usageTab"></div>
     <div class="segs" id="period"></div>
     <div class="segs" id="sessRange" hidden></div>
     <span class="ctx-range" id="ctxRange" hidden></span>
@@ -138,7 +138,13 @@ magpie.plugin("usage", (ctx) => {
     <p class="usage-note" id="sessNote"></p>
   </div>
 `,
-    mount() { mountUsageFolds(); },
+    mount() {
+      mountUsageFolds();
+      // the head is the standard strip (library.css): a hairline once something
+      // is under it. Its markup is drawn once, so one listener does.
+      const v = document.getElementById("view-usage");
+      v?.addEventListener("scroll", () => v.querySelector(":scope > .usage-head")?.classList.toggle("stuck", v.scrollTop > 0), { passive: true });
+    },
     open() { return loadUsage(true).catch((e) => status(e.message, "err")); },
     refresh(again) {
       // on the Overview, where the allowances are, coming back is opening them (#1588)

@@ -336,13 +336,15 @@ type providerJSON struct {
 	Contexts map[string]int      `json:"contexts,omitempty"` // the windows the user set, "*" for all its models
 	// Caps is what a Test capabilities run settled of its models
 	// (provider.Provider.Caps), by model id: what the editor keeps beside a
-	// re-test, and what the pickers' rows and the Routing page read
+	// re-test, and what the pickers' rows and the Routing page read. A full
+	// test also keeps each model's self-report and Go's verdict here, for
+	// the Doctor.
 	Caps map[string]provider.ModelCaps `json:"caps,omitempty"`
 	// CapProbe is what the background capability probes (gateway
 	// capprobe.go) have of it: how many of its models wait in the queue,
-	// and each one's last probe — when, and what it settled. The editor
-	// says it beside Caps, for the models a pool routed by score asked
-	// about.
+	// and each one's last probe — when, and what it settled, identity
+	// included. The editor says it beside Caps, for the models a pool
+	// routed by score asked about.
 	CapProbe gateway.CapProbeState `json:"capProbe,omitempty"`
 	Outputs  map[string]int        `json:"outputs,omitempty"`  // the reply limits the user set (provider.OutputsOf)
 	Compacts map[string]int        `json:"compacts,omitempty"` // where Codex and Claude Code compact on its models (provider.CompactsOf)
@@ -1308,6 +1310,14 @@ func moveContext(r *http.Request) (context.Context, context.CancelFunc) {
 // (agent.OpenAppLink); tests stand in for the system's answer.
 var appLink = agent.OpenAppLink
 
+// testOneMost is how long one model's test may take in a batch request:
+// the three minutes a model's own request had before one request carried
+// every model. An image model's test draws a picture, which takes longer.
+// The batch's models each get their own, so a slow first few no longer use
+// up the time of those still queued ("not asked: context deadline
+// exceeded").
+var testOneMost = 3 * time.Minute
+
 func providerRoutes(mux *http.ServeMux, w Windows) {
 	importAppsRoutes(mux)
 	pluginRoutes(mux, w)
@@ -1653,6 +1663,9 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			// call, a picture, a streamed answer) are probed too, beside
 			// whether it answers (provider.TestModelsWith)
 			Caps bool `json:"caps"`
+			// Identity, for test: whether each model is asked what it says
+			// it is, a self-report (provider.TestIdentity)
+			Identity bool `json:"identity"`
 			// CapsResults, for caps: what the run settled of each model, by
 			// model id, as Test capabilities answered it, kept with the
 			// provider (provider.SetCaps); a model it settled nothing of is
@@ -2439,10 +2452,20 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				p = &q
 			}
 			if len(req.Test) > 0 {
-				// an image model's test draws a picture, which takes longer
-				ctx, cancel := context.WithTimeout(provider.TestAs(ctx, req.As), 3*time.Minute)
-				defer cancel()
-				writeJSON(rw, map[string]any{"results": p.TestModelsWith(ctx, req.Test, req.Caps)})
+				// one request carries every model, and each still gets its
+				// own time: the batch's one clock cut the models still
+				// queued when the slow ones used it up, where each model's
+				// own request had its whole testOneMost
+				ctx = provider.TestEachWithin(provider.TestAs(ctx, req.As), testOneMost)
+				switch {
+				case req.Identity && req.Caps:
+					// the one button: answers, capabilities and identity together
+					writeJSON(rw, map[string]any{"results": p.TestModelsAll(ctx, req.Test)})
+				case req.Identity:
+					writeJSON(rw, map[string]any{"results": p.TestIdentity(ctx, req.Test)})
+				default:
+					writeJSON(rw, map[string]any{"results": p.TestModelsWith(ctx, req.Test, req.Caps)})
+				}
 				return
 			}
 			ctx, cancel := context.WithTimeout(provider.TestAs(ctx, req.As), 25*time.Second)

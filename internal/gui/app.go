@@ -435,6 +435,20 @@ func Run(version string, showMain bool, link string) error {
 			// call disappears from the ledger.
 			usage.Flush()
 			proc.EndProbes()
+			// A magpie that served the gateway stops taking requests, and the
+			// ones in flight end through it (the gateway's drain, abortAll and
+			// StopHub): the plugin host they use stays up for them until
+			// below. One that handed the gateway over serves none of this,
+			// since the new version's gateway must keep running.
+			if !handedOver.Load() {
+				stopServing()
+			}
+			// The plugin host is this process's own child: its stdin closed,
+			// it quits once its calls are answered, and is killed when it
+			// doesn't within pluginShutdownWait (a sign-in renewal under way
+			// gets its own 15 seconds, plugin.Shutdown). Before, it outlived
+			// magpie, holding its memory and ports (env-1).
+			endPluginHost()
 			if handedOver.Load() {
 				return
 			}

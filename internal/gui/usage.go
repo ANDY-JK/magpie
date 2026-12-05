@@ -98,6 +98,11 @@ func requestContent(agent, session string, from, to, at time.Time) contentJSON {
 	return out
 }
 
+// usageRankPath is the ranking's read: a GET builds it, a HEAD asks the log
+// version alone (the page's 5-second quiet read, P1-8). It is also named in
+// api.go's held middleware, which must not take the HEAD for a write.
+const usageRankPath = "/api/usage/rank"
+
 func usageRoutes(mux *http.ServeMux, w Windows) {
 	mux.HandleFunc("GET /api/usage", coldTurn(func(rw http.ResponseWriter, r *http.Request) {
 		// the days and hours of the reader's zone, which the page names
@@ -212,11 +217,30 @@ func usageRoutes(mux *http.ServeMux, w Windows) {
 	// the ranking: each provider's and each of its models' standing in a
 	// period, read in the browser's zone like the ledger is. It reads the
 	// same log, through the same clears and filters, and names a provider
-	// for removal only after long use that is still failing now.
-	mux.HandleFunc("GET /api/usage/rank", coldTurn(func(rw http.ResponseWriter, r *http.Request) {
+	// for removal only after long use that is still failing now. The
+	// standings are kept until the log moves: X-Magpie-Log-Version says
+	// what they were read at, and a HEAD asks that version alone, so the
+	// page's quiet read doesn't build them again (P1-8).
+	rank := coldTurn(func(rw http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		writeJSON(rw, rankingOf(periodOf(q.Get("period")), provider.All(), usageapi.ZoneOf(r)))
-	}))
+		out := rankingOf(periodOf(q.Get("period")), provider.All(), usageapi.ZoneOf(r))
+		if out.LogVersion != 0 {
+			rw.Header().Set("X-Magpie-Log-Version", strconv.FormatUint(out.LogVersion, 10))
+		}
+		writeJSON(rw, out)
+	})
+	// the ranking's read: a GET builds it, a HEAD asks the log version
+	// alone (the page's 5-second quiet read, P1-8)
+	mux.HandleFunc("GET "+usageRankPath, func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			if v, ok := usage.LogVersion(); ok {
+				rw.Header().Set("X-Magpie-Log-Version", strconv.FormatUint(v, 10))
+			}
+			rw.WriteHeader(http.StatusNoContent)
+			return
+		}
+		rank(rw, r)
+	})
 	// the heatmap (#1369): the last 53 weeks a day each, of the requests the
 	// page's filters keep, read from the same index as the page
 	mux.HandleFunc("GET /api/usage/heatmap", coldTurn(func(rw http.ResponseWriter, r *http.Request) {

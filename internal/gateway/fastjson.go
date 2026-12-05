@@ -1620,21 +1620,25 @@ func appendRawJSON(dst []byte, raw json.RawMessage, escapeHTML bool) ([]byte, bo
 }
 
 // appendCompactJSON is encoding/json's appendCompact of src, a valid JSON
-// value: without the space between its tokens, and with <, >, & and
-// U+2028, U+2029 escaped when escapeHTML, as json.Marshal writes them.
-// Those are only ever in a string, where a valid value's space is too, so
-// strings are copied whole, or looked through for those alone.
+// value: without the space between its tokens, and with <, >, & escaped
+// when escapeHTML and U+2028, U+2029 always, as json.Marshal writes them
+// (encoding/json escapes the line separators even with HTML escaping off,
+// so a page can read its JSON as JavaScript). Those are only ever in a
+// string, where a valid value's space is too, so strings are copied whole,
+// or looked through for those alone.
 func appendCompactJSON(dst, src []byte, escapeHTML bool) []byte {
 	start := 0
 	for i := 0; i < len(src); {
 		switch c := src[i]; {
 		case c == '"':
 			j := skipJSONString(src, i)
+			dst = append(dst, src[start:i]...)
 			if escapeHTML {
-				dst = append(dst, src[start:i]...)
 				dst = appendHTMLEscaped(dst, src[i:j])
-				start = j
+			} else {
+				dst = appendLineSeparatorsEscaped(dst, src[i:j])
 			}
+			start = j
 			i = j
 		case isJSONSpace(c):
 			dst = append(dst, src[start:i]...)
@@ -1663,6 +1667,31 @@ func appendHTMLEscaped(dst, s []byte) []byte {
 			start = i + 3
 			i += 2
 		}
+	}
+	return append(dst, s[start:]...)
+}
+
+// appendLineSeparatorsEscaped is s with U+2028 and U+2029 as \u escapes:
+// encoding/json writes them so even with HTML escaping off, since what it
+// writes may be read as JavaScript. s begins with 0xE2 rarely, so the
+// bytes are skipped to the next one rather than looked at one by one.
+func appendLineSeparatorsEscaped(dst, s []byte) []byte {
+	const hex = "0123456789abcdef"
+	start := 0
+	for i := 0; i < len(s); {
+		j := bytes.IndexByte(s[i:], 0xE2)
+		if j < 0 {
+			break
+		}
+		i += j
+		if i+2 < len(s) && s[i+1] == 0x80 && s[i+2]&^1 == 0xA8 {
+			dst = append(dst, s[start:i]...)
+			dst = append(dst, '\\', 'u', '2', '0', '2', hex[s[i+2]&0xF])
+			i += 3
+			start = i
+			continue
+		}
+		i++
 	}
 	return append(dst, s[start:]...)
 }
@@ -2028,6 +2057,18 @@ func plainJSONKey(k string) bool {
 	return true
 }
 
+// jsonReplacement is how encoding/json writes a byte that isn't UTF-8:
+// the escape \ufffd, and the replacement character itself from Go 1.27 on
+// (json.Marshal reads as the new implementation there). It is asked once,
+// so the bytes written are json.Marshal's on either toolchain.
+var jsonReplacement = func() string {
+	b, _ := json.Marshal("\xff")
+	if bytes.Contains(b, []byte(`\ufffd`)) {
+		return `\ufffd`
+	}
+	return "\ufffd"
+}()
+
 // jsonStringSize is how long json.Marshal(s) is.
 func jsonStringSize(s string) int {
 	n := 2
@@ -2046,7 +2087,9 @@ func jsonStringSize(s string) int {
 			continue
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
-		if r == utf8.RuneError && size == 1 || r == '\u2028' || r == '\u2029' {
+		if r == utf8.RuneError && size == 1 {
+			n += len(jsonReplacement)
+		} else if r == '\u2028' || r == '\u2029' {
 			n += 6
 		} else {
 			n += size
@@ -2057,8 +2100,8 @@ func jsonStringSize(s string) int {
 }
 
 // appendJSONString appends s as encoding/json writes a string, its HTML
-// characters escaped: invalid UTF-8 as \ufffd, and U+2028 and U+2029
-// escaped.
+// characters escaped: invalid UTF-8 as \ufffd (or U+FFFD itself, see
+// jsonReplacement), and U+2028 and U+2029 escaped.
 func appendJSONString(dst []byte, s string) []byte {
 	const hex = "0123456789abcdef"
 	dst = append(dst, '"')
@@ -2094,7 +2137,7 @@ func appendJSONString(dst []byte, s string) []byte {
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
 			dst = append(dst, s[start:i]...)
-			dst = append(dst, `\ufffd`...)
+			dst = append(dst, jsonReplacement...)
 			i += size
 			start = i
 			continue

@@ -197,7 +197,11 @@ type unroutedHold struct {
 	// agent is who it is shown as (callerFrom), read as it comes: the
 	// timers never read its headers, which withCaller and decodedBody
 	// change meanwhile
-	agent  string
+	agent string
+	// turn is whether the request is its agent's turn (agentTurnOf), with
+	// the kind its headers name (callKind), read as it comes for the same
+	// reason: a subagent's or a side call's request is no turn
+	turn   bool
 	w      *heldWriter
 	cancel context.CancelCauseFunc
 	asked  atomic.Value // string: the model it asked for, once read
@@ -543,7 +547,10 @@ func (s *Server) watchUnrouted(w http.ResponseWriter, r *http.Request, f *inflig
 		return w, r, func() {}
 	}
 	ctx, cancel := context.WithCancelCause(r.Context())
-	u := &unroutedHold{s: s, f: f, w: newHeldWriter(w), cancel: cancel, agent: callerFrom(r).agent}
+	// the turn is read as the request comes: the timers never read its
+	// headers, which withCaller and decodedBody change meanwhile
+	turn, _ := agentTurnOf(r, callKind(r.Header))
+	u := &unroutedHold{s: s, f: f, w: newHeldWriter(w), cancel: cancel, agent: callerFrom(r).agent, turn: turn}
 	r = r.WithContext(context.WithValue(ctx, unroutedKey{}, u))
 	if r.Body != nil && r.Body != http.NoBody {
 		r.Body = waitedBody{r.Body, u}
@@ -662,7 +669,15 @@ func (u *unroutedHold) giveUp(unknown bool) {
 	}
 	shown := u.shown
 	f.mu.Unlock()
+	// The row that showed the request is the request's own, and it is the
+	// agent's turn when the request is (u.turn, read as it came: a
+	// subagent's or a side call's is no turn). It was begun before its kind
+	// was known, so the marker is added as it ends; the route wasn't
+	// counted in the turn followed for the done notification (turnBegun),
+	// so it leaves that one alone. Without the marker the day's
+	// availability fold dropped the held turn whole.
 	u.s.trace.update(shown, func(r *Route) {
+		r.Turn = u.turn
 		r.Done, r.Status, r.Error, r.Millis = true, status, msg, time.Since(r.Time).Milliseconds()
 	})
 	// the report is taken while it is still held: once its context ends,

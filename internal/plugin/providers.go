@@ -288,10 +288,15 @@ func forgetProviders() {
 }
 
 // Providers asks the plugins for their providers, starting the host if
-// need be, and keeps the answer for Cached.
+// need be, and keeps the answer for Cached. A list with no plugin that
+// runs in the host has no provider to list, which is no failure.
 func Providers(ctx context.Context) ([]Provider, error) {
 	var ps []Provider
-	if err := Call(ctx, "providers", listingArgs(), &ps); err != nil {
+	err := Call(ctx, "providers", listingArgs(), &ps)
+	if errors.Is(err, errNoPlugins) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	ps = commitProviders(ps, nil)
@@ -404,7 +409,10 @@ func refreshProvidersWithRetry(ctx context.Context, epoch uint64) {
 func refreshProvidersInBackground(ctx context.Context, epoch uint64) {
 	defer refreshing.Done()
 	for {
-		if Running() || HasBun() {
+		// a refresh starts only when a plugin the host loads may answer it,
+		// and only with a Bun at hand (or one up): a background refresh is
+		// no place to download Bun for nothing (env-4)
+		if needsHost(Load()) && (Running() || HasBun()) {
 			refreshProvidersWithRetry(ctx, epoch)
 		}
 		provMu.Lock()
@@ -695,7 +703,7 @@ func Cached() []Provider {
 		}
 		out = append(out, p)
 	}
-	if !good && len(l.Plugins) > 0 {
+	if !good && needsHost(l) {
 		// refreshed in the background: a sign-in or the plugins changed.
 		// Whether one is already in flight is read and set under one lock,
 		// so two callers asking at once start one refresh, not two.

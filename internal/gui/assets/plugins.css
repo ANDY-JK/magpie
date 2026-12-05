@@ -1,6 +1,5 @@
 /* Plugins: the market of provider plugins, and the ones installed. */
 #view-plugins { gap: 0; }
-.pm-head { gap: 10px; }
 .pm-mirror { display: inline-flex; align-items: center; gap: 7px; padding: 2px 0; background: none; border: 0; font: inherit; font-size: 12px; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .pm-mirror:hover, .pm-mirror.on { color: var(--fg); }
 .pm-mirror:disabled { opacity: .6; cursor: default; }
@@ -306,7 +305,7 @@ body.window .pm-manual { --bleed-l: 16px; }
 .tile.more-plugins:hover { background: var(--accent-soft); }
 
 @media (max-width: 560px) {
-  .pm-head { flex-wrap: wrap; }
+  #view-plugins .pm-head { flex-wrap: wrap; }
   .pm-find { width: 100%; order: 3; }
   .pm-ghfind { max-width: 100%; }
   .pm-art { display: none; }

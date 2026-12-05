@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,8 +45,11 @@ func TestMidStreamCutRecoveredCountsAgainstHealth(t *testing.T) {
 		t.Fatalf("health records %d models, want 1", n)
 	}
 	// the cut is one loss, and the answer that finished the reply is one
-	// win, as every answer is (noteStable): two observations of one turn
-	if wins != 1 || loss != 1 {
+	// win, as every answer is (noteStable): two observations of one turn.
+	// The loss is decayed by the moments between the two notes (decayed),
+	// a fraction of a percent, so it is one within a small tolerance: a
+	// missing or doubled observation is nowhere near.
+	if math.Abs(wins-1) > 0.01 || math.Abs(loss-1) > 0.01 {
 		t.Fatalf("wins %v, loss %v, want 1 and 1: the cut is a loss, the answer a win", wins, loss)
 	}
 }

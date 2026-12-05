@@ -718,10 +718,14 @@ however old, so a client's history can be backfilled.
   The Usage page's All period (and a picked range or rolling window reaching
   further back) therefore covers the retained window, not the whole history;
   the rotated files are the archive of what left it, and the app does not
-  read them. `TestLogRotationKeepsTheWindowsReadersUse`,
+  read them. Each rotation then keeps the newest of them within
+  `usageArchivesMaxBytes` (64 MiB), the one just made always, and removes the
+  older ones: what it removes is outside every window above, so no page, key
+  or ledger figure changes. `TestLogRotationKeepsTheWindowsReadersUse`,
   `TestLogRotationFailureKeepsEveryRecord`,
   `TestLogRotationSkippedWithinRetention`,
-  `TestLogRotationCoolsDownWhileTheKeptWindowIsOverTheLimit`.
+  `TestLogRotationCoolsDownWhileTheKeptWindowIsOverTheLimit`,
+  `TestLogRotationPrunesOldArchives`, `TestPruneRotatedLogsKeepsWithinTheCap`.
 - **Pricing:** a record with `cost` keeps it (`Record.OwnCost`, the
   `rowOwnCost` flag on a packed row). Without one it is priced at magpie's
   own prices, like a gateway row.

@@ -1330,7 +1330,7 @@ function ledTime(when) {
 // quiet reads hold the list drawn until the JSON changes: a standing is
 // read every few seconds, not rebuilt every few seconds. As on Requests,
 // only the newest answer to the period and tab shown draws.
-let rank = null, rankAt = "", rankReadSeq = 0;
+let rank = null, rankAt = "", rankReadSeq = 0, rankLog = "";
 const rankKey = () => period + "|" + usageZone();
 // the standings' own sub-switch: by provider, as it always was, or by model
 // over the providers (the same model two providers served is one row there).
@@ -1342,14 +1342,25 @@ let rankFlight = null;
 const rankRead = () => {
   const at = rankKey();
   const was = rankFlight;
-  if (was?.at === at) return was.p;
+  if (was?.at === at) return was;
   was?.ctl.abort();
   const ctl = new AbortController();
-  const p = api("usage/rank?period=" + encodeURIComponent(period) + usageZoneQ(), undefined, undefined, ctl.signal);
-  rankFlight = { at, ctl, p };
-  p.catch(() => {}).finally(() => { if (rankFlight?.p === p) rankFlight = null; });
-  return p;
+  const flight = { at, ctl, log: "", p: null };
+  // X-Magpie-Log-Version is the log version the standings were read at,
+  // which the next quiet read asks before it reads them again (P1-8)
+  flight.p = api("usage/rank?period=" + encodeURIComponent(period) + usageZoneQ(), undefined, (h) => { flight.log = h.get("X-Magpie-Log-Version") || ""; }, ctl.signal);
+  rankFlight = flight;
+  flight.p.catch(() => {}).finally(() => { if (rankFlight === flight) rankFlight = null; });
+  return flight;
 };
+// rankLogNow is the log's version now, asked without the standings; "" when
+// the log has none (a synthetic one), which reads them every time.
+async function rankLogNow() {
+  try {
+    const res = await fetch("/api/usage/rank", { method: "HEAD", cache: "no-store" });
+    return res.ok ? (res.headers.get("X-Magpie-Log-Version") || "") : "";
+  } catch { return ""; }
+}
 function renderRank() {
   const pane = $("#rankPane");
   const view = $("#view-usage");
@@ -1411,14 +1422,24 @@ function renderRankLoading() {
   pane.replaceChildren();
   for (let i = 0; i < 4; i++) pane.append(el("div", "rank-sk skeleton"));
 }
-async function loadRank(quiet = false) {
+async function loadRank(quiet = false, force = false) {
   if (!rank || !quiet) renderRankLoading();
   const at = rankKey(), read = ++rankReadSeq;
-  const next = await rankRead();
+  // the timer asks the log's version before reading the standings again:
+  // one that hasn't moved is the answer already on the page (P1-8). The
+  // reader's own refresh (force) reads them whatever the version says.
+  if (quiet && !force && rank && rankAt === at && rankLog) {
+    const now = await rankLogNow();
+    if (read !== rankReadSeq || view !== "usage" || usageTab !== "rank" || at !== rankKey()) return;
+    if (now && now === rankLog) return;
+  }
+  const flight = rankRead();
+  const next = await flight.p;
   if (read !== rankReadSeq || view !== "usage" || usageTab !== "rank" || at !== rankKey()) return;
   const changed = JSON.stringify(next) !== JSON.stringify(rank);
   rank = next;
   rankAt = at;
+  rankLog = flight.log;
   if (changed || !quiet || $("#view-usage").classList.contains("loading")) renderRank();
 }
 async function rankRemove(x, btn) {
@@ -4401,7 +4422,9 @@ function refreshUsage(now = false) {
       } else if (usageTab === "context") {
         await window.loadContext?.();
       } else if (usageTab === "rank") {
-        await loadRank(true);
+        // the timer checks the log's version first; the reader's own
+        // refresh reads the standings again (P1-8)
+        await loadRank(true, want);
       } else {
         // the reader asking reads the allowances afresh, a Claude account's by
         // running Claude Code's own /usage (the backend runs it at most once in 30s)

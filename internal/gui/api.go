@@ -2651,6 +2651,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 	})
 	agentModelsAPI(mux)
 	speedsAPI(mux)
+	modelStatsAPI(mux)
 	devListen(mux)
 	return noFramedAPI(held(mux))
 }
@@ -2696,9 +2697,13 @@ func held(h http.Handler) http.Handler {
 			// 5x the CPU.
 			defer tightenGC()()
 		}
-		if !(api && r.Method == http.MethodGet) {
+		read := api && (r.Method == http.MethodGet || (r.Method == http.MethodHead && r.URL.Path == usageRankPath))
+		if !read {
 			// anything that may have written drops what was held, once it
-			// has answered with it
+			// has answered with it. A HEAD is a read too when it is the
+			// ranking's quiet read, which asks the log version alone: taken
+			// for a write, its 5-second poll dropped what every request
+			// built (provider.Changed's filememo.Forget and held state)
 			defer provider.Changed()
 		}
 		h.ServeHTTP(rw, r)

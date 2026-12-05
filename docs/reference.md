@@ -3635,7 +3635,8 @@ The gateway and usage:
 
 - `usage.jsonl` — one line per request: the Usage page's numbers
 - `usage-<date>.jsonl` — records rotated out of the active log, older than
-  the windows the pages and keys read; the app does not read them (see
+  the windows the pages and keys read; the app does not read them, and the
+  newest are kept up to 64 MiB in total (see
   [the usage log](subsystems/gateway-sessions.md))
 - `routing/` — each day's routing attempts (`<date>.jsonl`), the Routing
   page's history

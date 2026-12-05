@@ -27,8 +27,8 @@ func refreshSandbox(t *testing.T, ask func(ctx context.Context, epoch uint64) er
 	t.Setenv("USERPROFILE", dir)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache"))
-	// a Bun is at hand, as HasBun's check needs to let the refresh start:
-	// the replaced ask never runs it
+	// a Bun is at hand, so the refresh is let start: the replaced ask never
+	// runs it
 	t.Setenv("MAGPIE_BUN", "bun-not-really")
 	// the plugin's providers as this magpie keeps them
 	if err := os.MkdirAll(settings.Dir(), 0o700); err != nil {

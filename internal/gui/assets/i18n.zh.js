@@ -4652,5 +4652,6 @@ I18N.zh = Object.assign(I18N.zh || {}, {
     "SSH": "SSH",
     "Protocols": "协议",
     "Plugin IDs": "插件 ID",
+    "Vendor updating": "厂商维护中",
 });
 localeWordsHere.add("zh");

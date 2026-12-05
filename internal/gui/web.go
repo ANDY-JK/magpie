@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
@@ -21,6 +22,7 @@ import (
 	"github.com/klauspost/compress/gzhttp"
 
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/update"
 )
 
@@ -127,6 +129,21 @@ func StartWeb(addr, version string) (*Web, error) {
 // same files, and this one takes the gateway up once that one is gone.
 func (w *Web) ServesGateway() bool { return served.Load() != nil }
 
+// pluginShutdownWait is how long quitting gives the plugin host to end once
+// its stdin is closed, before it is killed: a plugin waiting on a vendor's
+// answer must not hold magpie's own end up. A renewal under way gets its own
+// 15 seconds (plugin.Shutdown), since a spent refresh token isn't saved
+// otherwise.
+const pluginShutdownWait = 3 * time.Second
+
+// endPluginHost ends the plugin host this process started, as magpie quits.
+// A var so the test can see the page's Quit do it.
+var endPluginHost = func() {
+	ctx, cancel := context.WithTimeout(context.Background(), pluginShutdownWait)
+	defer cancel()
+	plugin.Shutdown(ctx)
+}
+
 // Wait returns once the page's Quit is used. After a restart to update it
 // runs the new version in this one's place, with the same arguments and
 // key, so the page open in the browser finds it where it was.
@@ -134,6 +151,9 @@ func (w *Web) Wait() error {
 	<-w.quit
 	time.Sleep(200 * time.Millisecond) // the answer to the Quit gets out
 	w.srv.Close()
+	// the plugin host is this process's own child: its stdin closed, it
+	// finishes its calls and goes, rather than outliving magpie (env-1)
+	endPluginHost()
 	if !webReexec.Load() {
 		return nil
 	}

@@ -10,10 +10,29 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/proc"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/sessions"
 )
+
+// endOnSignal leaves what a dying magpie must not lose: a gateway's last
+// answers, who answered which conversation and the scores the next start
+// goes on with, the session index, and the plugin host, this process's own
+// child. Its stdin closed, the host finishes its calls and goes rather than
+// outliving magpie (env-1); `magpie serve` and `magpie web` end this way on
+// Ctrl+C or a service manager's signal.
+func endOnSignal() {
+	provider.FlushServed() // a gateway's last answers, noted and not yet written
+	gateway.FlushSticks()  // and who answered which conversation
+	gateway.FlushScores()  // and the scores the next start goes on with
+	// the session index, or the next start reads every file a scan read
+	// since the last save again
+	savedWithin(sessionsSaved, saveOnSignal)
+	ctx, cancel := context.WithTimeout(context.Background(), pluginShutdownWait)
+	pluginShutdown(ctx)
+	cancel()
+}
 
 // endProbesOnSignal: the probes magpie asks a CLI with lead a session of
 // their own (proc.ProbeContext), so Ctrl+C in the terminal, the terminal
@@ -43,12 +62,7 @@ func endProbesOnSignal() {
 			handled := s == os.Interrupt && interrupts.Load() > 0
 			proc.EndProbes()
 			if !handled {
-				provider.FlushServed() // a gateway's last answers, noted and not yet written
-				gateway.FlushSticks()  // and who answered which conversation
-				gateway.FlushScores()  // and the scores the next start goes on with
-				// and the session index, or the next start reads every
-				// file a scan read since the last save again
-				savedWithin(sessionsSaved, saveOnSignal)
+				endOnSignal()
 				die(s)
 			}
 		}
@@ -59,6 +73,16 @@ func endProbesOnSignal() {
 // written: a long history's takes a second or two, and a signal is asked to
 // end magpie now.
 var saveOnSignal = 5 * time.Second
+
+// pluginShutdownWait is how long a signal waits for the plugin host to end
+// once its stdin is closed, before it is killed; a renewal under way gets
+// its own 15 seconds (plugin.Shutdown), since a spent refresh token isn't
+// saved otherwise.
+const pluginShutdownWait = 3 * time.Second
+
+// pluginShutdown is plugin.Shutdown; a var so tests can see a signal end
+// the host.
+var pluginShutdown = plugin.Shutdown
 
 // sessionsSaved is sessions.Saved; a var so tests can hold it.
 var sessionsSaved = sessions.Saved

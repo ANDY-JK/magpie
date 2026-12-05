@@ -11,6 +11,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -268,6 +269,22 @@ func sharedSources(since time.Time) (out []sharedSource, some bool) {
 		out = append(out, sharedSource{path: p, computer: c, day: day, size: fi.Size(), mod: fi.ModTime()})
 	}
 	return out, some
+}
+
+// SharedVersion is the other computers' kept days a period from since on
+// can count, as a cache key: each day's file, size and time. They change
+// without this computer's usage log growing, so an answer that includes
+// them is read again when one does.
+func SharedVersion(since time.Time) string {
+	srcs, _ := sharedSources(since)
+	if len(srcs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, s := range srcs {
+		fmt.Fprintf(&b, "%s:%d:%d;", s.path, s.size, s.mod.UnixNano())
+	}
+	return b.String()
 }
 
 func readShared(p string) (SharedDay, bool) {

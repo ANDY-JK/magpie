@@ -480,27 +480,27 @@ body.side-nav :is(#nav button[data-view], #prefs, .side-gw):active:not(.on) { ba
    the tools still drags the window. A page moving in only fades: a moving
    ancestor would carry the pinned tools off the bar while it moves */
 body.side-nav .view { animation-name: fade-in; }
-body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head) {
+body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head, #view-doctor .lib-head, #view-usage .lib-head) {
   position: fixed; z-index: 11; top: 0; left: var(--tools-l, 50%); right: var(--tools-r, 64px);
   height: var(--top-h, 46px); min-height: 0; margin: 0; padding: 0;
   display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 10px;
   pointer-events: none; --wails-draggable: drag;
 }
-body.side-nav.mac :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head) { padding-top: calc(2px / var(--zoom, 1)); }
-body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head) > * { pointer-events: auto; --wails-draggable: no-drag; min-width: 0; }
-body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head)::before { display: none; }
-body.side-nav :is(#view-library .lib-headacts) { flex-wrap: nowrap; }
+body.side-nav.mac :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head, #view-doctor .lib-head, #view-usage .lib-head) { padding-top: calc(2px / var(--zoom, 1)); }
+body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head, #view-settings .set-head, #view-doctor .lib-head, #view-usage .lib-head) > * { pointer-events: auto; --wails-draggable: no-drag; min-width: 0; }
+body.side-nav :is(#view-library .lib-head, #view-plugins .pm-head, #view-doctor .lib-head, #view-usage .lib-head)::before { display: none; }
+body.side-nav :is(#view-library .lib-headacts, #view-doctor .lib-headacts) { flex-wrap: nowrap; }
 /* a narrow window (#2625): the buttons keep their size and the fields
    their least, so what doesn't fit shows as too wide (app.js tools), never
    run left over the title. First the buttons give their words up for
    their icons, the name kept as the button's and its tooltip; only then
    is the title cut: its first parts go, then its last is cut at its end */
-body.side-nav :is(#view-library .lib-headacts, #view-plugins .pm-mirror) { flex: none; }
+body.side-nav :is(#view-library .lib-headacts, #view-doctor .lib-headacts, #view-plugins .pm-mirror) { flex: none; }
 body.side-nav #view-plugins .pm-find { min-width: 120px; }
 body.side-nav.tools-tight :is(#view-library .lib-headacts button, #view-plugins .pm-mirror) > span:not(.lib-mini, .lib-switch) { display: none; }
 body.side-nav .crumb { max-width: var(--crumb-max, none); }
 body.side-nav .crumb > [hidden] { display: none; }
-body.side-nav :is(#view-library, #view-plugins, #view-settings) { padding-top: 8px; }
+body.side-nav :is(#view-library, #view-plugins, #view-settings, #view-doctor, #view-usage) { padding-top: 8px; }
 /* the gateway, under Settings: where it listens; a click opens its page */
 .side-gw { display: flex; align-items: center; gap: 8px; height: 26px; margin-top: 1px; padding: 0 9px; border-radius: 6px; font-size: 11.5px; color: var(--muted); text-align: left; white-space: nowrap; }
 .side-gw:hover { background: var(--pill); color: var(--fg-2); }
@@ -919,7 +919,7 @@ body.window .field.solo { grid-column: auto; }
 @keyframes flash { 0%, 35% { box-shadow: inset 0 0 0 1px var(--green); background: var(--green-soft); } 100% {} }
 
 /* ---- usage ---------------------------------------------------------------- */
-.usage-head { display: flex; align-items: center; gap: 10px; height: 34px; margin: 3px 0 4px; flex: none; }
+.usage-head { display: flex; align-items: center; gap: 10px; height: auto; min-height: 34px; margin: 3px 0 4px; flex: none; }
 /* the tabs sit on the head's middle line with the refresh beside them, not
    at its top as .segs elsewhere do */
 .usage-head > .segs { align-self: center; }
@@ -1307,6 +1307,11 @@ body.masked :hover > .acct-eye, body.masked .pq-card:hover .acct-eye, body.maske
 .usage-clear button { font-size: 11px; }
 .usage-pane { display: flex; flex-direction: column; flex: none; }
 .usage-pane[hidden] { display: none; }
+/* the head is the library's strip (.lib-head): its box ends where the pane
+   starts, and a phone's days menu reaches its tap area to that box's foot.
+   A finger 5px above a filter picker would land on the menu, not the picker;
+   the panes keep their first row clear of it (this page's panes only). */
+#view-usage .usage-pane { padding-top: 6px; }
 /* ---- provider standings ---- */
 .rank-intro { margin: 2px 0 0; }
 .rank-empty, .rank-note, .rank-foot { margin: 6px 0; }

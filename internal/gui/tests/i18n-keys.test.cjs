@@ -6,7 +6,7 @@
 // language.
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { strings } = require("./strings.cjs");
+const { strings, dynamicWords } = require("./strings.cjs");
 
 test("no language has a key twice", () => {
   const { files, twice } = strings();
@@ -47,7 +47,9 @@ test("a plugin's words are its own", () => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
       const p = path.join(d, e.name);
       if (e.isDirectory()) {
-        if (!["node_modules", ".git", "site", "tests", "testdata", "docs"].includes(e.name)) walk(p);
+        // a dot directory is a local cache (.probe) or a tool's (.git), no
+        // file the page reads: its bytes said every word and went red
+        if (!e.name.startsWith(".") && !["node_modules", "site", "tests", "testdata", "docs"].includes(e.name)) walk(p);
       } else if (/\.(go|js|html|css)$/.test(e.name) && !/^i18n(\.[\w-]+)?\.js$/.test(e.name)) texts.push([p, fs.readFileSync(p, "utf8")]);
     }
   };
@@ -78,7 +80,8 @@ test("every word the window says has a key", () => {
   // Usage's empty Sessions text kept "Codex's, OpenCode's" after i18n.js's
   // key gained Hermes, so it showed in English in every language (Outvi V)
   const fs = require("node:fs"), path = require("node:path");
-  const { zh } = strings().I18N;
+  const I18N = strings().I18N;
+  const { zh } = I18N;
   const assets = path.resolve(__dirname, "../assets"), files = [];
   const walk = (d) => {
     for (const e of fs.readdirSync(d, { withFileTypes: true })) {
@@ -94,6 +97,16 @@ test("every word the window says has a key", () => {
     for (let m; (m = re.exec(src)); ) {
       const k = JSON.parse(`"${m[1]}"`);
       if (!(k in zh) && !english.has(k)) missing.push(`${path.relative(assets, f)}:${src.slice(0, m.index).split("\n").length} ${JSON.stringify(k)}`);
+    }
+  }
+  // the words the Usage and Doctor pages say from a table (RANK_WORDS,
+  // DR_CAUSE) reach t() as a value, which a t("…") scan can't see: one with
+  // no translation showed in English in every language ("Still good now")
+  for (const [table, words] of Object.entries(dynamicWords())) {
+    for (const k of Object.values(words)) {
+      for (const lang of ["zh", "zh-TW", "ja", "de"]) {
+        if (!I18N[lang] || !I18N[lang][k]) missing.push(`${table} ${JSON.stringify(k)}: no ${lang}`);
+      }
     }
   }
   assert.deepEqual(missing, []);

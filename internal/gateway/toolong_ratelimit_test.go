@@ -31,7 +31,9 @@ func TestRateLimitNotContextOverflow(t *testing.T) {
 				} `json:"error"`
 			}
 			json.Unmarshal(w.Body.Bytes(), &body)
-			if status != 429 || body.Error.Type != "rate_limit_error" || body.Error.Message != msg || body.Error.Code != nil {
+			// the retry hint saysPassing adds is part of what the agent reads
+			want := msg + " (429: you can retry your request)"
+			if status != 429 || body.Error.Type != "rate_limit_error" || body.Error.Message != want || body.Error.Code != nil {
 				t.Errorf("%s %q: status %d body %s", proto, msg, status, w.Body.String())
 			}
 		}

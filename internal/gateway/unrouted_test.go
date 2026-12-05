@@ -1,8 +1,11 @@
 package gateway
 
 import (
+	"bufio"
 	"context"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -589,5 +592,132 @@ func TestUnroutedCodexPathShowsItsModel(t *testing.T) {
 	case <-got:
 	case <-time.After(15 * time.Second):
 		t.Fatal("never answered once masked")
+	}
+}
+
+// responsesImage is a Codex-shaped turn holding one image, described
+// before it is routed as pastedImage is on Chat.
+const responsesImage = `{"model":"probe/text","input":[{"role":"user","content":[{"type":"input_text","text":"read"},{"type":"input_image","image_url":"data:image/png;base64,aGVsbG8="}]}]}`
+
+// A call Codex makes on the side — a subagent's (x-openai-subagent) or one
+// on a hidden thread of its own (x-codex-turn-metadata's thread_source) —
+// is no agent turn (agentTurnOf). Held before routing and answered 504, its
+// row is marked as it ends, so the kind must be known then: it is read as
+// the request comes, and giveUp's timer reads no headers, which withCaller
+// and decodedBody change meanwhile.
+func TestHeldCodexSideCallIsNoTurn(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		hdr  map[string]string
+	}{
+		{"subagent", map[string]string{"x-openai-subagent": "guardian"}},
+		{"side thread", map[string]string{"x-codex-turn-metadata": `{"thread_source":"thread_title"}`}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			unroutedLimits(t, 50*time.Millisecond, time.Second)
+			s, _ := slowEyed(t, 0) // a HOME of its own
+			now := historyNoon(t)
+			heldSight(t, s)
+			srv := httptest.NewServer(s.Handler())
+			t.Cleanup(srv.Close)
+
+			req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/responses", strings.NewReader(responsesImage))
+			req.Header.Set("Content-Type", "application/json")
+			for k, v := range c.hdr {
+				req.Header.Set(k, v)
+			}
+			resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusGatewayTimeout || !strings.Contains(string(body), "without routing") {
+				t.Fatalf("the held side call = %d %s", resp.StatusCode, body)
+			}
+			var rs []Route
+			for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				rs = routesOf(s, "probe/text")
+				if len(rs) == 1 && rs[0].Done {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("the held side call's rows = %+v, want its own, done", rs)
+				}
+			}
+			if rs[0].Turn {
+				t.Fatalf("the held side call's row = %+v, want no turn", rs[0])
+			}
+			r := rs[0]
+			r.Time = now
+			saveRoute(r)
+			if a := AvailabilityOf(); a.Turns != 0 {
+				t.Fatalf("availability = %+v, want no turn", a)
+			}
+		})
+	}
+}
+
+// A Codex side call whose body is still arriving at unroutedMost is
+// answered 408 (its time was the client's), and its row is no turn either:
+// the turn is read as the request comes, before the timer answers.
+func TestHeldCodexSideCall408IsNoTurn(t *testing.T) {
+	unroutedLimits(t, 20*time.Millisecond, 500*time.Millisecond)
+	s, _ := slowEyed(t, 0) // a HOME of its own
+	now := historyNoon(t)
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+
+	// 40 bytes a second for 400 bytes: ten seconds, far past unroutedMost
+	body := responsesImage + strings.Repeat(" ", 400-len(responsesImage))
+	conn, err := net.Dial("tcp", strings.TrimPrefix(srv.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	fmt.Fprintf(conn, "POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nx-openai-subagent: guardian\r\nContent-Length: %d\r\n\r\n", len(body))
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() {
+		for i := 0; i < len(body); i++ {
+			select {
+			case <-stop:
+				return
+			case <-time.After(25 * time.Millisecond):
+			}
+			if _, err := conn.Write([]byte{body[i]}); err != nil {
+				return
+			}
+		}
+	}()
+
+	res, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if res.StatusCode != http.StatusRequestTimeout || !strings.Contains(string(b), "its body was still arriving") {
+		t.Fatalf("the held side call = %d %s", res.StatusCode, b)
+	}
+	var rs []Route
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		rs = routesOf(s, "")
+		if len(rs) == 1 && rs[0].Done {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the held side call's rows = %+v, want its own, done", rs)
+		}
+	}
+	if rs[0].Turn {
+		t.Fatalf("the held side call's row = %+v, want no turn", rs[0])
+	}
+	r := rs[0]
+	r.Time = now
+	saveRoute(r)
+	if a := AvailabilityOf(); a.Turns != 0 {
+		t.Fatalf("availability = %+v, want no turn", a)
 	}
 }

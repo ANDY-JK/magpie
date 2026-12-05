@@ -96,7 +96,9 @@ func distPkg(ctx context.Context, name string) (*distPackage, error) {
 	}
 	distMu.Lock()
 	stale := distIdx == nil || time.Since(distAt) > distKeep
-	if stale && distReading == nil && (distOK || distAt.IsZero() || time.Since(distAt) > distWait) {
+	// at least distWait since the last failed read: a wait of 0 means ask
+	// again at once, and time.Since can read the failed read as 0 ago
+	if stale && distReading == nil && (distOK || distAt.IsZero() || time.Since(distAt) >= distWait) {
 		distReading = make(chan struct{})
 		go readDist(context.WithoutCancel(ctx), distReading)
 	}

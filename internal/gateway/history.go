@@ -71,8 +71,14 @@ var history struct {
 	// reads only what was added since (#3383: a busy day is 350 MB)
 	talliedDay string
 	talliedOff map[string]int64
-	tallies    map[string]*Tally
+	tallies    map[tallyID]*Tally
 }
+
+// historyFold serializes DayTallies' folds: each one takes history.mu only
+// to snapshot the day's state and to put the folded copy back, so a busy
+// day's hundreds of MB are folded without holding up History or the next
+// look's snapshot (#perf-2). history.mu is not taken for the read itself.
+var historyFold sync.Mutex
 
 // historyWrite serializes the writers only: a slow disk or a day's gzip
 // blocks other saves, never a reader of the history. pruned is the last
@@ -622,23 +628,135 @@ type Tally struct {
 	seen     int64          // ms, of the latest request that weighed it
 }
 
-// tallied is the part of a kept route the tallies read: json.Unmarshal
-// leaves the rest of the line alone.
+// tallied is the part of a kept route the tallies and the availability
+// fold read: one decode serves both, and json.Unmarshal leaves the rest of
+// the line alone (#perf-2).
 type tallied struct {
-	Time  time.Time `json:"time"`
-	Order []Weighed `json:"order"`
-	Tries []Try     `json:"tries"`
+	Time       time.Time        `json:"time"`
+	Turn       *bool            `json:"turn"`
+	Kind       string           `json:"kind"`
+	Sub        string           `json:"sub"`
+	SubagentID string           `json:"subagentId"`
+	Done       bool             `json:"done"`
+	Order      []talliedWeighed `json:"order"`
+	Tries      []Try            `json:"tries"`
 }
 
-// tallyKey is what the page groups an account by: its provider and its
-// user, however it is weighed into a request (its sign-in may move); a
-// key or a provider by its own id.
-func tallyKey(w Weighed) string {
+// talliedWeighed is the part of a Weighed the day's tally reads. A kept
+// line still carries the routing's whole weighing, which the page reads;
+// the fold decodes only what it counts, so a line's tens of accounts don't
+// allocate every field of a Weighed (#perf-2).
+type talliedWeighed struct {
+	ID       string `json:"id"`
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+	Icon     string `json:"icon,omitempty"`
+	Preset   string `json:"preset,omitempty"`
+	Who      string `json:"who,omitempty"`
+	Kind     string `json:"kind"`
+	Agent    string `json:"agent,omitempty"`
+	Plan     string `json:"plan,omitempty"`
+	Model    string `json:"model"`
+	Routing  string `json:"routing"`
+	Rank     int    `json:"rank,omitempty"`
+	Rest     *Rest  `json:"rest,omitempty"`
+}
+
+// tallyID is what the page groups an account by: its provider and its
+// user, however it is weighed into a request (its sign-in may move); a key
+// or a provider by its own id. A struct, not a string, so a line's hundreds
+// of weighed accounts make no key string each (#perf-2); the page's map key
+// is built once per tally, when the day is handed out.
+type tallyID struct {
+	provider string
+	who      string
+	id       string
+	account  bool
+}
+
+func tallyKey(w talliedWeighed) tallyID {
 	if w.Kind == "account" && w.Who != "" {
-		b, _ := json.Marshal([]string{w.Provider, strings.ToLower(strings.TrimSpace(w.Who))})
-		return string(b)
+		return tallyID{provider: w.Provider, who: strings.ToLower(strings.TrimSpace(w.Who)), account: true}
 	}
-	return w.ID
+	return tallyID{id: w.ID}
+}
+
+// key is the map key the Routing page reads its tallies by: the JSON array
+// [provider, user] for an account, its id for a key or provider (as the
+// page's keyOf reads it), built once per tally rather than per weighing.
+func (k tallyID) key() string {
+	if !k.account {
+		return k.id
+	}
+	b, _ := json.Marshal([]string{k.provider, k.who})
+	return string(b)
+}
+
+// Availability is how the last day's turns ended: recovered when a member
+// failed and another answered in the same turn, lost when no member could.
+// It is the Doctor's answer to "would a running agent's task have been cut
+// short by a vendor or model glitch?" and folds in the same pass as
+// DayTallies — no extra read of a busy day's hundreds of MB (#3383).
+type Availability struct {
+	Day       string         `json:"day"`
+	Turns     int            `json:"turns"`
+	Recovered int            `json:"recovered"`
+	Lost      int            `json:"lost"`
+	Causes    map[string]int `json:"causes,omitempty"`
+}
+
+// availability is today's folded counts; the offsets share DayTallies', so
+// one file's bytes are read once for both.
+var availability struct {
+	day string
+	off map[string]int64
+	v   Availability
+}
+
+// foldAvailability counts one kept route into a: a try that failed before
+// the turn's last, followed by a success, is a turn magpie saved. Only a
+// route the turn marker names is a turn: the calls an agent makes on the
+// side (a title, a prediction) and Claude Code's subagents are not; an
+// older line, written before the marker, is read by its kind and subagent
+// instead. A turn with a canceled try is the agent's to end, not a loss,
+// and no cause of one.
+func foldAvailability(a *Availability, r *tallied) {
+	if r.Turn != nil {
+		if !*r.Turn {
+			return
+		}
+	} else if r.Kind != "" || r.Sub != "" || r.SubagentID != "" {
+		return
+	}
+	a.Turns++
+	failed, canceled := 0, false
+	for _, tr := range r.Tries {
+		if !tr.Done {
+			continue
+		}
+		if tr.Fail == failCanceled {
+			// the agent went away: the turn wasn't cut short by a vendor
+			canceled = true
+			continue
+		}
+		if tr.Status < 400 && tr.Fail == "" {
+			if failed > 0 {
+				a.Recovered++ // a member failed, another answered in this turn
+			}
+			return
+		}
+		failed++
+	}
+	if failed > 0 && !canceled {
+		a.Lost++ // no member answered
+		last := r.Tries[len(r.Tries)-1].Fail
+		if last != "" {
+			if a.Causes == nil {
+				a.Causes = map[string]int{}
+			}
+			a.Causes[last]++
+		}
+	}
 }
 
 // DayTallies counts today's history per account or key, the Usage page's
@@ -649,15 +767,22 @@ func tallyKey(w Weighed) string {
 // copy, written out after the lock is let go.
 func DayTallies() map[string]Tally {
 	day := historyClock().Local().Format(dayForm)
+	// One fold at a time: a second look waits here, not on history.mu, so
+	// History and a look's own snapshot aren't held up by the day's read.
+	historyFold.Lock()
+	defer historyFold.Unlock()
+
+	// A short look at the state: the fold itself works on a private copy
+	// of it, outside the lock the readers share (#perf-2).
 	history.mu.Lock()
-	defer history.mu.Unlock()
 	var files []dayFile
 	for _, d := range historyFiles(HistoryDir()) {
 		if d.day == day {
 			files = append(files, d)
 		}
 	}
-	reset := history.talliedDay != day || history.tallies == nil
+	reset := history.talliedDay != day || history.tallies == nil ||
+		availability.day != day || availability.off == nil
 	have := map[string]bool{}
 	for _, d := range files {
 		have[d.path] = true
@@ -666,42 +791,93 @@ func DayTallies() map[string]Tally {
 		if off, ok := history.talliedOff[d.path]; ok && (d.size < off || strings.HasSuffix(d.path, ".gz") && d.size != off) {
 			reset = true
 		}
+		if off, ok := availability.off[d.path]; ok && (d.size < off || strings.HasSuffix(d.path, ".gz") && d.size != off) {
+			reset = true
+		}
 	}
 	for path := range history.talliedOff {
 		if !have[path] { // a file gone, or the folder moved (a test's HOME)
 			reset = true
 		}
 	}
+	var offs, avOff map[string]int64
+	var tallies map[tallyID]*Tally
+	var av Availability
 	if reset {
-		history.talliedDay, history.talliedOff, history.tallies = day, map[string]int64{}, map[string]*Tally{}
+		offs, avOff = map[string]int64{}, map[string]int64{}
+		tallies, av = map[tallyID]*Tally{}, Availability{Day: day}
+	} else {
+		offs, avOff = maps.Clone(history.talliedOff), maps.Clone(availability.off)
+		tallies = make(map[tallyID]*Tally, len(history.tallies))
+		for k, a := range history.tallies {
+			c := *a
+			c.Fails, c.Models = maps.Clone(a.Fails), slices.Clone(a.Models)
+			if a.Rest != nil {
+				rest := *a.Rest
+				c.Rest = &rest
+			}
+			tallies[k] = &c
+		}
+		av = availability.v
+		av.Causes = maps.Clone(av.Causes)
 	}
+	history.mu.Unlock()
+
 	for _, d := range files {
-		off := history.talliedOff[d.path]
+		off := offs[d.path]
 		if strings.HasSuffix(d.path, ".gz") {
 			if off == d.size {
 				continue
 			}
-			readDay(d.path, func(line []byte) bool { foldTally(history.tallies, line); return true })
-			history.talliedOff[d.path] = d.size
+			readDay(d.path, func(line []byte) bool {
+				foldLine(tallies, &av, line)
+				return true
+			})
+			offs[d.path], avOff[d.path] = d.size, d.size
 			continue
 		}
 		if off < d.size {
-			history.talliedOff[d.path] = foldTallies(d.path, off, history.tallies)
+			offs[d.path] = foldTalliesBoth(d.path, off, tallies, &av)
+			avOff[d.path] = offs[d.path]
 		}
 	}
-	out := make(map[string]Tally, len(history.tallies))
-	for k, a := range history.tallies {
+
+	out := make(map[string]Tally, len(tallies))
+	for k, a := range tallies {
 		c := *a
 		c.Fails, c.Models = maps.Clone(a.Fails), slices.Clone(a.Models)
-		out[k] = c
+		out[k.key()] = c
 	}
+
+	// One short lock: the folded copy replaces the day's state.
+	history.mu.Lock()
+	history.talliedDay, history.talliedOff, history.tallies = day, offs, tallies
+	availability.day, availability.off, availability.v = day, avOff, av
+	history.mu.Unlock()
 	return out
+}
+
+// AvailabilityOf is today's availability fold. The Doctor reads it after
+// DayTallies, which has already folded the day's new lines into it.
+func AvailabilityOf() Availability {
+	DayTallies()
+	history.mu.Lock()
+	defer history.mu.Unlock()
+	a := availability.v
+	a.Causes = maps.Clone(a.Causes)
+	return a
 }
 
 // foldTallies folds path's whole lines from off into tallies, and says
 // where the first line not folded starts: a line still being written
 // (another magpie's, say) waits for the next look.
-func foldTallies(path string, off int64, tallies map[string]*Tally) int64 {
+func foldTallies(path string, off int64, tallies map[tallyID]*Tally) int64 {
+	return foldTalliesBoth(path, off, tallies, nil)
+}
+
+// foldTalliesBoth is foldTallies and, in the same read, the Doctor's
+// availability fold. One file's new bytes are read once for both.
+func foldTalliesBoth(path string, off int64, tallies map[tallyID]*Tally, av *Availability) int64 {
 	f, err := os.Open(path)
 	if err != nil {
 		return off
@@ -718,25 +894,38 @@ func foldTallies(path string, off int64, tallies map[string]*Tally) int64 {
 		}
 		off += int64(len(line))
 		if line = bytes.TrimSpace(line); len(line) > 0 {
-			foldTally(tallies, line)
+			foldLine(tallies, av, line)
 		}
 	}
 }
 
-// tallyLines counts the lines foldTally has read, for the tests.
-var tallyLines atomic.Int64
-
-// foldTally counts one kept route into tallies. A route is written as it
-// is done, so a day's lines are nearly, not quite, in time order: which
-// rest and which name are the latest is told by their times.
-func foldTally(tallies map[string]*Tally, line []byte) {
+// foldLine decodes one kept line once — the tallies and the availability
+// fold read the same fields — and folds it into both. A line that isn't
+// JSON is counted as read, and folds nothing, as before.
+func foldLine(tallies map[tallyID]*Tally, av *Availability, line []byte) {
 	tallyLines.Add(1)
 	var r tallied
 	if json.Unmarshal(line, &r) != nil {
 		return
 	}
+	foldTally(tallies, &r)
+	if av != nil {
+		foldAvailability(av, &r)
+	}
+}
+
+// tallyLines counts the lines foldLine has read, for the tests.
+var tallyLines atomic.Int64
+
+// foldTally counts one kept route into tallies. A route is written as it
+// is done, so a day's lines are nearly, not quite, in time order: which
+// rest and which name are the latest is told by their times.
+func foldTally(tallies map[tallyID]*Tally, r *tallied) {
 	ms := r.Time.UnixMilli()
-	by := map[string]*Tally{} // a try's seat → its tally
+	var by map[string]*Tally                  // a try's seat → its tally
+	if len(r.Order) > 0 && len(r.Tries) > 0 { // a line with neither has none to place
+		by = make(map[string]*Tally, len(r.Order))
+	}
 	for _, w := range r.Order {
 		k := tallyKey(w)
 		a := tallies[k]
@@ -755,7 +944,9 @@ func foldTally(tallies map[string]*Tally, line []byte) {
 			rest := *w.Rest
 			a.Rest, a.RestAt = &rest, ms
 		}
-		by[w.ID] = a
+		if by != nil {
+			by[w.ID] = a
+		}
 	}
 	for _, tr := range r.Tries {
 		a := by[tr.ID]

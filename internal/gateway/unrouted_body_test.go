@@ -80,6 +80,9 @@ func TestUnroutedTrickledBodyAnswered408(t *testing.T) {
 			if r.Status != http.StatusRequestTimeout {
 				t.Errorf("its route says %d", r.Status)
 			}
+			if !r.Turn {
+				t.Errorf("its route is no turn: %+v", r)
+			}
 			text, err := HeldReport(r.Held)
 			if err != nil {
 				t.Fatal(err)

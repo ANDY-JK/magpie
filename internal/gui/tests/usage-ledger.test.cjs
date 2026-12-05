@@ -51,7 +51,7 @@ const RANK = {
       causes: [{ key: "rate_limit", count: 25 }, { key: "credit", count: 9 }],
       parts: [{ key: "served", points: 10, most: 25 }, { key: "stood", points: 6, most: 25 }, { key: "fast", points: 4, most: 25 }, { key: "soon", points: 3, most: 25 }],
       tags: [{ key: "failing", tone: "warn" }, { key: "slow-start", tone: "info" }],
-      models: [{ model: "gpt-6-sol", name: "Sol", at: "relay", score: 30, grade: "E", calls: 100, errors: 35, input: 80000, cache_read: 60000, cache_write: 4000, cost: 1.0, parts: [{ key: "served", points: 12, most: 25 }] }],
+      models: [{ model: "gpt-6-sol", name: "Sol", at: "relay", score: 30, grade: "E", calls: 100, errors: 35, input: 80000, cache_read: 60000, cache_write: 4000, cost: 1.0, parts: [{ key: "served", points: 12, most: 25 }], tags: [{ key: "identity", tone: "warn" }] }],
       accounts: ["team"],
       removable: true, drop: true,
     },
@@ -69,7 +69,7 @@ const RANK = {
   // the standings over the providers, by model: the same model two providers
   // served is one row here, its totals their sum
   models: [
-    { model: "gpt-6-sol", name: "Sol", providers: ["relay", "anthropic"], score: 30, grade: "E", calls: 160, errors: 40, input: 130000, output: 12000, cache_read: 90000, cache_write: 6000, cost: 1.6, parts: [{ key: "served", points: 20, most: 25 }] },
+    { model: "gpt-6-sol", name: "Sol", providers: ["relay", "anthropic"], score: 30, grade: "E", calls: 160, errors: 40, input: 130000, output: 12000, cache_read: 90000, cache_write: 6000, cost: 1.6, parts: [{ key: "served", points: 20, most: 25 }], tags: [{ key: "identity", tone: "warn" }] },
   ],
   gone: [{ id: "old-vendor", name: "Old Vendor", icon: "generic", deleted: new Date(now - 2 * 86400e3).toISOString() }],
 };
@@ -176,7 +176,7 @@ const L = {
     rankLast: "Last 7 days: 30 requests, 12 failed",
     rankFoot: "Too little use: DeepSeek · Already gone: Old Vendor",
     rankEmpty: "No provider has enough gateway calls in this period.",
-    rankModelBtn: "Sol",
+    rankModelBtn: "Sol", rankIdentity: "Names another model",
     byProv: "By provider", byModel: "By model",
     perCost: "Cost per request $0.010+", cacheHit: "Cache hit 33%", recent: "Failure rate, last 7 days 40%",
     modelPerCost: "Cost per request $0.010", modelCacheHit: "Cache hit 40%",
@@ -200,7 +200,7 @@ const L = {
     rankLast: "最近 7 天：30 次请求，12 次失败",
     rankFoot: "用量太少：DeepSeek · 已经移除：Old Vendor",
     rankEmpty: "这个时间段还没有足够的网关请求可供排行。",
-    rankModelBtn: "Sol",
+    rankModelBtn: "Sol", rankIdentity: "自报另一个模型",
     byProv: "按供应商", byModel: "按模型",
     perCost: "每请求成本 $0.010+", cacheHit: "缓存命中 33%", recent: "近 7 天失败率 40%",
     modelPerCost: "每请求成本 $0.010", modelCacheHit: "缓存命中 40%",
@@ -622,6 +622,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await click(page, first.locator("summary", { hasText: w.rankModelBtn }));
         assert(await first.locator(".rank-model .rank-details").isVisible());
         assert.equal(await first.locator(".rank-model-name").getAttribute("title"), w.modelId);
+        assert.equal(await first.locator(".rank-model .rank-tags .badge").textContent(), w.rankIdentity, "the model whose self-report names another is marked");
         // the foot line: the too-little-used and the deleted, by name
         assert.equal(await page.locator(".rank-foot").textContent(), w.rankFoot);
 
@@ -637,6 +638,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await board.count(), 1, "the same model two providers served is one row");
         assert.equal(await board.first().locator(".rank-model-name").textContent(), w.modelAlias);
         assert.equal(await board.first().locator(".rank-model-name").getAttribute("title"), w.modelId);
+        assert.equal(await board.first().locator(".rank-tags .badge").textContent(), w.rankIdentity, "the standing whose self-report names another is marked");
         assert(await board.first().locator(".rank-metric", { hasText: w.modelPerCost }).count() === 1);
         assert(await board.first().locator(".rank-metric", { hasText: w.modelCacheHit }).count() === 1);
         // back to the providers for the removal below
@@ -672,6 +674,47 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await click(page, page.locator(":is(#usageTab .opt, .nav-s):visible").nth(4));
         await page.locator(".rank-empty").waitFor();
         assert.equal(await page.locator(".rank-empty").textContent(), L[lang].rankEmpty);
+        assert.deepEqual(errors, []);
+        await page.close();
+      });
+
+      // The page's quiet read (the timer, and the window coming back) asks
+      // the log's version first and reads the standings again only when it
+      // moved; the reader's own Refresh reads them whatever the version
+      // says (P1-8, perf-1).
+      await t.test(lang + ": the Standings quiet read asks the log version first", async () => {
+        const asked = [];
+        const { page, errors } = await open(lang, "light", asked);
+        await page.evaluate(() => { usageEvery = 0; }); // the timer's 5 s is the test's own
+        const reads = { get: 0, head: 0 };
+        let version = "7";
+        await page.route("**/api/usage/rank**", (route) => {
+          const req = route.request();
+          if (req.method() === "HEAD") {
+            reads.head++;
+            return route.fulfill({ status: 204, headers: { "X-Magpie-Log-Version": version } });
+          }
+          reads.get++;
+          return route.fulfill({ json: { ...RANK, logVersion: Number(version) }, headers: { "X-Magpie-Log-Version": version } });
+        });
+        await click(page, page.locator(":is(#usageTab .opt, .nav-s):visible").nth(4));
+        await page.locator(".rank-card").first().waitFor();
+        // whatever the tab's own opening asked has landed; a quiet read
+        // from here on is the timer's
+        await page.waitForTimeout(400);
+        const opened = reads.get;
+        assert(opened >= 1, "the tab read no standings");
+        // a quiet read asks the version and keeps the standings it read
+        await page.evaluate(() => refreshUsage());
+        assert(reads.head >= 1, "a quiet read asked no log version");
+        assert.equal(reads.get, opened, "an unchanged log read the standings again");
+        // a log that moved is read again
+        version = "8";
+        await page.evaluate(() => refreshUsage());
+        assert.equal(reads.get, opened + 1, "the standings were not read after the log moved");
+        // the reader's own Refresh reads them whether the log moved or not
+        await page.evaluate(() => refreshUsage(true));
+        assert.equal(reads.get, opened + 2, "the reader's refresh kept the standings");
         assert.deepEqual(errors, []);
         await page.close();
       });

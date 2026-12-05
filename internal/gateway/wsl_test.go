@@ -138,7 +138,9 @@ func TestServeWSLListensBesideLoopback(t *testing.T) {
 
 	at := "http://" + net.JoinHostPort("::1", Port()) + "/"
 	answers := func() bool {
-		c := &http.Client{Timeout: time.Second}
+		// a transport of its own: the default's pooled connection outlives
+		// the listener, so a closed address would answer still
+		c := &http.Client{Timeout: time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 		res, err := c.Get(at)
 		if err != nil {
 			return false

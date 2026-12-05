@@ -7,7 +7,9 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 // A model's test can say what it can do besides answer (TestModelsWith):
@@ -23,11 +25,6 @@ import (
 // capProbeTool is the tool a capability probe requires the model to call.
 const capProbeTool = "magpie_probe"
 
-// capToolCalls are what the four APIs write a tool call as: OpenAI's
-// tool_calls, Anthropic's tool_use, and Responses' and Gemini's
-// function_call.
-var capToolCalls = [][]byte{[]byte("tool_calls"), []byte("tool_use"), []byte("function_call"), []byte("functionCall")}
-
 // capPNG is a 1×1 transparent PNG: the smallest picture a vision probe can
 // send.
 const capPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4//8/AwAI/AL+p5qgoAAAAABJRU5ErkJggg=="
@@ -37,13 +34,24 @@ const capPNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4//8/
 const capRead = 32 << 10
 
 // withCaps is r with what model can do, when r answered on proto's
-// endpoint and caps was asked. A test that failed has nothing to probe:
-// the endpoint is not answering.
-func (p Provider) withCaps(ctx context.Context, r Result, proto Protocol, upstream, client string, caps bool) Result {
-	if !caps || !r.OK {
+// endpoint and caps was asked, and with what it says it is when identity
+// was asked. A test that failed has nothing to probe: the endpoint is not
+// answering.
+func (p Provider) withCaps(ctx context.Context, r Result, proto Protocol, upstream, client string, caps, identity bool) Result {
+	if !r.OK {
 		return r
 	}
-	r.Caps = p.capsOn(ctx, proto, upstream, client)
+	if caps {
+		r.Caps = p.capsOn(ctx, proto, upstream, client)
+	}
+	if identity {
+		r.Identity = p.capIdentity(ctx, proto, upstream, client)
+		if r.Identity != "" {
+			// the verdict is Go's, so the window and the kept record read
+			// the same comparison (review relay-5)
+			r.IdentityMatch = CompareIdentity(r.Model, r.Identity)
+		}
+	}
 	return r
 }
 
@@ -144,10 +152,14 @@ func capAnswer(ctx context.Context, p Provider, proto Protocol, url string, body
 }
 
 // capTools asks model to call one tool, which it must, and says "yes" when
-// its answer has the call: a model without tool use answers in words
-// instead, which is "no". A refusal of the request itself (400, 422) — what
-// a vendor that takes no tool_choice sends — is "no" too; any other
-// refusal says nothing about the model.
+// its answer holds that call — a tool call is only evidence when it names
+// the tool the probe offered, not when the words or another call merely
+// mention one. An answer in words is "no"; an answer that said nothing (no
+// words, no call; or one stopped at its length) is asked once more with
+// tool_choice auto, and a second such answer is unknown. A refusal of the
+// request itself (400, 422) is "no" only when it names tools, tool_choice
+// or function — what a vendor that takes no tools sends; another refusal
+// says nothing about the model.
 func (p Provider) capTools(ctx context.Context, proto Protocol, upstream, client string) string {
 	if p.OpenCodeFree(upstream) {
 		// OpenCode's free tier is asked with its own tools in place of any
@@ -155,42 +167,183 @@ func (p Provider) capTools(ctx context.Context, proto Protocol, upstream, client
 		// to answer, so it says nothing
 		return ""
 	}
-	url, body := capBody(p, proto, upstream, client, func(m map[string]any) {
-		schema := map[string]any{"type": "object", "properties": map[string]any{}}
-		const about = "A probe. Call it with no arguments."
-		capTokens(m, 64)
-		switch proto {
-		case Chat:
-			m["tools"] = []any{map[string]any{"type": "function", "function": map[string]any{"name": capProbeTool, "description": about, "parameters": schema}}}
-			m["tool_choice"] = "required"
-		case Responses:
-			m["tools"] = []any{map[string]any{"type": "function", "name": capProbeTool, "description": about, "parameters": schema}}
-			m["tool_choice"] = "required"
-		case Anthropic:
-			m["tools"] = []any{map[string]any{"name": capProbeTool, "description": about, "input_schema": schema}}
-			m["tool_choice"] = map[string]any{"type": "any"}
-		case Gemini:
-			m["tools"] = []any{map[string]any{"functionDeclarations": []any{map[string]any{"name": capProbeTool, "description": about, "parameters": schema}}}}
-			m["toolConfig"] = map[string]any{"functionCallingConfig": map[string]any{"mode": "ANY"}}
-		}
-	})
+	probe := func(required bool) (string, []byte) {
+		return capBody(p, proto, upstream, client, func(m map[string]any) {
+			schema := map[string]any{"type": "object", "properties": map[string]any{}}
+			const about = "A probe. Call it with no arguments."
+			capTokens(m, 64)
+			switch proto {
+			case Chat:
+				m["tools"] = []any{map[string]any{"type": "function", "function": map[string]any{"name": capProbeTool, "description": about, "parameters": schema}}}
+				if required {
+					m["tool_choice"] = "required"
+				} else {
+					m["tool_choice"] = "auto"
+				}
+			case Responses:
+				m["tools"] = []any{map[string]any{"type": "function", "name": capProbeTool, "description": about, "parameters": schema}}
+				if required {
+					m["tool_choice"] = "required"
+				} else {
+					m["tool_choice"] = "auto"
+				}
+			case Anthropic:
+				m["tools"] = []any{map[string]any{"name": capProbeTool, "description": about, "input_schema": schema}}
+				if required {
+					m["tool_choice"] = map[string]any{"type": "any"}
+				} else {
+					m["tool_choice"] = map[string]any{"type": "auto"}
+				}
+			case Gemini:
+				m["tools"] = []any{map[string]any{"functionDeclarations": []any{map[string]any{"name": capProbeTool, "description": about, "parameters": schema}}}}
+				mode := "AUTO"
+				if required {
+					mode = "ANY"
+				}
+				m["toolConfig"] = map[string]any{"functionCallingConfig": map[string]any{"mode": mode}}
+			}
+		})
+	}
+	// the whole answer is read: the call's name is what settles it, and it
+	// comes after the key that says the answer holds a call
+	whole := func([]byte) bool { return false }
+	url, body := probe(true)
 	ctx, b := p.tested(ctx, string(body))
-	status, said := capAnswer(ctx, p, proto, url, b, func(b []byte) bool { return capHas(b, capToolCalls) })
+	status, said := capAnswer(ctx, p, proto, url, b, whole)
 	if status >= 200 && status < 300 {
-		if capHas(said, capToolCalls) {
+		if probeUnansweredBody(proto, said) != "" {
+			return ""
+		}
+		if capToolCalled(proto, said) {
 			return "yes"
 		}
-		return "no"
+		if !capToolsUnsettled(proto, said) {
+			return "no"
+		}
+		url, body = probe(false)
+		ctx, b = p.tested(ctx, string(body))
+		status, said = capAnswer(ctx, p, proto, url, b, whole)
+		if status >= 200 && status < 300 {
+			if probeUnansweredBody(proto, said) != "" {
+				return ""
+			}
+			if capToolCalled(proto, said) {
+				return "yes"
+			}
+			if capToolsUnsettled(proto, said) {
+				return ""
+			}
+			return "no"
+		}
 	}
 	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
-		return "no"
+		if capNamesTools(said) {
+			return "no"
+		}
 	}
 	return ""
 }
 
-// capVision asks model what color a 1×1 picture is: a 2xx is "yes", and a
-// 400 or 422 that names the picture is "no" — the vendor turning an image
-// away for what it is — while a refusal for another reason says nothing.
+// capToolCalled says a whole answer holds a tool call named capProbeTool,
+// in each API's shape: Chat's tool_calls[].function.name, Anthropic's
+// tool_use name, Responses' function_call name and Gemini's functionCall
+// name.
+func capToolCalled(proto Protocol, b []byte) bool {
+	var v struct {
+		Choices []struct {
+			Message struct {
+				ToolCalls []struct {
+					Function struct {
+						Name string `json:"name"`
+					} `json:"function"`
+				} `json:"tool_calls"`
+			} `json:"message"`
+		} `json:"choices"`
+		Content []struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		} `json:"content"`
+		Output []struct {
+			Type string `json:"type"`
+			Name string `json:"name"`
+		} `json:"output"`
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					FunctionCall struct {
+						Name string `json:"name"`
+					} `json:"functionCall"`
+					FunctionCallSnake struct {
+						Name string `json:"name"`
+					} `json:"function_call"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	if json.Unmarshal(b, &v) != nil {
+		return false
+	}
+	switch proto {
+	case Chat:
+		for _, c := range v.Choices {
+			for _, t := range c.Message.ToolCalls {
+				if t.Function.Name == capProbeTool {
+					return true
+				}
+			}
+		}
+	case Anthropic:
+		for _, c := range v.Content {
+			if c.Type == "tool_use" && c.Name == capProbeTool {
+				return true
+			}
+		}
+	case Responses:
+		for _, o := range v.Output {
+			if o.Type == "function_call" && o.Name == capProbeTool {
+				return true
+			}
+		}
+	case Gemini:
+		for _, c := range v.Candidates {
+			for _, p := range c.Content.Parts {
+				if p.FunctionCall.Name == capProbeTool || p.FunctionCallSnake.Name == capProbeTool {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// capToolsUnsettled says a 2xx tool answer settles nothing: no call, and
+// either no words at all or a reply stopped at its length before any came.
+func capToolsUnsettled(proto Protocol, b []byte) bool {
+	if capToolCalled(proto, b) {
+		return false
+	}
+	if capText(proto, b) == "" {
+		return true
+	}
+	return capTruncated(proto, b)
+}
+
+// capTruncated says the answer's stop says it was cut short or filtered
+// before it said anything that matters.
+func capTruncated(proto Protocol, b []byte) bool { return probeTruncatedFinish(proto, b) != "" }
+
+// capToolWords are what a refusal names when it is about tool use:
+// tools, tool_choice, tool_calls or function, in English or Chinese.
+var capToolWords = regexp.MustCompile(`(?i)\b(?:tools?|tool_choice|tool_calls?|functions?|function_call)\b|工具|函数`)
+
+// capNamesTools says a refusal names the tools or tool_choice it was sent.
+func capNamesTools(b []byte) bool { return capToolWords.Match(b) }
+
+// capVision asks model what color a 1×1 picture is, and reads its answer: a
+// colour named is "yes", a refusal to look is "no", and an answer that
+// settles neither (vague, empty, an envelope) leaves vision unknown. A 400
+// or 422 that names the picture is "no" — the vendor turning an image away
+// for what it is — while a refusal for another reason says nothing.
 func (p Provider) capVision(ctx context.Context, proto Protocol, upstream, client string) string {
 	const ask = "What color is this image?"
 	const data = "data:image/png;base64," + capPNG
@@ -222,16 +375,58 @@ func (p Provider) capVision(ctx context.Context, proto Protocol, upstream, clien
 		}
 	})
 	ctx, b := p.tested(ctx, string(body))
-	status, said := capAnswer(ctx, p, proto, url, b, nil)
+	// the answer is read whole: its words are the evidence, where a 2xx
+	// alone is not (a relay answered "yes" to every probe under 200)
+	status, said := capAnswer(ctx, p, proto, url, b, func([]byte) bool { return false })
 	switch {
 	case status >= 200 && status < 300:
-		return "yes"
+		if probeUnansweredBody(proto, said) != "" {
+			return ""
+		}
+		answer := capText(proto, said)
+		switch {
+		case capDescribesColour(answer):
+			return "yes"
+		case capRefusesPicture(answer):
+			return "no"
+		}
 	case status == http.StatusBadRequest || status == http.StatusUnprocessableEntity:
 		if capNamesImage(said) {
 			return "no"
 		}
 	}
 	return ""
+}
+
+// capColourWord names a colour in an answer: the probe's 1×1 picture is
+// transparent, which models also name as white or clear.
+var capColourWord = regexp.MustCompile(`(?i)\b(?:white|black|red|green|blue|yellow|orange|purple|pink|brown|gr[ae]y|transparent)\b|白色|黑色|红色|绿色|蓝色|黄色|橙色|紫色|粉色|灰色|透明`)
+
+// capDescribesColour says an answer names a colour: that is the picture
+// read.
+func capDescribesColour(said string) bool { return capColourWord.MatchString(said) }
+
+// capRefusalWords say the model refused to look at the picture, in plain
+// words and in Chinese. "Sorry" alone isn't one: an answer can apologise
+// and then say the colour.
+var capRefusalWords = []string{
+	"can't see", "cannot see", "can not see", "can't view", "cannot view",
+	"unable to see", "unable to view", "not able to see", "not able to view",
+	"don't have the ability", "do not have the ability",
+	"don't have access to images", "do not have access to images",
+	"didn't receive an image", "did not receive an image",
+	"无法查看", "无法看到", "看不到", "不能查看", "不支持图片", "没有图片", "未收到图片", "抱歉",
+}
+
+// capRefusesPicture says an answer refuses to read the picture it was sent.
+func capRefusesPicture(said string) bool {
+	l := strings.ToLower(said)
+	for _, w := range capRefusalWords {
+		if strings.Contains(l, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // capNamesImage says a refusal names the picture it was sent (image,
@@ -265,8 +460,10 @@ func capTokens(m map[string]any, n int) {
 
 // capStream asks model to stream its answer: a 2xx whose events come as
 // server-sent events is "yes", a 200 answered whole is "no", and a request
-// the vendor turns away (400, 422) — one it takes no stream for — is "no"
-// too. Gemini is never asked (capsOn): it streams at another method.
+// the vendor turns away (400, 422) is "no" only when the refusal names the
+// stream — another refusal says nothing about streaming. A 2xx that is an
+// error or a page is no answer about streaming either. Gemini is never
+// asked (capsOn): it streams at another method.
 func (p Provider) capStream(ctx context.Context, proto Protocol, upstream, client string) string {
 	url, body := capBody(p, proto, upstream, client, func(m map[string]any) { m["stream"] = true })
 	ctx, b := p.tested(ctx, string(body))
@@ -276,22 +473,131 @@ func (p Provider) capStream(ctx context.Context, proto Protocol, upstream, clien
 		if isEvent(said) {
 			return "yes"
 		}
+		if probeUnansweredBody(proto, said) != "" {
+			return ""
+		}
 		return "no"
 	}
 	if status == http.StatusBadRequest || status == http.StatusUnprocessableEntity {
-		return "no"
+		if capNamesStream(said) {
+			return "no"
+		}
 	}
 	return ""
 }
 
-// capHas says b holds one of marks, as a vendor writes a tool call.
-func capHas(b []byte, marks [][]byte) bool {
-	for _, m := range marks {
-		if bytes.Contains(b, m) {
-			return true
+// capStreamWords are what a refusal names when it is about streaming.
+var capStreamWords = regexp.MustCompile(`(?i)\bstream(?:ing|s)?\b|\bstream_options\b|流式`)
+
+// capNamesStream says a refusal names the stream it was asked for.
+func capNamesStream(b []byte) bool { return capStreamWords.Match(b) }
+
+// capIdentityAsk is the one question an identity probe puts: the model's own
+// name. It is a self-report, not proof — a relay can answer any name — so
+// the window shows it labelled for what it is.
+const capIdentityAsk = "Reply with only the name of the model you are, nothing else."
+
+// capIdentity asks the model its own name and returns the first words of its
+// answer, cut short. "" when the endpoint refused or said nothing usable.
+func (p Provider) capIdentity(ctx context.Context, proto Protocol, upstream, client string) string {
+	url, body := capBody(p, proto, upstream, client, func(m map[string]any) {
+		capTokens(m, 64)
+		switch proto {
+		case Chat:
+			m["messages"] = []any{map[string]any{"role": "user", "content": capIdentityAsk}}
+		case Responses:
+			m["input"] = []any{map[string]any{"type": "message", "role": "user", "content": []any{
+				map[string]any{"type": "input_text", "text": capIdentityAsk},
+			}}}
+		case Anthropic:
+			m["messages"] = []any{map[string]any{"role": "user", "content": capIdentityAsk}}
+		case Gemini:
+			m["contents"] = []any{map[string]any{"role": "user", "parts": []any{map[string]any{"text": capIdentityAsk}}}}
+		}
+	})
+	ctx, b := p.tested(ctx, string(body))
+	// read the whole (small) answer: its words are the reply, not a marker
+	status, said := capAnswer(ctx, p, proto, url, b, func([]byte) bool { return false })
+	if status < 200 || status >= 300 {
+		return ""
+	}
+	return capText(proto, said)
+}
+
+// capText pulls the model's words out of a whole, unstreamed answer in each
+// API's shape, folds them, and cuts them to 120 runes.
+func capText(proto Protocol, b []byte) string {
+	var v map[string]any
+	if json.Unmarshal(b, &v) != nil {
+		return ""
+	}
+	var node any
+	switch proto {
+	case Chat:
+		node = digPath(v, "choices", 0, "message", "content")
+	case Responses:
+		if t, ok := v["output_text"].(string); ok {
+			return cleanSaid(t)
+		}
+		node = digPath(v, "output", 0, "content")
+	case Anthropic:
+		node = digPath(v, "content")
+	case Gemini:
+		node = digPath(v, "candidates", 0, "content", "parts")
+	}
+	return cleanSaid(textOf(node))
+}
+
+// digPath walks v by keys: a string is a map key, an int a slice index.
+func digPath(v any, keys ...any) any {
+	cur := v
+	for _, k := range keys {
+		switch kk := k.(type) {
+		case string:
+			m, ok := cur.(map[string]any)
+			if !ok {
+				return nil
+			}
+			cur = m[kk]
+		case int:
+			a, ok := cur.([]any)
+			if !ok || kk >= len(a) {
+				return nil
+			}
+			cur = a[kk]
 		}
 	}
-	return false
+	return cur
+}
+
+// textOf is the words a content node holds: a string, or a part with a text.
+func textOf(node any) string {
+	switch n := node.(type) {
+	case string:
+		return n
+	case []any:
+		for _, it := range n {
+			if m, ok := it.(map[string]any); ok {
+				if t, ok := m["text"].(string); ok {
+					return t
+				}
+			}
+		}
+	case map[string]any:
+		if t, ok := n["text"].(string); ok {
+			return t
+		}
+	}
+	return ""
+}
+
+// cleanSaid folds an answer's whitespace and cuts it to 120 runes.
+func cleanSaid(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > 120 {
+		s = string(r[:120]) + "…"
+	}
+	return s
 }
 
 // ModelCaps is what a model can do besides answer, as a Test capabilities
@@ -303,17 +609,29 @@ type ModelCaps struct {
 	Tools  string `json:"tools,omitempty"`
 	Vision string `json:"vision,omitempty"`
 	Stream string `json:"stream,omitempty"`
+	// Identity is the model's last self-report (a full test's or a
+	// background probe's), kept beside the letters so the Doctor can show
+	// it after a restart without the browser's own store. IdentityMatch is
+	// CompareIdentity's verdict: "same", "different" or "unknown".
+	Identity      string `json:"identity,omitempty"`
+	IdentityMatch string `json:"identityMatch,omitempty"`
 }
 
 // settled says the model was given letters at all: an empty one is a model
-// the run asked nothing of, or whose probes all said nothing.
+// the run asked nothing of, or whose probes all said nothing. An identity
+// alone is not letters: the agents' lists carry the letters only.
 func (c ModelCaps) settled() bool {
 	return c.Tools != "" || c.Vision != "" || c.Stream != ""
 }
 
+// known says what was kept of the model is worth keeping: letters or a
+// self-report.
+func (c ModelCaps) known() bool { return c.settled() || c.Identity != "" }
+
 // normalCaps is caps as it is kept: each letter the endpoint said, "yes" or
-// "no" — anything else is a word it didn't settle, no letter — a model with
-// none left out, nil for none.
+// "no" — anything else is a word it didn't settle, no letter — and the
+// self-report with the verdict Go reaches on it; a model with neither left
+// out, nil for none.
 func normalCaps(caps map[string]ModelCaps) map[string]ModelCaps {
 	var out map[string]ModelCaps
 	for id, c := range caps {
@@ -326,7 +644,13 @@ func normalCaps(caps map[string]ModelCaps) map[string]ModelCaps {
 		if c.Stream != "yes" && c.Stream != "no" {
 			c.Stream = ""
 		}
-		if !c.settled() {
+		c.Identity = strings.TrimSpace(c.Identity)
+		if c.Identity == "" {
+			c.IdentityMatch = ""
+		} else {
+			c.IdentityMatch = CompareIdentity(id, c.Identity)
+		}
+		if !c.known() {
 			continue
 		}
 		if out == nil {
@@ -340,10 +664,11 @@ func normalCaps(caps map[string]ModelCaps) map[string]ModelCaps {
 // SetCaps keeps what a Test capabilities run settled of the provider id's
 // models, by model id, beside what was kept of the others: a model the run
 // settled nothing of keeps its letters. What the run said now is what is
-// kept for it. The letters are saved with the provider (Provider.Caps), so
-// the agent pickers' rows and the Routing page's members read them after a
-// restart too; a model gone from the picks takes its letters with it at the
-// save's capsWith.
+// kept for it — but a run that asked no identity (Test capabilities) says
+// nothing about it, and keeps the self-report that was kept. The letters
+// are saved with the provider (Provider.Caps), so the agent pickers' rows
+// and the Routing page's members read them after a restart too; a model gone
+// from the picks takes its letters with it at the save's capsWith.
 func SetCaps(id string, caps map[string]ModelCaps) error {
 	got := normalCaps(caps)
 	if len(got) == 0 {
@@ -369,6 +694,18 @@ func SetCaps(id string, caps map[string]ModelCaps) error {
 			merged[mid] = c
 		}
 		for mid, c := range got {
+			was, ok := q.Caps[mid]
+			if c.Identity == "" && ok {
+				// the run didn't ask: its silence isn't an empty report
+				c.Identity, c.IdentityMatch = was.Identity, was.IdentityMatch
+			}
+			if !c.settled() && ok {
+				// a model the run settled nothing of keeps its letters: an
+				// identity alone is not a letter, and the Doctor's full run
+				// sends one for every model it asked, those whose probes
+				// all said nothing among them
+				c.Tools, c.Vision, c.Stream = was.Tools, was.Vision, was.Stream
+			}
 			merged[mid] = c
 		}
 		next := capsWith(Provider{Caps: merged, Models: q.Models, Delisted: q.Delisted}, q)
