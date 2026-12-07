@@ -100,7 +100,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(JSON.stringify(saved.body.headers).includes("acme"), true, JSON.stringify(saved.body.headers));
       const missing = (() => [
         "Duplicate", "{name} copy", "Copy of {name}", "{masked} · {name}'s key, or paste another",
-        "A new provider with {name}'s URLs, key, headers, models and balance settings, to change before adding",
+        "A new provider with {name}'s URLs, headers, models and balance settings, and its key while the address stays the same, to change before adding",
         "Paused", "Pause: the gateway uses the other accounts, {agent} stays signed in to this one", "Resume: the gateway uses this account first again",
       ].filter((k) => !allStrings().I18N.zh[k]))();
       assert.deepEqual(missing, [], "every string has its Chinese");

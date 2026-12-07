@@ -1381,8 +1381,10 @@ func TestOpenCodeGetsConversationSession(t *testing.T) {
 		t.Fatalf("other vendors get no OpenCode header: %d %s %v", code, out, f.head)
 	}
 
-	// The same upstream, reached under OpenCode's host name.
-	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Models: []string{"m1"}, Chat: "http://opencode.ai/zen/go/v1"}); err != nil {
+	// The same upstream, reached under OpenCode's host name. The address
+	// moves, so the key the old one had goes with it (a key made for one
+	// address is not sent to another): this one is the new address's own.
+	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k-opencode", Models: []string{"m1"}, Chat: "http://opencode.ai/zen/go/v1"}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()

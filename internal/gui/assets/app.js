@@ -102,6 +102,10 @@ let advanced = null; // { of, open }: the editor's Advanced as it was opened or 
 // what the editor edits (editing), not its draft: a move to the plugin or a
 // refresh made under it starts a new draft, and the fold stays as left
 let adding = false; // the preset sheet is open
+// the provider whose key a save cleared for the old address, and whose
+// editor says so until the notice is dismissed: kept by id, so the redraws
+// that follow (the key rows' own refresh) draw it again
+let keyClearedFor = null;
 // the partners counted as shown since the sheet opened: once an opening,
 // however often it is drawn (countPartner)
 let partnersCounted = null;
@@ -9313,6 +9317,9 @@ function renderEditor(p, presetID) {
   keptIcons = null;
   try {
     const editor = drawEditor(p, presetID);
+    // the key a save cleared is said in the editor, and the editor is drawn
+    // again by every redraw: the notice is drawn with it, so it stays
+    if (p && keyClearedFor === p.id) keyClearedBox(editor);
     if (draft && draft !== providerDraftRef) {
       providerDraftRef = draft;
       providerDraftBase = providerDraftValue();
@@ -10295,7 +10302,7 @@ function drawEditor(p, presetID) {
   }
   if (p) {
     const dup = el("button", "text", t("Duplicate"));
-    dup.title = vertex ? t("A new provider with {name}'s project, credentials, headers and models, to change before adding", { name: p.name }) : t("A new provider with {name}'s URLs, key, headers, models and balance settings, to change before adding", { name: p.name });
+    dup.title = vertex ? t("A new provider with {name}'s project, credentials, headers and models, to change before adding", { name: p.name }) : t("A new provider with {name}'s URLs, headers, models and balance settings, and its key while the address stays the same, to change before adding", { name: p.name });
     dup.onclick = () => duplicateProvider(p);
     bar.append(dup);
   }
@@ -15858,6 +15865,7 @@ async function providerAction(action, body, okMsg, base = "provider/") {
     "Its saved configuration will be removed. Agents using it may switch to another provider or their default model.")) return false;
   try {
     const was = editing;
+    const had = new Set(providers?.providers?.map((p) => p.id));
     providers = await api(base + action, body);
     dropSigningIn(was); // saved or removed, the editor takes its sign-in with it
     // a save that cleared the key saved for the old address (keyCleared)
@@ -15867,15 +15875,20 @@ async function providerAction(action, body, okMsg, base = "provider/") {
     const cleared = action === "save" && providers.keyCleared === true;
     const keep = cleared && typeof was === "string" ? body.id || was : null;
     editing = keep && providers.providers?.some((p) => p.id === keep) ? keep : null;
+    // the editor says the key is gone, and keeps saying it through the
+    // redraws that follow, until the notice is dismissed; a save that gave
+    // the provider a key again takes it away
+    if (cleared) keyClearedFor = keep;
+    else if (body?.id && keyClearedFor === body.id) keyClearedFor = null;
     draft = null;
     importing = null;
     adding = false;
     presetQuery = "";
     renderProviders();
-    if (editing && cleared) keyClearedNotice();
     state = await api("state");
     renderAgents();
     saidMoved(okMsg);
+    if (body?.copyOf) copyKeyLeftBehind(body.copyOf, had);
     return true;
   } catch (e) {
     // a Remove may have gone through before what failed: the list as it is
@@ -15896,21 +15909,30 @@ async function providerAction(action, body, okMsg, base = "provider/") {
   }
 }
 
-// keyClearedNotice says, in the open provider editor, that saving another
-// address cleared the key saved for the old one, and that the field it
-// emptied is where the new address's key goes. It stays until dismissed;
-// the editor it was drawn in is the state it needs.
-function keyClearedNotice() {
-  const ed = document.querySelector(".editor");
-  if (!ed) return;
+// keyClearedBox draws, in the editor of the provider whose key a save
+// cleared for the old address, the notice that says why and where the new
+// address's key goes. It is drawn with the editor, so a redraw (the key
+// rows' own refresh) keeps it, and it goes when it is dismissed.
+function keyClearedBox(ed) {
   const box = el("div", "warnbox"), close = el("button", "text", t("Got it"));
   box.setAttribute("role", "status");
   close.type = "button";
   close.style.marginLeft = "8px";
-  close.onclick = () => box.remove();
+  close.onclick = () => { keyClearedFor = null; box.remove(); };
   box.append(el("span", "", t("The address changed, so the old key was cleared; fill in a key for the new address.")), close);
   const bar = ed.querySelector(":scope > .bar");
   bar ? bar.before(box) : ed.append(box);
+}
+
+// copyKeyLeftBehind says, after a copy that did not take the source's key,
+// why: the copy is at another address, and a key made for one address is
+// not sent to another (provider.AddCopy). A copy answers no keyCleared, so
+// the page says it here. had is the ids the list held before the copy.
+function copyKeyLeftBehind(from, had) {
+  const src = providers?.providers?.find((p) => p.id === from);
+  const copy = providers?.providers?.find((p) => !had.has(p.id));
+  if (!src?.key?.set || !copy || copy.key?.set) return;
+  status(t("{name}'s key was not copied: the copy is at another address, and a key made for one address isn't sent to another. Give the new one a key.", { name: src.name }), "warn", 9000);
 }
 
 // saving shows a button's save under way, a spinner and what it is doing in

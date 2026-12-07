@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/catalog"
@@ -316,5 +317,28 @@ func TestModelCapsOfTheVendorsList(t *testing.T) {
 	}
 	if c := listed[i].Caps; c == nil || c.Tools != "yes" {
 		t.Fatalf("relay/sol caps %v, want tools yes", listed[i].Caps)
+	}
+}
+
+// A vendor may echo the key a probe was signed with in the model's
+// self-report: it is washed before it is kept, whoever sent it — the
+// window's page posts the caps it got, a probe keeps its own.
+func TestModelCapsIdentityScrubbed(t *testing.T) {
+	capsHome(t)
+	const key = "relaykey0123456789abcdef"
+	if err := Save(Provider{ID: "relay", Name: "Relay", Key: key, Chat: "http://127.0.0.1:1/v1", Models: []string{"m1"}}); err != nil {
+		t.Fatal(err)
+	}
+	// the key is known, as a probe's own path knows it before it asks
+	RememberKeys(Provider{Key: key})
+	if err := SetCaps("relay", map[string]ModelCaps{"m1": {Identity: "I am " + key}}); err != nil {
+		t.Fatal(err)
+	}
+	c := capsOnDisk(t, "relay")["m1"]
+	if strings.Contains(c.Identity, key) {
+		t.Fatalf("the self-report kept the key: %q", c.Identity)
+	}
+	if !strings.Contains(c.Identity, "[REDACTED") {
+		t.Fatalf("the self-report isn't scrubbed: %q", c.Identity)
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/yetone/magpie/internal/redact"
 )
 
 // A model's test can say what it can do besides answer (TestModelsWith):
@@ -631,7 +633,9 @@ func (c ModelCaps) known() bool { return c.settled() || c.Identity != "" }
 // normalCaps is caps as it is kept: each letter the endpoint said, "yes" or
 // "no" — anything else is a word it didn't settle, no letter — and the
 // self-report with the verdict Go reaches on it; a model with neither left
-// out, nil for none.
+// out, nil for none. The self-report is washed as it is kept: a vendor may
+// echo the key a probe was signed with in it, and whoever sent it (a
+// probe, the window's page) the key goes before it is kept.
 func normalCaps(caps map[string]ModelCaps) map[string]ModelCaps {
 	var out map[string]ModelCaps
 	for id, c := range caps {
@@ -644,7 +648,7 @@ func normalCaps(caps map[string]ModelCaps) map[string]ModelCaps {
 		if c.Stream != "yes" && c.Stream != "no" {
 			c.Stream = ""
 		}
-		c.Identity = strings.TrimSpace(c.Identity)
+		c.Identity = redact.Scrub(strings.TrimSpace(c.Identity))
 		if c.Identity == "" {
 			c.IdentityMatch = ""
 		} else {

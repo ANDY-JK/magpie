@@ -415,6 +415,7 @@ var notYet = map[string]string{
 	"GET /api/usage/hourly":                      U,  // usage.go
 	"GET /api/usage/quotas/history/holds":        U,  // usage.go
 	"GET /api/usage/requests":                    U,  // usage.go
+	"GET /api/usage/rank":                        U,  // usage.go: the Ranking tab's period, providers and models; `magpie usage` counts tokens and cost, it doesn't rank
 	"GET /api/usage/requests/content":            U,  // usage.go
 	"POST /api/usage/checkin-account":            U,  // usage.go: one account now; `magpie accounts checkin` does every account
 	"POST /api/usage/clear":                      U,  // usage.go
@@ -433,14 +434,22 @@ var notYet = map[string]string{
 }
 
 // guiRoutes are the /api routes internal/gui serves, as "METHOD /path".
+// A route whose path is a constant ("GET "+usageRankPath) is read as that
+// constant says, so a route the pages call is not missed.
 func guiRoutes(t *testing.T) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join("..", "gui", "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	re := regexp.MustCompile(`HandleFunc\("([A-Z]+ /api/[^"]*)"`)
-	var routes []string
+	// the constants a route's path is built from, over every file: one may
+	// be named in another
+	con := regexp.MustCompile(`(?m)^\s*const\s+(\w+)\s*=\s*"(/api/[^"]*)"`)
+	// a route as it is written: the path as it is, or the constant it names
+	re := regexp.MustCompile(`HandleFunc\("([A-Z]+) ([^"]*)"`)
+	conRe := regexp.MustCompile(`HandleFunc\("([A-Z]+) "\+(\w+)`)
+	var srcs []string
+	consts := map[string]string{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -449,8 +458,26 @@ func guiRoutes(t *testing.T) []string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
-			routes = append(routes, m[1])
+		src := string(b)
+		srcs = append(srcs, src)
+		for _, m := range con.FindAllStringSubmatch(src, -1) {
+			consts[m[1]] = m[2]
+		}
+	}
+	var routes []string
+	for _, src := range srcs {
+		for _, m := range re.FindAllStringSubmatch(src, -1) {
+			if !strings.HasPrefix(m[2], "/api/") {
+				continue
+			}
+			routes = append(routes, m[1]+" "+m[2])
+		}
+		for _, m := range conRe.FindAllStringSubmatch(src, -1) {
+			p, ok := consts[m[2]]
+			if !ok {
+				t.Fatalf("%s: the route's path is a constant this test doesn't know", m[2])
+			}
+			routes = append(routes, m[1]+" "+p)
 		}
 	}
 	slices.Sort(routes)

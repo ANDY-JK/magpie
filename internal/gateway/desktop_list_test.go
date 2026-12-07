@@ -22,7 +22,10 @@ import (
 // Picks that can't be read are unknown, and leave what is written alone.
 func TestDesktopInferenceModels(t *testing.T) {
 	setup(t, provider.Anthropic, &fake{})
-	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Anthropic: "https://fake.example",
+	// the address moves, so the key the old one had goes with it (a key
+	// made for one address is not sent to another): this one is the new
+	// address's own
+	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k-fake", Anthropic: "https://fake.example",
 		Models: []string{"m1", "claude-sonnet-5", "m2"}}); err != nil {
 		t.Fatal(err)
 	}

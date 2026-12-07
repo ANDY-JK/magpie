@@ -125,6 +125,11 @@ type capProbeRecord struct {
 	// Identity is what the model said it is, asked the same run as the
 	// capability letters (a self-report, kept beside them)
 	Identity string `json:"identity,omitempty"`
+	// Washed says the words this record holds were washed against the
+	// provider's own key before they were kept. A record from before that
+	// was done says nothing, and its words are dropped unless the provider
+	// is here to wash them against (loadCapProbes).
+	Washed bool `json:"washed,omitempty"`
 }
 
 // savedCapProbes is caps.json's shape: the records, and the day's probe
@@ -189,9 +194,20 @@ func loadCapProbes() {
 	// a relay's own key has no shape a rule knows, so the saved providers'
 	// keys are made known before the old text is washed: one a vendor
 	// echoed in a self-report before the probe scrubbed it is still caught
+	// keyed are the providers whose own key is here, so a record of theirs
+	// can be washed against it; a record of another one (a provider the
+	// user deleted, or one whose key is kept elsewhere) can't be vouched
+	// for. known says the providers were read at all: a file that can't be
+	// read says nothing, and nothing is dropped then.
+	keyed := map[string]bool{}
+	known := false
 	if ps, err := provider.Stored(); err == nil {
+		known = true
 		for _, p := range ps {
 			provider.RememberKeys(p)
+			if p.Key != "" || len(p.Keys) > 0 {
+				keyed[p.ID] = true
+			}
 		}
 	}
 	capProbes.Lock()
@@ -212,6 +228,19 @@ func loadCapProbes() {
 				r.Identity = redact.Scrub(r.Identity)
 				r.Said = redact.Scrub(r.Said)
 				washed = washed || r.Identity != wasID || r.Said != wasSaid
+				if !r.Washed {
+					// what this record holds was never washed against the
+					// provider's own key: where the provider is here to wash
+					// it, the words above are what is left of it; where it
+					// isn't (the user deleted the provider, or its key is
+					// kept elsewhere), what it said can't be vouched for
+					// and goes, the record's timing staying
+					if known && !keyed[id] {
+						r.Identity, r.Said = "", ""
+					}
+					r.Washed = true
+					washed = true
+				}
 				capProbes.recs[k] = r
 			}
 		}
@@ -582,13 +611,14 @@ func capProbesDone(k capProbeKey, ok bool, said string, identity ...string) {
 	// a vendor may echo the key a probe was signed with in the words it
 	// said or in the model's self-report: both are washed before they are
 	// kept, logged or shown (provider.safeResults washes a test's answer
-	// already; this is the record's own guard)
+	// already; this is the record's own guard), and the record says they
+	// were washed, so a file read later knows they can be kept
 	said, id = redact.Scrub(said), redact.Scrub(id)
 	now := time.Now()
 	capProbes.Lock()
 	was := capProbes.recs[k]
 	capProbes.Unlock()
-	r := capProbeRecord{At: now, OK: ok, Said: said, Identity: id}
+	r := capProbeRecord{At: now, OK: ok, Said: said, Identity: id, Washed: true}
 	if ok {
 		// a model that keeps its letters is asked less and less often: a
 		// day, then three, then a week, then a fortnight (capProbeLadder)

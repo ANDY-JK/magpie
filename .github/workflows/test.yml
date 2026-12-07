@@ -256,6 +256,7 @@ jobs:
           internal/gui/tests/settings-allowance-tabs.test.cjs
           internal/gui/tests/provider-editor-tabs.test.cjs
           internal/gui/tests/provider-fetch-again.test.cjs
+          internal/gui/tests/provider-key-cleared.test.cjs
           internal/gui/tests/routing-tabs.test.cjs
           internal/gui/tests/library-list-filter.test.cjs
           internal/gui/tests/library-export.test.cjs

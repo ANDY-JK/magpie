@@ -29,6 +29,9 @@ type easel struct {
 	mu   sync.Mutex
 	sent map[string][]string
 	ct   map[string]string
+	// keys are the keys it takes besides its own "key": a provider whose
+	// address moved has a key of its own now, and the vendor takes it
+	keys []string
 }
 
 func (e *easel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -40,7 +43,14 @@ func (e *easel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	e.sent[r.URL.Path] = append(e.sent[r.URL.Path], string(body))
 	e.ct[r.URL.Path] = r.Header.Get("Content-Type")
 	e.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer key" {
+	auth := r.Header.Get("Authorization")
+	takes := auth == "Bearer key"
+	for _, k := range e.keys {
+		if auth == "Bearer "+k {
+			takes = true
+		}
+	}
+	if !takes {
 		w.WriteHeader(401)
 		return
 	}

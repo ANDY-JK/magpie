@@ -67,6 +67,10 @@ func TestOldCapsSaidScrubbedOnRead(t *testing.T) {
 	resetCapProbes()
 	t.Cleanup(resetCapProbes)
 	const key = "sk-proj-Hq3vX9tLm2Wc8RzK4nYp"
+	// the provider is here, so its record's words are kept, washed
+	if err := provider.Save(provider.Provider{ID: "p", Name: "P", Chat: "https://p.example.invalid/v1", Key: "own-key"}); err != nil {
+		t.Fatal(err)
+	}
 	body := `{"records":{"p\u0000m":{"at":"2026-12-01T00:00:00Z","ok":false,"said":"it failed with ` + key + `"}}}`
 	if err := os.MkdirAll(filepath.Dir(capProbePath()), 0o700); err != nil {
 		t.Fatal(err)
@@ -128,5 +132,45 @@ func TestCapProbeDoneScrubsSaidAndIdentity(t *testing.T) {
 	}
 	if strings.Contains(string(onDisk), key) {
 		t.Fatalf("the key is in caps.json: %s", onDisk)
+	}
+}
+
+// A caps.json from before the probe's answer was scrubbed may hold the key
+// of a provider the user has since deleted: the key is of no shape a rule
+// knows, and of no provider here to wash it against, so what the record
+// holds can't be vouched for and goes. The record's timing stays, so the
+// ladder and the backoff go on.
+func TestOldCapsOfAGoneProviderDropped(t *testing.T) {
+	fresh(t)
+	resetCapProbes()
+	t.Cleanup(resetCapProbes)
+	const key = "relaykey0123456789abcdef"
+	// the provider is not in providers.json: the user deleted it
+	body := `{"records":{"gone\u0000m":{"at":"2026-12-01T00:00:00Z","ok":true,"identity":"I am ` + key + `","said":"it said ` + key + `"}}}`
+	if err := os.MkdirAll(filepath.Dir(capProbePath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(capProbePath(), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// a fresh process's first look at the file
+	capProbesLoaded.Lock()
+	capProbesLoaded.from = map[string]bool{}
+	capProbesLoaded.Unlock()
+	loadCapProbes()
+	at, ok := CapProbeOf("gone").Models["m"]
+	if !ok {
+		t.Fatal("the record didn't read")
+	}
+	if at.Identity != "" || at.Said != "" {
+		t.Fatalf("the words of a gone provider were kept: %+v", at)
+	}
+	// the file is written back without them, so the key doesn't stay on it
+	onDisk, err := os.ReadFile(capProbePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(onDisk), key) {
+		t.Fatalf("the key is still in caps.json: %s", onDisk)
 	}
 }

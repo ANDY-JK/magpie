@@ -297,6 +297,11 @@ func TestCodexDrawingFollowsActualGroupMember(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstProvider.Responses = failed.URL + "/v1"
+	// the address moves, so the key the old one had goes with it (a key
+	// made for one address is not sent to another): this one is the new
+	// address's own, and the vendor takes it
+	firstProvider.Key = "key-failed"
+	first.keys = []string{"key-failed"}
 	if err := provider.Save(*firstProvider); err != nil {
 		t.Fatal(err)
 	}
