@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/seal"
 )
 
 // magpie accounts switch|forget copilot tells one login on two hosts apart
@@ -73,7 +74,9 @@ func TestAccountsCopilotHosts(t *testing.T) {
 		Auth map[string]string `json:"auth"`
 	}
 	b, _ := os.ReadFile(logins)
-	if err := json.Unmarshal(b, &saved); err != nil {
+	// logins.json is sealed for the user on Windows (internal/seal); read
+	// the JSON it holds, not the sealed bytes.
+	if err := json.Unmarshal(seal.Plain(b), &saved); err != nil {
 		t.Fatal(err)
 	}
 	var got []string

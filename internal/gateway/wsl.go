@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -110,8 +111,24 @@ func WSLKey() string {
 	}
 	b, err := os.ReadFile(path)
 	if err == nil {
-		if k := strings.TrimSpace(string(b)); strings.HasPrefix(k, wslKeyPrefix) && len(k) > len(wslKeyPrefix)+16 {
+		plain := seal.Plain(b)
+		if seal.Sealed(b) && seal.Sealed(plain) {
+			return "" // another account's or machine's: unknown, never written over
+		}
+		if k := strings.TrimSpace(string(plain)); strings.HasPrefix(k, wslKeyPrefix) && len(k) > len(wslKeyPrefix)+16 {
 			wslKey.v, wslKey.at = k, path
+			if !seal.Sealed(b) {
+				// a plaintext key an older magpie made is sealed now, not
+				// left for the next save that may never come: sealed for
+				// the user (internal/seal, Windows) as a new one is
+				if sealed, err := seal.Seal([]byte(k + "\n")); err == nil {
+					if err := edit.WriteAtomic(path, sealed); err != nil {
+						log.Printf("wsl-key: couldn't be sealed: %v", err)
+					}
+				} else {
+					log.Printf("wsl-key: couldn't be sealed: %v", err)
+				}
+			}
 			return k
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -131,7 +148,14 @@ func WSLKey() string {
 	} else if !errors.Is(err, os.ErrExist) {
 		return ""
 	}
-	if err := edit.WriteAtomic(path, []byte(k+"\n")); err != nil {
+	// the key is the gateway's own credential: the file is sealed for the
+	// user (internal/seal, Windows), so a copy read by another account or
+	// on another machine is unknown, never the key
+	sealed, err := seal.Seal([]byte(k + "\n"))
+	if err != nil {
+		return ""
+	}
+	if err := edit.WriteAtomic(path, sealed); err != nil {
 		return ""
 	}
 	wslKey.v, wslKey.at = k, path

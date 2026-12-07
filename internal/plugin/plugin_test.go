@@ -117,10 +117,7 @@ func TestFakePlugin(t *testing.T) {
 	if got, err := Finish(ctx, a.Session, "good"); err != nil || got != (Saved{"fakeco", "fakeco"}) {
 		t.Fatalf("Finish = %+v, %v", got, err)
 	}
-	var saved map[string]map[string]any
-	b, _ := os.ReadFile(AuthPath())
-	json.Unmarshal(b, &saved)
-	if saved["fakeco"]["type"] != "oauth" || saved["fakeco"]["refresh"] != "r-blue" || saved["fakeco"]["accountId"] != "blue@fake" {
+	if saved := authFile(t); saved["fakeco"]["type"] != "oauth" || saved["fakeco"]["refresh"] != "r-blue" || saved["fakeco"]["accountId"] != "blue@fake" {
 		t.Fatalf("saved %v", saved)
 	}
 	if fi, _ := os.Stat(AuthPath()); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows keeps no mode bits
@@ -161,9 +158,7 @@ func TestFakePlugin(t *testing.T) {
 	if h.Get("X-Body-Type") != "string" {
 		t.Fatalf("the plugin got a %s body", h.Get("X-Body-Type"))
 	}
-	b, _ = os.ReadFile(AuthPath())
-	json.Unmarshal(b, &saved)
-	if saved["fakeco"]["access"] != "fresh-r-blue" {
+	if saved := authFile(t); saved["fakeco"]["access"] != "fresh-r-blue" {
 		t.Fatalf("refresh not saved: %v", saved)
 	}
 
@@ -245,10 +240,7 @@ func TestPluginAccounts(t *testing.T) {
 	if len(auths) != 2 || auths[0] != "Bearer fresh-r-red" || auths[1] != "Bearer fresh-r-blue" {
 		t.Fatalf("sent %v", auths)
 	}
-	var saved map[string]map[string]any
-	b, _ := os.ReadFile(AuthPath())
-	json.Unmarshal(b, &saved)
-	if saved[red.Account]["access"] != "fresh-r-red" || saved["fakeco"]["access"] != "fresh-r-blue" || len(saved) != 2 {
+	if saved := authFile(t); saved[red.Account]["access"] != "fresh-r-red" || saved["fakeco"]["access"] != "fresh-r-blue" || len(saved) != 2 {
 		t.Fatalf("saved %v", saved)
 	}
 
@@ -256,10 +248,7 @@ func TestPluginAccounts(t *testing.T) {
 	if again := signIn("red"); again != red {
 		t.Fatalf("signed in again as %+v, not %+v", again, red)
 	}
-	b, _ = os.ReadFile(AuthPath())
-	saved = nil
-	json.Unmarshal(b, &saved)
-	if len(saved) != 2 || saved[red.Account]["access"] != "stale" {
+	if saved := authFile(t); len(saved) != 2 || saved[red.Account]["access"] != "stale" {
 		t.Fatalf("after signing in again %v", saved)
 	}
 

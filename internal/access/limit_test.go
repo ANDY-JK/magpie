@@ -168,7 +168,7 @@ func TestLimitSetAndReset(t *testing.T) {
 	if _, err := Update("rename-key", Change{Key: "k1", Name: "Older"}); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(Path()); strings.Contains(string(b), "since") || strings.Contains(string(b), "days") {
+	if b, _ := readPlain(Path()); strings.Contains(string(b), "since") || strings.Contains(string(b), "days") {
 		t.Fatalf("a rename wrote %s", b)
 	}
 	set(&Limit{Period: "week", Tokens: 6000})
@@ -386,7 +386,7 @@ func TestSeveralLimits(t *testing.T) {
 		t.Fatalf("three limits kept as %+v %+v %+v", ls[0], ls[1], ls[2])
 	}
 	// the first is where an older magpie reads a key's limit
-	b, _ := os.ReadFile(Path())
+	b, _ := readPlain(Path())
 	var saved []map[string]json.RawMessage
 	if err := json.Unmarshal(b, &saved); err != nil {
 		t.Fatal(err)

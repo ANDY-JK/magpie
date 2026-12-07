@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -77,10 +76,7 @@ func TestPluginRenewsSignIns(t *testing.T) {
 		return strings.Fields(string(b))
 	}
 	stored := func(key string) map[string]any {
-		var all map[string]map[string]any
-		b, _ := os.ReadFile(AuthPath())
-		json.Unmarshal(b, &all)
-		return all[key]
+		return authFile(t)[key]
 	}
 
 	// five requests at once on the account due: one renewal, all sent

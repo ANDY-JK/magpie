@@ -28,9 +28,9 @@ func installedAt(t *testing.T, pkg, v string) {
 	}
 }
 
-// The community's plugins update by themselves; anyone else's, or one
-// pinned to a version, waits for the reader, and waits no more once
-// updated; one switched off is left alone.
+// Every plugin's newer version waits for the reader, the community's
+// included: the look installs nothing. One waits no more once updated, and
+// one switched off is left alone.
 func TestCheckUpdates(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
@@ -51,50 +51,88 @@ func TestCheckUpdates(t *testing.T) {
 	}
 	installedAt(t, fresh, "0.2.0")
 	latest := map[string]string{ours: "0.1.4", pinned: "0.1.4", theirs: "1.0.0", off: "0.1.4", fresh: "0.2.0"}
-	var installed []string
-	was, wasInstall := latestOf, installNewest
-	t.Cleanup(func() { latestOf, installNewest = was, wasInstall })
+	was := latestOf
+	t.Cleanup(func() { latestOf = was })
 	latestOf = func(context.Context, []string) map[string]string { return latest }
-	installNewest = func(_ context.Context, pkg, _ string) error {
-		installed = append(installed, pkg)
-		installedAt(t, pkg, latest[pkg])
-		return nil
-	}
 
 	u, err := CheckUpdates(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Join(installed, ",") != ours {
-		t.Fatalf("installed %v, want only %s", installed, ours)
+	// the community's newer version is on the page, not installed
+	if v := Installed(ours + "@latest"); v != "0.1.2" {
+		t.Fatalf("the look installed %s, want it left at 0.1.2", v)
 	}
-	if Installed(ours+"@latest") != "0.1.4" || len(u.Updated) != 1 || u.Updated[0].From != "0.1.2" || u.Updated[0].To != "0.1.4" {
-		t.Fatalf("Updated = %+v", u.Updated)
+	if len(u.Updated) != 0 {
+		t.Fatalf("the look said it updated: %+v", u.Updated)
 	}
 	p := PendingUpdates()
 	var waiting []string
 	for _, w := range p.Waiting {
 		waiting = append(waiting, w.Package+"@"+w.Latest)
 	}
-	if strings.Join(waiting, ",") != pinned+"@0.1.4,"+theirs+"@1.0.0" {
+	if strings.Join(waiting, ",") != ours+"@0.1.4,"+pinned+"@0.1.4,"+theirs+"@1.0.0" {
 		t.Fatalf("Waiting = %v", waiting)
 	}
-	if x, ok := LastUpdated(ours, time.Now().Add(-time.Hour)); !ok || x.To != "0.1.4" {
-		t.Fatalf("LastUpdated = %+v, %v", x, ok)
-	}
-	if _, ok := LastUpdated(ours, time.Now().Add(time.Hour)); ok {
-		t.Fatal("an update older than asked for was told")
+	if x, ok := LastUpdated(ours, time.Now().Add(-time.Hour)); ok {
+		t.Fatalf("a look that installed nothing told an update: %+v", x)
 	}
 
 	// the reader updates theirs: it waits no more, before magpie looks again
 	installedAt(t, theirs, "1.0.0")
-	if p := PendingUpdates(); len(p.Waiting) != 1 || p.Waiting[0].Package != pinned {
+	if p := PendingUpdates(); len(p.Waiting) != 2 || p.Waiting[0].Package != ours || p.Waiting[1].Package != pinned {
 		t.Fatalf("after updating %s, Waiting = %+v", theirs, p.Waiting)
 	}
-	// looking again updates nothing more, and keeps what it updated
-	installed = nil
-	if u, err := CheckUpdates(context.Background()); err != nil || len(installed) != 0 || len(u.Updated) != 1 {
-		t.Fatalf("looking again: installed %v, %+v, %v", installed, u, err)
+	// looking again still installs nothing, and keeps the community's newer
+	// one waiting for its reader
+	if u, err := CheckUpdates(context.Background()); err != nil || len(u.Updated) != 0 || len(u.Waiting) != 2 {
+		t.Fatalf("looking again: %+v, %v", u, err)
+	}
+	if v := Installed(ours + "@latest"); v != "0.1.2" {
+		t.Fatalf("looking again installed %s", v)
+	}
+}
+
+// An npm community plugin with a newer version: the look puts it on the
+// page and installs nothing; Update all is what installs it, and the
+// version it left is kept as the rollback point.
+func TestCommunityUpdateWaitsForTheReader(t *testing.T) {
+	sandbox(t)
+	serveRegistry(t, nil)
+	const pkg = "opencode-reader-auth"
+	heldRegistry(t, pkg, map[string]time.Time{"1.0.0": time.Now().Add(-72 * time.Hour), "2.0.0": time.Now().Add(-48 * time.Hour)}, "2.0.0")
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	if _, err := Add(ctx, pkg+"@1.0.0"); err != nil {
+		t.Fatal(err)
+	}
+	// as its row keeps it after the first install: npm's latest, unpinned
+	if err := save(List{Plugins: []Entry{{Spec: pkg + "@latest"}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	u, err := CheckUpdates(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := Installed(pkg); v != "1.0.0" {
+		t.Fatalf("the look installed %s, want it left at 1.0.0", v)
+	}
+	if len(u.Updated) != 0 || len(u.Waiting) != 1 || u.Waiting[0].Package != pkg || u.Waiting[0].Latest != "2.0.0" {
+		t.Fatalf("the look: %+v, want %s 2.0.0 waiting", u, pkg)
+	}
+
+	if err := Update(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v := Installed(pkg); v != "2.0.0" {
+		t.Fatalf("Update all left %s at %s, want 2.0.0", pkg, v)
+	}
+	if w := PendingUpdates().Waiting; len(w) != 0 {
+		t.Fatalf("still waiting after Update all: %+v", w)
+	}
+	if r := readUpdates().Rollback; len(r) != 1 || r[0].Package != pkg || r[0].Version != "1.0.0" || r[0].Spec != pkg+"@latest" {
+		t.Fatalf("rollback points = %+v, want %s 1.0.0", r, pkg)
 	}
 }
 

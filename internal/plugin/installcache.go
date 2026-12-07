@@ -16,34 +16,37 @@ func installCacheDir() string {
 }
 
 // pruneInstallCache takes out of Bun's install cache the versions
-// plugins/ no longer has installed. Bun never does: every version of every
-// plugin an update ever fetched stayed, 131 of them and growing by one
-// with each release of a moved subscription's plugin (#1988). What is
-// installed is a copy, so a version taken out is only fetched again if it
-// is asked for again. installMu held.
+// plugins/ no longer has installed, except each package's rollback point
+// (plugin-updates.json's rollback): a failed update installs that version
+// again, and Bun's cache is what it installs it from. Bun never prunes:
+// every version of every plugin an update ever fetched stayed, 131 of them
+// and growing by one with each release of a moved subscription's plugin
+// (#1988). What is installed is a copy, so a version taken out is only
+// fetched again if it is asked for again. installMu held.
 func pruneInstallCache() {
 	root := installCacheDir()
 	tops, err := os.ReadDir(root)
 	if err != nil {
 		return
 	}
-	pruneCached(root, "", tops)
+	keep := rollbackVersions()
+	pruneCached(root, "", tops, keep)
 	for _, top := range tops {
 		if top.IsDir() && strings.HasPrefix(top.Name(), "@") && !strings.Contains(top.Name(), "@@") {
 			// a scope: its packages are in it
 			dir := filepath.Join(root, top.Name())
 			if ents, err := os.ReadDir(dir); err == nil {
-				pruneCached(dir, top.Name()+"/", ents)
+				pruneCached(dir, top.Name()+"/", ents, keep)
 			}
 		}
 	}
 }
 
 // pruneCached takes out of ents, dir's entries in the install cache, the
-// versions (name@version@@registry…) plugins/ hasn't installed; then, in
-// each package's folder of links to its versions, the links left to
-// nothing.
-func pruneCached(dir, scope string, ents []os.DirEntry) {
+// versions (name@version@@registry…) plugins/ hasn't installed and isn't
+// keeping as a rollback point; then, in each package's folder of links to
+// its versions, the links left to nothing.
+func pruneCached(dir, scope string, ents []os.DirEntry, keep map[string]string) {
 	var folders []string
 	for _, e := range ents {
 		if !e.IsDir() {
@@ -58,7 +61,7 @@ func pruneCached(dir, scope string, ents []os.DirEntry) {
 		if !ok || name == "" || version == "" {
 			continue
 		}
-		if v, known := installedVersion(scope + name); known && v != version {
+		if v, known := installedVersion(scope + name); known && v != version && keep[scope+name] != version {
 			os.RemoveAll(filepath.Join(dir, e.Name()))
 		}
 	}

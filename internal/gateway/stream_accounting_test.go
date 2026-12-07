@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/redact"
 	"github.com/yetone/magpie/internal/usage"
 )
 
@@ -109,8 +110,13 @@ func TestNativeStreamFailureAccounting(t *testing.T) {
 					t.Fatalf("routes=%d recent=%d, want one each", len(state.Routes), len(recent))
 				}
 				record := lastRecord(t)
-				if recent[0].Error != c.wantError || state.Routes[0].Error != c.wantError || record.Error != c.wantError || record.ErrType != c.wantType || record.Status != 200 {
-					t.Errorf("recent error=%q route error=%q; usage: %+v", recent[0].Error, state.Routes[0].Error, record)
+				// the usage row is the gateway's error with any known secret
+				// scrubbed (usage.Append's scrubRecord): a provider's key
+				// that a vendor echoed never lands in the ledger, and one
+				// test's key may be a word of another's error
+				wantRow := redact.Scrub(c.wantError)
+				if recent[0].Error != c.wantError || state.Routes[0].Error != c.wantError || record.Error != wantRow || record.ErrType != c.wantType || record.Status != 200 {
+					t.Errorf("recent error=%q route error=%q; usage: %+v (want error %q)", recent[0].Error, state.Routes[0].Error, record, wantRow)
 				}
 				if state.Totals.Errors != 1 {
 					t.Errorf("routing errors=%d, want 1", state.Totals.Errors)

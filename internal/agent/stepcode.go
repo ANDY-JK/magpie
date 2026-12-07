@@ -16,6 +16,7 @@ import (
 	"github.com/tidwall/jsonc"
 
 	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/seal"
 )
 
 // StepCode keeps its configuration in ~/.stepcode/config.toml (or
@@ -178,7 +179,7 @@ func stepcodeReadStash() (map[string]string, error) {
 		return nil, fmt.Errorf("stepcode stash: %w", err)
 	}
 	var m map[string]string
-	if err := json.Unmarshal(b, &m); err != nil {
+	if err := json.Unmarshal(seal.Plain(b), &m); err != nil {
 		return nil, fmt.Errorf("stepcode stash: %w", err)
 	}
 	if m == nil {

@@ -1128,6 +1128,22 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 		}
 		items = append(items, item{e.Spec, Target(e.Spec), e.Options, Gateway(Target(e.Spec))})
 	}
+	// the sign-ins are sealed under a key made here, and a plaintext
+	// generation an older magpie left is sealed before anything reads it.
+	// This runs even when no plugin needs the host (all switched off, or
+	// only in-magpie ones), or an upgrade would leave the store plaintext
+	// until a host-plugin was switched on. A key that can't be read leaves
+	// them unknown, never none: the host gets none and writes none over it.
+	authKeyBytes, keyErr := authKey()
+	if keyErr != nil {
+		log.Printf("plugin-auth.json: %v; its sign-ins are unknown and won't be written", keyErr)
+	} else if err := migrateAuth(); err != nil {
+		log.Printf("plugin-auth.json: a plaintext generation couldn't be sealed: %v", err)
+	}
+	authKeyParam := ""
+	if keyErr == nil {
+		authKeyParam = base64.StdEncoding.EncodeToString(authKeyBytes)
+	}
 	if len(items) == 0 {
 		// nothing to load: no Bun process is started for an empty list
 		// (env-4), and Bun's download is not asked for either
@@ -1246,6 +1262,7 @@ func startOn(ctx context.Context, bun string) (*host, bool, error) {
 	}
 	err = h.call(ictx, "init", map[string]any{
 		"authPath":      AuthPath(),
+		"authKey":       authKeyParam,
 		"modelsDevPath": catalogPath,
 		"piPath":        pi,
 		"directory":     settings.Dir(),

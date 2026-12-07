@@ -4204,7 +4204,7 @@ I18N["zh-TW"] = Object.assign(I18N["zh-TW"] || {}, {
     "npm answered with an error: {error}": "npm 返回錯誤：{error}",
     "v{have} installed, v{v} on npm": "已安裝 v{have}，npm 上有 v{v}",
     "v{v} is the newest on npm": "v{v} 是 npm 上的最新版本",
-    "magpie updates it by itself within the hour; Update does it now": "一小時內自動更新；點「更新」立即更新",
+    "A newer version is ready; click Update to install it": "有新版本，點「更新」安裝",
     "Auto-updated": "已自動更新",
     "Middleware": "中介軟體",
     "Gateway middleware": "閘道中介軟體",

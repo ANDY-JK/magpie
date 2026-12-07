@@ -63,24 +63,34 @@ func TestSearchAPIBaseURLFromSettings(t *testing.T) {
 	if as := provider.SearchAPIs(); len(as) != 1 || as[0].Base() != "https://search.example.com/tavily" || as[0].Key != "tvly-1" {
 		t.Fatalf("%+v", as)
 	}
-	// an address alone keeps the key
+	// the same host's other path keeps the key
+	if rec := post(`{"vendor":"tavily","key":"","url":"https://search.example.com/other"}`); rec.Code != 200 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if as := provider.StoredSearchAPIs(); len(as) != 1 || as[0].Base() != "https://search.example.com/other" || as[0].Key != "tvly-1" {
+		t.Fatalf("a path change dropped the key: %+v", as)
+	}
+	// another host clears it, and the API is saved without one (not asked)
 	if rec := post(`{"vendor":"tavily","key":"","url":"https://other.example.com"}`); rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if as := provider.SearchAPIs(); len(as) != 1 || as[0] != (provider.SearchAPI{Vendor: "tavily", Key: "tvly-1", URL: "https://other.example.com"}) {
-		t.Fatalf("%+v", as)
+	if as := provider.StoredSearchAPIs(); len(as) != 1 || as[0].URL != "https://other.example.com" || as[0].Key != "" {
+		t.Fatalf("the moved address kept the key: %+v", as)
+	}
+	if as := provider.SearchAPIs(); len(as) != 0 {
+		t.Fatalf("a search API with no key is asked: %+v", as)
 	}
 	for _, bad := range []string{"ftp://x.example.com", "search.example.com", "https://x.example.com/?key=1"} {
 		if rec := post(`{"vendor":"tavily","key":"tvly-1","url":"` + bad + `"}`); rec.Code < 400 {
 			t.Errorf("%s taken: %d", bad, rec.Code)
 		}
 	}
-	if as := provider.SearchAPIs(); as[0].URL != "https://other.example.com" {
+	if as := provider.StoredSearchAPIs(); as[0].URL != "https://other.example.com" || as[0].Key != "" {
 		t.Fatalf("a refused address changed it: %+v", as)
 	}
 	var s settingsJSON
 	searchState(&s)
-	if len(s.SearchAPIs) != 1 || s.SearchAPIs[0].URL != "https://other.example.com" {
+	if len(s.SearchAPIs) != 1 || s.SearchAPIs[0].URL != "https://other.example.com" || s.SearchAPIs[0].Key != "" {
 		t.Fatalf("the settings list %+v", s.SearchAPIs)
 	}
 	bases := map[string]string{}

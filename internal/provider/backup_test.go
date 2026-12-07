@@ -52,7 +52,10 @@ func TestBackupBalanceToken(t *testing.T) {
 						t.Fatal(err)
 					}
 					p := c.incoming
-					p.ID, p.Name, p.Chat = "relay", "Relay new", "https://new.example.com/v1"
+					// a path on the same host: the secrets are the same
+					// account's, kept as this test is about (another host's
+					// are not: TestRestoreAndMirrorKeepSecretsOnlyAtTheSameHost)
+					p.ID, p.Name, p.Chat = "relay", "Relay new", "https://old.example.com/v2"
 					if err := op.put([]Provider{p}); err != nil {
 						t.Fatal(err)
 					}

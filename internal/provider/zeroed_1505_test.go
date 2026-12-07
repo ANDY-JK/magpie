@@ -5,10 +5,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/yetone/magpie/internal/lastgood"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/steady"
 )
 
@@ -63,8 +65,13 @@ func TestZeroedLoginsReadFromBackup(t *testing.T) {
 	if len(kept) != 1 {
 		t.Fatalf("the zeroed file not kept aside: %v", kept)
 	}
-	if b, _ := os.ReadFile(kept[0]); !bytes.Equal(b, make([]byte, 10783)) {
-		t.Fatalf("kept %d bytes", len(b))
+	b, _ := os.ReadFile(kept[0])
+	// the copy is sealed for the user on Windows, its bytes kept
+	if runtime.GOOS == "windows" && !seal.Sealed(b) {
+		t.Fatalf("the zeroed file was kept plaintext: %q", b)
+	}
+	if got := seal.Plain(b); !bytes.Equal(got, make([]byte, 10783)) {
+		t.Fatalf("kept %d bytes", len(got))
 	}
 }
 

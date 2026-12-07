@@ -15,6 +15,7 @@ import (
 	"github.com/yetone/magpie/internal/appdir"
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/seal"
 )
 
 // ZCode (Zhipu's desktop app) keeps its model providers in
@@ -651,7 +652,7 @@ func zcodeSearched() (map[string]bool, bool) {
 		return out, true
 	}
 	var m map[string]string
-	if err != nil || json.Unmarshal(b, &m) != nil {
+	if err != nil || json.Unmarshal(seal.Plain(b), &m) != nil {
 		return out, false
 	}
 	if v := m[zcodeSearchedKey]; v != "" {

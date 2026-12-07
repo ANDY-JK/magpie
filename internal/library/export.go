@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/yetone/magpie/internal/redact"
 )
 
 // ExportFiles writes the library as files under the library's export folder:
@@ -80,7 +82,9 @@ func writeExport(l *Library) (string, int, int, error) {
 	// the JSONs would not survive the next export.
 	readme := "These files are a mirror of magpie's library.json, written for reading and copying —\n" +
 		"and for reading back: Load from files on the Library page takes them into the library.\n" +
-		"A file whose entry differs from the library's updates that entry, the agents it names\n" +
+		"A secret a server keeps — a token or key in its env or headers, or its OAuth app's\n" +
+		"client secret — is written as " + exportRedacted + ": Load from files keeps the\n" +
+		"library's own value for it. A file whose entry differs from the library's updates that entry, the agents it names\n" +
 		"included; a file named for an entry the library doesn't have adds one. Nothing in the\n" +
 		"library that has no file here is removed. A file that can't be read, or whose entry\n" +
 		"fails magpie's check, stops the whole load: the page says what would change first, and asks.\n" +
@@ -143,9 +147,52 @@ func exportEach[T any](dir string, items []*T) (int, int, error) {
 	return n, changed, nil
 }
 
+// exportRedacted stands where the export mirror leaves out a secret an
+// entry holds: the files are for reading and copying, and a literal token
+// or key in one would be plainer than library.json, which is sealed
+// (internal/seal). Load from files keeps the library's own value for one
+// the file has as this.
+const exportRedacted = "[REDACTED:SECRET]"
+
+// forExport is the server as the export mirror writes it: a literal secret
+// in its env, its headers or its OAuth app's client secret is left out, an
+// environment reference (${NAME}) and every other value kept.
+func (s *Server) forExport() *Server {
+	c := *s
+	c.Env = maskedSecrets(s.Env)
+	c.Headers = maskedSecrets(s.Headers)
+	if s.OAuth != nil {
+		o := *s.OAuth
+		if o.ClientSecret != "" {
+			o.ClientSecret = exportRedacted
+		}
+		c.OAuth = &o
+	}
+	return &c
+}
+
+func maskedSecrets(m map[string]string) map[string]string {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		if v != "" && !envRef.MatchString(v) && redact.SecretName(k) {
+			out[k] = exportRedacted
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
 // nameAndJSON is an entry's name and its JSON, indented.
 func nameAndJSON[T any](it *T) (string, []byte) {
-	b, err := json.MarshalIndent(it, "", "  ")
+	var v any = it
+	if s, ok := v.(*Server); ok {
+		v = s.forExport()
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return "", nil
 	}

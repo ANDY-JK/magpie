@@ -4205,7 +4205,7 @@ I18N.ja = Object.assign(I18N.ja || {}, {
     "npm answered with an error: {error}": "npm がエラーを返しました：{error}",
     "v{have} installed, v{v} on npm": "v{have} をインストール済み、npm には v{v}",
     "v{v} is the newest on npm": "v{v} が npm の最新です",
-    "magpie updates it by itself within the hour; Update does it now": "magpie が1時間以内に自動でアップデートします。「アップデート」で今すぐ実行します",
+    "A newer version is ready; click Update to install it": "新しいバージョンがあります。「アップデート」をクリックするとインストールします",
     "Auto-updated": "自動アップデート済み",
     "Middleware": "ミドルウェア",
     "Gateway middleware": "ゲートウェイミドルウェア",

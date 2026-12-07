@@ -12,12 +12,12 @@ import (
 // A pi package's runtime keeps its sign-ins in magpie's plugin-auth.json
 // through pi.js's credential store. That store took whatever provider id pi
 // named, so an extension could overwrite or delete another subscription's
-// sign-in (the report's plugin-3). A write is still refused when the id is
-// not a provider the pi package serves, and inside a request when it is not
-// that request's provider. A read is not: pi's availability refresh reads
-// the sign-ins of every provider it knows, its built-in providers and the
-// package's other providers included, inside the scope of the request or
-// listing that runs it.
+// sign-in (the report's plugin-3), and read every sign-in there was. A
+// write is refused when the id is not a provider the pi package serves, and
+// inside a request when it is not that request's provider. A read is
+// narrowed to the providers the pi packages registered: pi's availability
+// refresh asks about its built-in providers and other subscriptions, and
+// those answer as unknown, while the package's own providers are read.
 func TestPiCredentialsRefuseAnotherProvider(t *testing.T) {
 	sandbox(t)
 	logPath := filepath.Join(t.TempDir(), "cred.log")
@@ -59,11 +59,38 @@ func TestPiCredentialsRefuseAnotherProvider(t *testing.T) {
 			t.Fatalf("%s of another provider was not refused: %q", what, line)
 		}
 	}
-	// pi's runtime reads other providers as it refreshes availability: a
-	// read must not throw, and the sibling's sign-in is the sibling's
-	line, ok := lineStarting(report, "read other: ok")
-	if !ok || !strings.Contains(line, "other-key") {
-		t.Fatalf("another provider's sign-in wasn't readable: %q", report)
+	// pi's runtime reads sign-ins as it refreshes availability, the built-in
+	// providers and other subscriptions included: a read must not throw, and
+	// another subscription's sign-in is not pi's to read (the report's
+	// plugin-3 follow-up)
+	readOther := false
+	for _, line := range strings.Split(report, "\n") {
+		if !strings.HasPrefix(line, "read other: ") {
+			continue
+		}
+		readOther = true
+		if !strings.HasPrefix(line, "read other: ok") || strings.Contains(line, "other-key") || strings.Contains(line, "api_key") {
+			t.Fatalf("another provider's sign-in was readable: %q", line)
+		}
+	}
+	if !readOther {
+		t.Fatalf("another provider's sign-in wasn't asked: %q", report)
+	}
+	// the store's list is the providers pi registered, not every sign-in in
+	// the file: another subscription is not pi's to see either
+	list, ok := lineStarting(report, "list: ")
+	if !ok {
+		t.Fatalf("the credential store wasn't listed: %q", report)
+	}
+	for _, id := range strings.Split(strings.TrimPrefix(list, "list: "), ",") {
+		if id == "other" {
+			t.Fatalf("another provider was listed: %q", list)
+		}
+	}
+	for _, id := range []string{"credpi", "credpi-key"} {
+		if !strings.Contains(list, id) {
+			t.Fatalf("the pi package's provider %s wasn't listed: %q", id, list)
+		}
 	}
 	// a write inside a request may change only that request's provider
 	for _, what := range []string{"modify sibling in scope", "delete sibling in scope"} {
@@ -75,7 +102,7 @@ func TestPiCredentialsRefuseAnotherProvider(t *testing.T) {
 	if _, ok := lineStarting(report, "availability refresh: ok"); !ok {
 		t.Fatalf("the availability refresh failed: %q", report)
 	}
-	line, ok = lineStarting(report, "read credpi-key: ok")
+	line, ok := lineStarting(report, "read credpi-key: ok")
 	if !ok || !strings.Contains(line, "sibling-key") {
 		t.Fatalf("the package's other provider wasn't readable: %q", report)
 	}
@@ -101,10 +128,10 @@ func lineStarting(report, prefix string) (string, bool) {
 // create tries another provider's sign-in through the credential store, and
 // the fixture registers two providers of its own. Its refresh, called by
 // pi.js's models hook inside that provider's account scope, reads the
-// sign-in of every provider it knows — the package's two and pi's built-in
-// anthropic and openai — as pi's availability refresh does. Pi's own
-// packages are stubs too, so no install or network is needed; the extension
-// is never run.
+// sign-in of every provider it knows — the package's two, pi's built-in
+// anthropic and openai, and another subscription's other — as pi's
+// availability refresh does. Pi's own packages are stubs too, so no install
+// or network is needed; the extension is never run.
 func writePiCredentialStub(t *testing.T, dir string) {
 	t.Helper()
 	files := map[string]string{
@@ -166,11 +193,12 @@ export class ModelRuntime {
   registerNativeProvider() {}
   // pi refreshes the availability of its providers from time to time; the
   // models hook runs it in the provider's account scope. Each provider's
-  // sign-in is read through the store, the built-in providers included.
+  // sign-in is read through the store, the built-in providers included, and
+  // the store lists what it knows.
   async refresh(options) {
     this.refreshed ??= (async () => {
       let failure = ""
-      for (const id of new Set([...this.providers.keys(), "anthropic", "openai"])) {
+      for (const id of new Set([...this.providers.keys(), "anthropic", "openai", "other"])) {
         try {
           const c = await this.credentials.read(id)
           log("read " + id + ": ok" + (c === undefined ? "" : " " + JSON.stringify(c)))
@@ -179,6 +207,8 @@ export class ModelRuntime {
           log("read " + id + ": " + String(e?.message ?? e))
         }
       }
+      const listed = (await this.credentials.list()).map((c) => c.providerId).sort()
+      log("list: " + listed.join(","))
       log("availability refresh: " + (failure || "ok"))
     })()
     await this.refreshed

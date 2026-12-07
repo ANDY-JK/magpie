@@ -5,11 +5,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/yetone/magpie/internal/seal"
 )
 
 // A read or backup that fails must stop a new sign-in from replacing the
@@ -119,8 +122,12 @@ func TestUnreadLoginsFieldTypesKeptBeforeWrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(b) != tc.text {
-				t.Fatalf("backup = %q, want original credentials %q", b, tc.text)
+			// the copy is sealed for the user on Windows, its bytes kept
+			if runtime.GOOS == "windows" && !seal.Sealed(b) {
+				t.Fatalf("backup is plaintext: %q", b)
+			}
+			if got := string(seal.Plain(b)); got != tc.text {
+				t.Fatalf("backup = %q, want original credentials %q", got, tc.text)
 			}
 			if ls := readLogins(); len(ls) != 1 || ls[0].User != "new@example.com" {
 				t.Fatalf("new account not saved: %v", ls)

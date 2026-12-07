@@ -804,12 +804,17 @@ func ownName(said string) string {
 }
 
 // Upgrade installs the newest version of one plugin: npm's, or its git
-// repository's commit now. One bun won't install says why.
+// repository's commit now. One bun won't install says why. The version
+// before the update is kept as its rollback point, and an update that
+// fails puts it back.
 func Upgrade(ctx context.Context, name string) error {
 	for _, e := range Load().Plugins {
 		if (Name(e.Spec) == name || e.Spec == name) && IsGit(e.Spec) {
+			rollback := keepRollback(e)
 			err := reinstall(ctx, e.Spec)
-			if err == nil {
+			if err != nil {
+				restoreRollback(ctx, rollback)
+			} else {
 				settleWaiting()
 			}
 			Restart()
@@ -818,7 +823,11 @@ func Upgrade(ctx context.Context, name string) error {
 		if Name(e.Spec) == name && !IsPath(e.Spec) {
 			// the version npm has now, not bun's "latest" (installAt);
 			// npm not answering, bun's as before
+			rollback := keepRollback(e)
 			_, err := add(ctx, name, newestOf(ctx, name))
+			if err != nil {
+				restoreRollback(ctx, rollback)
+			}
 			return err
 		}
 	}

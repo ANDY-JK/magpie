@@ -805,31 +805,67 @@ var authParses atomic.Int64
 // when b doesn't read (#1505). It is parsed once for each version of the
 // file (filememo): the providers' every build read it whole, and parsed
 // it twice over, for each plugin signed in to, on every request the
-// gateway served (#2502).
+// gateway served (#2502). A sealed generation is opened with
+// plugin-auth.key; one that key doesn't open is unknown, never none.
 func parseAuth(b []byte) (map[string]json.RawMessage, error) {
 	authParses.Add(1)
+	m, err := parseAuthBytes(b)
+	if err == nil {
+		return m, nil
+	}
+	bak, berr := lastgood.Fallback(AuthPath(), b, validAuth)
+	if berr != nil {
+		return nil, err
+	}
+	return parseAuthBytes(bak)
+}
+
+// parseAuthBytes is one generation of plugin-auth.json: sealed under the
+// key or plain from before the seal, read as one object of sign-ins.
+func parseAuthBytes(b []byte) (map[string]json.RawMessage, error) {
+	plain, err := decryptAuth(b)
+	if err != nil {
+		return nil, err
+	}
 	var m map[string]json.RawMessage
-	if json.Unmarshal(b, &m) != nil {
-		bak, err := lastgood.Fallback(AuthPath(), b, validAuth)
-		if err != nil {
-			return nil, err
-		}
-		m = nil
-		_ = json.Unmarshal(bak, &m)
+	if err := json.Unmarshal(plain, &m); err != nil {
+		return nil, err
 	}
 	return m, nil
 }
 
-// validAuth is plugin-auth.json's contents: one object of sign-ins.
+// validAuth is plugin-auth.json's contents: one object of sign-ins, a
+// sealed generation opened with the key. One the key doesn't open is not
+// valid: unknown, never none.
 func validAuth(b []byte) bool {
-	var m map[string]json.RawMessage
-	return json.Unmarshal(b, &m) == nil
+	_, err := parseAuthBytes(b)
+	return err == nil
 }
 
 // readAuthFile is plugin-auth.json, or its last good generation when a
-// crash left it all zero (#1505): sign-ins that don't read are unknown,
-// never none.
-func readAuthFile() ([]byte, error) { return lastgood.Read(AuthPath(), validAuth) }
+// crash left it all zero (#1505), opened with the key: sign-ins that
+// don't read are unknown, never none.
+func readAuthFile() ([]byte, error) {
+	b, err := lastgood.Read(AuthPath(), validAuth)
+	if err != nil {
+		return nil, err
+	}
+	return decryptAuth(b)
+}
+
+// writeAuthFile replaces plugin-auth.json with m, the sign-ins by key,
+// sealed under the key as the host seals them.
+func writeAuthFile(m map[string]json.RawMessage) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	sealed, err := encryptAuth(append(b, '\n'))
+	if err != nil {
+		return err
+	}
+	return writeWhole(AuthPath(), sealed)
+}
 
 // SignedIn is whether a plugin sign-in is kept for provider.
 func SignedIn(provider string) bool {
@@ -962,6 +998,16 @@ func SignOut(ctx context.Context, provider, account string) error {
 	}
 	unlock := lockAuth()
 	defer unlock()
+	if _, err := os.Stat(AuthPath()); errors.Is(err, fs.ErrNotExist) {
+		return nil // nothing signed in, nothing to seal
+	} else if err != nil {
+		return err
+	}
+	// a generation from before the seal is sealed now, so the one kept as
+	// .bak is ciphertext as the file it keeps
+	if err := migrateAuthLocked(); err != nil {
+		return err
+	}
 	var m map[string]json.RawMessage
 	b, err := readAuthFile()
 	if errors.Is(err, fs.ErrNotExist) {
@@ -978,11 +1024,26 @@ func SignOut(ctx context.Context, provider, account string) error {
 			delete(m, k)
 		}
 	}
-	b, _ = json.MarshalIndent(m, "", "  ")
-	if err := lastgood.Keep(AuthPath(), validAuth, 0o600); err != nil {
+	// keep the file there now as the .bak when it reads; one that doesn't
+	// is copied aside sealed, never as the plaintext tokens it may hold
+	if old, err := steady.ReadFile(AuthPath()); err == nil {
+		if validAuth(old) {
+			if err := lastgood.Keep(AuthPath(), validAuth, 0o600); err != nil {
+				return err
+			}
+		} else {
+			sealed, serr := encryptAuth(old)
+			if serr != nil {
+				return serr
+			}
+			if _, err := lastgood.KeepBad(AuthPath(), sealed); err != nil {
+				return err
+			}
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if err := writeWhole(AuthPath(), append(b, '\n')); err != nil {
+	if err := writeAuthFile(m); err != nil {
 		return err
 	}
 	changed()

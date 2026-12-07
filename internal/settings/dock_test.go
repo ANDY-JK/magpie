@@ -73,7 +73,7 @@ func TestOlderSettingsKeepHide(t *testing.T) {
 		if err := Save(s); err != nil {
 			t.Fatal(err)
 		}
-		b, _ := os.ReadFile(Path())
+		b, _ := readPlain(Path())
 		var w Settings
 		if err := json.Unmarshal(b, &w); err != nil {
 			t.Fatal(err)

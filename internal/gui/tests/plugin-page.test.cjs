@@ -5,7 +5,7 @@
 // window's theme, its own options and the read it declared. The frame
 // can't reach magpie's API: its policy stops the fetch, and with the
 // policy gone the request it would send carries Origin: null, which
-// apiFramed turns away (TestPluginPageNoAPI). A read it didn't declare is
+// apiSameOrigin turns away (TestPluginPageNoAPI). A read it didn't declare is
 // refused, and a message from another frame is nothing. A page that
 // throws shows "This page stopped working" with Try again. The Plugins
 // page says what a page may read before it is on. Every language, both
@@ -226,7 +226,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           assert.equal(probe.look.own, "2px", `${where}: the page's own rule wins`);
 
           // with the policy gone, what the frame's fetch would send is what
-          // apiFramed turns away
+          // apiSameOrigin turns away
           const got2 = page.evaluate(() => new Promise((res) => addEventListener("message", (e) => { if (e.data?.probe) res(e.data.probe); })));
           await page.evaluate(() => show("plugin-open"));
           const open = await got2;

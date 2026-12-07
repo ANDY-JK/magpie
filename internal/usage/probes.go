@@ -7,6 +7,7 @@ import (
 
 	"github.com/yetone/magpie/internal/probelog"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/redact"
 )
 
 // SourceProbe is Record.Source for a request magpie sent a provider on its
@@ -69,7 +70,7 @@ func init() {
 	probelog.Sink = func(p probelog.Row) {
 		r := Record{Time: p.Time, Agent: "magpie", Provider: p.Provider, ProviderAccount: p.Account,
 			Host: p.Host, Model: p.Model, Requested: p.Model, Status: p.Status, Millis: p.Millis,
-			Error: clipProbeError(p.Error), Endpoint: p.Endpoint, Kind: p.Kind, Source: SourceProbe}
+			Error: clipProbeError(scrubError(p.Error)), Endpoint: p.Endpoint, Kind: p.Kind, Source: SourceProbe}
 		if quietProbe(r) {
 			return
 		}
@@ -88,6 +89,14 @@ func init() {
 // (logSnapshot.probes); the lines stay in the file, counted nowhere.
 func quietProbe(r Record) bool {
 	return r.Kind == probelog.KindList && r.Status >= 200 && r.Status < 400 && r.Error == ""
+}
+
+// scrubError is s without the secrets Scrub finds in it, "" as it is.
+func scrubError(s string) string {
+	if s == "" {
+		return s
+	}
+	return redact.Scrub(s)
 }
 
 // clipProbeError keeps an error's first 500 bytes, as a vendor's answer can

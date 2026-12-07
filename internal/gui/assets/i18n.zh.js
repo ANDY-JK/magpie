@@ -4239,7 +4239,7 @@ I18N.zh = Object.assign(I18N.zh || {}, {
     "npm answered with an error: {error}": "npm 返回错误：{error}",
     "v{have} installed, v{v} on npm": "已安装 v{have}，npm 上有 v{v}",
     "v{v} is the newest on npm": "v{v} 是 npm 上的最新版本",
-    "magpie updates it by itself within the hour; Update does it now": "一小时内自动更新；点“更新”立即更新",
+    "A newer version is ready; click Update to install it": "有新版本，点“更新”安装",
     "Auto-updated": "已自动更新",
     "Middleware": "中间件",
     "Gateway middleware": "网关中间件",

@@ -28,6 +28,7 @@ import (
 	"github.com/yetone/magpie/internal/access"
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/redact"
 )
 
 // Record is one call.
@@ -313,6 +314,18 @@ var (
 	sayEvery     = time.Minute
 )
 
+// scrubRecord takes a vendor's error text out of r before it is written:
+// a key the vendor echoed goes, whichever caller made the record.
+func scrubRecord(r Record) Record {
+	if r.Error != "" {
+		r.Error = redact.Scrub(r.Error)
+	}
+	if r.ErrType != "" {
+		r.ErrType = redact.Scrub(r.ErrType)
+	}
+	return r
+}
+
 // AppendsFailed is how many records Append has not written since start, for
 // a test and, when it is nonzero, the log.
 func AppendsFailed() int64 { return writesFailed.Load() }
@@ -347,6 +360,7 @@ func Append(r Record) {
 	if r.Time.IsZero() {
 		r.Time = Clock()
 	}
+	r = scrubRecord(r)
 	if !r.IsProbe() { // magpie's own test is no call to export
 		observeLedger(r)
 	}

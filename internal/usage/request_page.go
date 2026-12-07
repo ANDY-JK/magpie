@@ -452,6 +452,10 @@ func (c *rowChunk) row(i int) Row {
 		}
 	}
 	r.Computer = c.Computer
+	// a line written before Append scrubbed it (by an older magpie) shows
+	// and exports without the key the vendor echoed: every read of the
+	// log makes its records here
+	r.Error, r.ErrType = scrubError(r.Error), scrubError(r.ErrType)
 	if c.codexIdentities != nil {
 		r = codexIdentityRow(r, c.codexActors.at(i), c.codexIdentities)
 	}

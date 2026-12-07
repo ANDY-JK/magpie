@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/yetone/magpie/internal/redact"
 )
 
 // The kinds a row is written under, as the request log's "Called for"
@@ -119,7 +121,7 @@ func Note(ctx context.Context, u, method string, start time.Time, status int, er
 		r.Endpoint = method + " " + path
 	}
 	if err != nil {
-		r.Error = err.Error()
+		r.Error = redact.Scrub(err.Error())
 	}
 	if r.Provider == "" {
 		r.Provider = host // a provider being added has no id yet
@@ -137,6 +139,9 @@ func NoteResult(ctx context.Context, endpoint string, start time.Time, status in
 	m, ok := from(ctx)
 	if !ok || m.kind == "" || Sink == nil {
 		return
+	}
+	if errText != "" {
+		errText = redact.Scrub(errText)
 	}
 	r := Row{Time: start, Kind: m.kind, Provider: m.provider, Account: m.account, Model: m.model,
 		Endpoint: endpoint, Status: status, Millis: time.Since(start).Milliseconds(), Error: errText}

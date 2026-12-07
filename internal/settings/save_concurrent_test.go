@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/steady"
 )
 
@@ -52,7 +53,7 @@ func testSaveConcurrent(t *testing.T, linked bool) {
 				}
 				b, err := steady.ReadFile(Path())
 				var s Settings
-				if err != nil || json.Unmarshal(b, &s) != nil {
+				if err != nil || json.Unmarshal(seal.Plain(b), &s) != nil {
 					readErrors.Add(1)
 				} else {
 					check(s)

@@ -11,7 +11,18 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
-function server(lang, posts, proxy = "") {
+// the password the Go route shows a saved proxy's login with (api.go)
+const loginMask = "••••••••";
+// shownLogin is a saved proxy as /api/settings/proxy serves it: its login's
+// username, the password masked. The route never sends the password.
+function shownLogin(v) {
+  if (!v) return v || "";
+  const [, scheme = "", auth, rest] = /^([a-z][\w+.-]*:\/\/)?([^/?#]*)(.*)$/is.exec(v.trim());
+  const at = auth.lastIndexOf("@"), info = at < 0 ? "" : auth.slice(0, at), c = info.indexOf(":");
+  if (at < 0 || c < 0) return v;
+  return scheme + info.slice(0, c + 1) + encodeURIComponent(loginMask) + "@" + auth.slice(at + 1) + rest;
+}
+function server(lang, posts, proxy = "", shown = []) {
   let cur = {
     theme: "light", lang, tray: "panel", currency: "usd", textSize: 100,
     proxy, proxyNow: proxy, proxySource: proxy ? "settings" : "none",
@@ -26,7 +37,8 @@ function server(lang, posts, proxy = "") {
     if (url.pathname === "/wails/runtime.js") return route.fulfill({ contentType: "text/javascript", body: "export const Window = {};" });
     if (url.pathname === "/api/state") return json({ agents: [], profiles: [], settings: { lang, theme: "light" }, fx: cur.fx });
     // the settings state holds the proxy's login masked (settings.ForUI);
-    // the login comes back from /api/settings/proxy, as Go serves it
+    // the login comes back from /api/settings/proxy with its password
+    // masked, as Go serves it
     const noLogin = (v) => (v || "").replace(/^(\w+:\/\/)?[^/?#]*@/, "$1");
     if (url.pathname === "/api/settings") {
       if (req.method() === "POST") {
@@ -36,7 +48,12 @@ function server(lang, posts, proxy = "") {
       }
       return json({ ...cur, proxy: noLogin(cur.proxy), proxyNow: noLogin(cur.proxyNow) });
     }
-    if (url.pathname === "/api/settings/proxy") return json({ proxy: cur.proxy || "", proxyCustom: cur.proxyCustom || "" });
+    if (url.pathname === "/api/settings/proxy") {
+      const login = (v) => !!v && shownLogin(v).includes(encodeURIComponent(loginMask) + "@");
+      const out = { proxy: shownLogin(cur.proxy || ""), proxyCustom: shownLogin(cur.proxyCustom || ""), proxyLogin: login(cur.proxy), proxyCustomLogin: login(cur.proxyCustom) };
+      shown.push(out);
+      return json(out);
+    }
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
@@ -65,9 +82,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const page = await context.newPage();
       page.setDefaultTimeout(4000);
       page.setDefaultNavigationTimeout(60000);
-      const posts = [], errors = [];
+      const posts = [], errors = [], shown = [];
       page.on("pageerror", (e) => errors.push(e.message));
-      await page.route("**/*", server(lang, posts));
+      await page.route("**/*", server(lang, posts, "", shown));
       const box = page.locator("#proxySegs");
       const address = box.locator("input.proxy");
       const user = box.getByRole("textbox", { name: l.user, exact: true });
@@ -83,6 +100,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await (url ? page.goto(url) : page.reload());
         await echo;
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      };
+      // maskedRoute checks what the page was told: the login's username and
+      // a masked password, never the password itself.
+      const maskedRoute = () => {
+        const last = shown.at(-1) || {};
+        const v = last.proxyCustom || last.proxy || "";
+        assert(v.includes(encodeURIComponent(loginMask) + "@"), `the route shows no mask: ${JSON.stringify(last)}`);
+        return v;
       };
       await load("http://magpie.test/?view=settings&tab=network");
       const saved = async (action, want) => {
@@ -116,9 +141,14 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await load();
       assert.equal(await address.inputValue(), "socks5://127.0.0.1:1080");
       assert.equal(await user.inputValue(), "a@b:/% 用户");
-      assert.equal(await pass.inputValue(), "p@ss:/% #密码");
+      assert(!maskedRoute().includes("p%40ss"), "the route shows the encoded password");
+      assert(!maskedRoute().includes("p@ss"), "the route shows the password");
       assert(!((await page.locator("#proxySub").innerText()).includes("p%40ss")), "status exposes the encoded password");
       assert(!((await page.locator("#proxySub").innerText()).includes("p@ss")), "status exposes the password");
+      // Changing the username sends the shown mask, never the saved secret;
+      // the server keeps the secret (api.go's keepProxyLogin).
+      await user.fill("changed-user");
+      await saved(() => pass.press("Enter"), "socks5://changed-user:" + encodeURIComponent(loginMask) + "@127.0.0.1:1080");
 
       for (const width of [1100, 560, 375]) {
         await page.setViewportSize({ width, height: 760 });
@@ -174,7 +204,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await load();
       assert.equal(await address.inputValue(), "http://127.0.0.1:7890");
       assert.equal(await user.inputValue(), "me@corp:x");
-      assert.equal(await pass.inputValue(), "p@ss:w/rd% #1 x");
+      assert(!maskedRoute().includes("p%40ss"), "the route shows the encoded password");
       assert.equal(await pass.getAttribute("type"), "password");
       for (const secret of ["p@ss", "p%40ss", "corp"]) assert(!(await page.locator("#proxySub").innerText()).includes(secret), `status shows ${secret}`);
       for (const width of [560, 375]) {
@@ -197,7 +227,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await saved(() => pass.press("Enter"), "u:p%20w@127.0.0.1:7891");
       await load();
       assert.equal(await address.inputValue(), "127.0.0.1:7891");
-      assert.equal(await pass.inputValue(), "p w");
+      assert(!maskedRoute().includes("p%20w"), "the route shows the password");
 
       await address.fill("socks5://127.0.0.1:1080");
       await user.fill("unsaved-user");
@@ -214,19 +244,25 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const page = await context.newPage();
       page.setDefaultTimeout(4000);
       page.setDefaultNavigationTimeout(60000);
-      const posts = [], errors = [];
+      const posts = [], errors = [], shown = [];
       page.on("pageerror", (e) => errors.push(e.message));
       // as one typed whole before: a raw @ in the password, as Go reads it
-      await page.route("**/*", server(lang, posts, "https://al%20ice:se@cr%23et@proxy.example:8443"));
+      await page.route("**/*", server(lang, posts, "https://al%20ice:se@cr%23et@proxy.example:8443", shown));
       const echo = page.waitForResponse((r) => r.url().endsWith("/api/settings/proxy"));
       await page.goto("http://magpie.test/?view=settings&tab=network");
       await echo;
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      const maskedRoute = () => {
+        const last = shown.at(-1) || {};
+        const v = last.proxyCustom || last.proxy || "";
+        assert(v.includes(encodeURIComponent(loginMask) + "@"), `the route shows no mask: ${JSON.stringify(last)}`);
+        return v;
+      };
       const box = page.locator("#proxySegs");
       assert.equal(await box.locator("input.proxy").inputValue(), "https://proxy.example:8443");
       assert.equal(await box.getByRole("textbox", { name: l.user, exact: true }).inputValue(), "al ice");
       const pass = box.getByLabel(l.pass, { exact: true });
-      assert.equal(await pass.inputValue(), "se@cr#et");
+      assert(!maskedRoute().includes("se%40cr"), "the route shows the password");
       assert.equal(await pass.getAttribute("type"), "password");
       const sub = await page.locator("#proxySub").innerText();
       assert(!sub.includes("se@cr") && !sub.includes("al%20ice"), `status shows the login: ${sub}`);

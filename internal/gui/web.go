@@ -225,6 +225,14 @@ func webGuard(cookie, key string, keep time.Duration, next http.Handler) http.Ha
 		// other services share on other ports, and a browser keeps a
 		// limited number of cookies for one host, all ports together;
 		// past it Chrome drops the low and medium ones first (#2033)
+		//
+		// SameSite=Lax, not Strict: the link this trades for a cookie is
+		// often opened from another site (a chat, a note), and a Strict
+		// cookie is not sent on the redirect that follows a cross-site
+		// navigation, so the first sign-in would land on the form again.
+		// The cookie's SameSite is the second line here; what keeps
+		// another page out of /api is apiSameOrigin, which asks for this
+		// request's own origin.
 		rw.Header().Add("Set-Cookie", (&http.Cookie{Name: cookie, Value: key, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: int(keep / time.Second)}).String()+"; Priority=High")
 		http.Redirect(rw, r, back, http.StatusSeeOther)
 	}

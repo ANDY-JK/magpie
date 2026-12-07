@@ -12,8 +12,25 @@ const { watchSettingsReads, settingsDrawn } = require("./reader.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const basic = (pk, sk) => "Basic " + Buffer.from(pk + ":" + sk).toString("base64");
+// the mask api.go's provider.Mask shows a secret as: first four, last four
+const mask = (v) => (v.length <= 8 ? "•".repeat(v.length) : v.slice(0, 4) + "…" + v.slice(-4));
+// basicMask is api.go's basicMask: the page reads a Basic header through
+// atob, so its mask is ASCII.
+const basicMask = (v) => (v.length <= 8 ? "*".repeat(v.length) : v.slice(0, 4) + "..." + v.slice(-4));
+// maskedHeaders is /api/settings/otel-headers as Go serves it: Basic's
+// public key and a masked secret key, and every other value masked.
+const maskedHeaders = (headers) => Object.fromEntries(Object.entries(headers || {}).map(([k, v]) => {
+  if (k.toLowerCase() === "authorization") {
+    const m = /^Basic\s+(\S+)$/i.exec(v);
+    if (m) {
+      const [pk, sk] = Buffer.from(m[1], "base64").toString().split(":");
+      return [k, basic(pk, basicMask(sk))];
+    }
+  }
+  return [k, mask(v)];
+}));
 
-function server(lang, otel, posts, headerPosts) {
+function server(lang, otel, posts, headerPosts, masked = false) {
   const fixed = {
     theme: "light", lang, tray: "panel", currency: "usd", redactWords: [], version: "0.1.400", dir: "~/.config/magpie",
     gateway: "http://127.0.0.1:3425", proxyNow: "none", proxySource: "none", visionModels: [], imageGenModels: [],
@@ -42,10 +59,12 @@ function server(lang, otel, posts, headerPosts) {
       if (req.method() === "POST") {
         const body = req.postDataJSON();
         headerPosts.push(body.headers);
-        cur = { ...fixed, otel: { ...(cur.otel || {}), headers: body.headers } };
-        return json({ headers: body.headers });
+        const headers = masked ? maskedHeaders(body.headers) : body.headers;
+        cur = { ...fixed, otel: { ...(cur.otel || {}), headers } };
+        return json({ headers });
       }
-      return json({ headers: cur.otel?.headers || {} });
+      const headers = cur.otel?.headers || {};
+      return json({ headers: masked ? maskedHeaders(headers) : headers });
     }
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/usage/quotas") return json([]);
@@ -57,12 +76,12 @@ function server(lang, otel, posts, headerPosts) {
   };
 }
 
-async function open(browser, lang, otel, width = 1100) {
+async function open(browser, lang, otel, width = 1100, masked = false) {
   const posts = [], headerPosts = [], errors = [];
   const context = await browser.newContext({ viewport: { width, height: 1000 }, reducedMotion: "reduce" });
   const page = await context.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.route("**/*", server(lang, otel, posts, headerPosts));
+  await page.route("**/*", server(lang, otel, posts, headerPosts, masked));
   await watchSettingsReads(page);
   await page.goto("http://magpie.test/?view=settings&tab=otel");
   await settingsDrawn(page);
@@ -146,6 +165,24 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await keys(page).first().inputValue(), "pk-lf-1");
       assert.equal(await keys(page).nth(1).inputValue(), "sk-lf-2");
       assert.equal(await page.locator("#otelKindRow .opt.on").textContent(), "Langfuse");
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await t.test("a masked secret key is sent back as it was shown", async () => {
+      const pk = "pk-lf-1", sk = "sk-lf-secret";
+      const { context, page, errors, savedBoth } = await open(browser, "en", {
+        enabled: true, endpoint: "https://cloud.langfuse.com/api/public/otel",
+        headers: { Authorization: basic(pk, sk) },
+      }, 1100, true);
+      await page.locator("#otelLangfuseKeysRow").waitFor();
+      assert.equal(await keys(page).first().inputValue(), pk);
+      assert.equal(await keys(page).nth(1).inputValue(), basicMask(sk));
+      assert.equal(await page.locator("#otelKindRow .opt.on").textContent(), "Langfuse");
+      // changing the public key alone sends it with the shown mask, never
+      // the secret; the server keeps the saved secret (settings_masked_test.go)
+      const { h } = await savedBoth(async () => { await keys(page).first().fill("pk-lf-2"); await keys(page).first().press("Enter"); });
+      assert.deepEqual(h, { Authorization: basic("pk-lf-2", basicMask(sk)) }, "the page sends the public key and the shown mask");
       assert.deepEqual(errors, []);
       await context.close();
     });

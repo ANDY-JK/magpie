@@ -3,7 +3,9 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,11 +14,21 @@ import (
 	"time"
 )
 
+// authFile is plugin-auth.json's sign-ins as it keeps them, opened with the
+// key: sealed by the host or by SignOut, or plain from before the seal.
 func authFile(t *testing.T) map[string]map[string]any {
 	t.Helper()
+	b, err := readAuthFile()
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatalf("plugin-auth.json: %v", err)
+	}
 	var all map[string]map[string]any
-	b, _ := os.ReadFile(AuthPath())
-	json.Unmarshal(b, &all)
+	if err := json.Unmarshal(b, &all); err != nil {
+		t.Fatalf("plugin-auth.json: %v", err)
+	}
 	return all
 }
 

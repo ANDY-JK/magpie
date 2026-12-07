@@ -32,12 +32,11 @@ type raceVendor struct {
 	hold      chan struct{}
 	arrived   chan struct{}
 	auths     []string // each request's Authorization
-	store     string   // plugin-auth.json
 }
 
 func newRaceVendor(t *testing.T) *raceVendor {
 	t.Helper()
-	v := &raceVendor{valid: map[string]string{"r1": "r2"}, arrived: make(chan struct{}, 8), store: AuthPath()}
+	v := &raceVendor{valid: map[string]string{"r1": "r2"}, arrived: make(chan struct{}, 8)}
 	tokens := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		v.mu.Lock()
@@ -52,14 +51,22 @@ func newRaceVendor(t *testing.T) *raceVendor {
 		}
 		if key, ok := strings.CutPrefix(string(b), "r-raced "); ok {
 			// a magpie from before the lock spent it first and saved
-			// what it got, then this one is turned away
-			var all map[string]map[string]any
-			raw, _ := os.ReadFile(v.store)
-			json.Unmarshal(raw, &all)
-			all[key]["access"], all[key]["refresh"] = "a-elsewhere", "r-elsewhere"
-			all[key]["expires"] = time.Now().Add(time.Hour).UnixMilli()
-			raw, _ = json.Marshal(all)
-			os.WriteFile(v.store, raw, 0o600)
+			// what it got, then this one is turned away. It writes the
+			// store as it keeps it (sealed), still without the lock, as
+			// that magpie did.
+			if raw, err := readAuthFile(); err == nil {
+				var m map[string]json.RawMessage
+				if json.Unmarshal(raw, &m) == nil && m[key] != nil {
+					var a map[string]any
+					if json.Unmarshal(m[key], &a) == nil {
+						a["access"], a["refresh"] = "a-elsewhere", "r-elsewhere"
+						a["expires"] = time.Now().Add(time.Hour).UnixMilli()
+						if m[key], err = json.Marshal(a); err == nil {
+							_ = writeAuthFile(m)
+						}
+					}
+				}
+			}
 		}
 		if !ok {
 			w.WriteHeader(400)
@@ -112,25 +119,37 @@ func raceSend(ctx context.Context, account string) error {
 }
 
 func raceStored(key string) map[string]any {
+	b, err := readAuthFile()
+	if err != nil {
+		return nil
+	}
 	var all map[string]map[string]any
-	b, _ := os.ReadFile(AuthPath())
 	json.Unmarshal(b, &all)
 	return all[key]
 }
 
-// changeStored sets the refresh token of the account at key in the store.
+// changeStored sets the refresh token of the account at key in the store,
+// sealed as the host seals it, under the store's lock.
 func changeStored(key, refresh string) error {
-	var all map[string]map[string]any
-	raw, err := os.ReadFile(AuthPath())
+	unlock := lockAuth()
+	defer unlock()
+	b, err := readAuthFile()
 	if err != nil {
 		return err
 	}
-	if err := json.Unmarshal(raw, &all); err != nil {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
 		return err
 	}
-	all[key]["refresh"] = refresh
-	raw, _ = json.Marshal(all)
-	return os.WriteFile(AuthPath(), raw, 0o600)
+	var a map[string]any
+	if err := json.Unmarshal(m[key], &a); err != nil {
+		return err
+	}
+	a["refresh"] = refresh
+	if m[key], err = json.Marshal(a); err != nil {
+		return err
+	}
+	return writeAuthFile(m)
 }
 
 // TestRenewOtherHost is the second magpie of TestRenewOnceAcrossHosts:

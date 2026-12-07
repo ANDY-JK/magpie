@@ -155,8 +155,39 @@ func (a SearchAPI) Ready() bool {
 	return known && a.Base() != "" && (a.Key != "" || v.KeyOptional)
 }
 
-// check says what is wrong with a search API the user gives.
-func (a SearchAPI) check() error {
+// SchemeHost is raw's scheme and host, the place a key is sent to: a path
+// or query is that host's own, a name's case doesn't matter, and a
+// scheme's default port is no other host. "" for no address, or one that
+// doesn't parse.
+func SchemeHost(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	scheme, host := strings.ToLower(u.Scheme), strings.ToLower(u.Host)
+	switch {
+	case scheme == "https" && strings.HasSuffix(host, ":443"):
+		host = strings.TrimSuffix(host, ":443")
+	case scheme == "http" && strings.HasSuffix(host, ":80"):
+		host = strings.TrimSuffix(host, ":80")
+	}
+	return scheme + "://" + host
+}
+
+// searchHostMoved says the save sends a's key to another place than the
+// one saved: a path or query changed alone is the same host, and the key
+// stays. An address cleared is the vendor's own, another place when the
+// saved one was the user's.
+func searchHostMoved(old, next SearchAPI) bool {
+	was, now := SchemeHost(old.Base()), SchemeHost(next.Base())
+	return was != "" && now != "" && was != now
+}
+
+// check says what is wrong with a search API the user gives, with the key
+// asked for unless keyRequired is false: a save that moved the address and
+// so cleared the key is taken without one, and the API is not ready until
+// the key for its new host is given.
+func (a SearchAPI) check(keyRequired bool) error {
 	v, ok := SearchVendorOf(a.Vendor)
 	if !ok {
 		var ids []string
@@ -182,7 +213,7 @@ func (a SearchAPI) check() error {
 	if a.Vendor == "searxng" && a.URL == "" {
 		return fmt.Errorf("SearXNG needs its address, as url=https://…")
 	}
-	if a.Key == "" && !v.KeyOptional {
+	if keyRequired && a.Key == "" && !v.KeyOptional {
 		return fmt.Errorf("%s needs its API key", a.Name())
 	}
 	return nil
@@ -214,7 +245,10 @@ func SearchAPIsSet() (int, error) {
 func StoredSearchAPIs() []SearchAPI { return load().Searches }
 
 // SetSearchAPI adds a search API, last, or changes the one of its vendor
-// where it is; a change with no key keeps the key it has, and one with no
+// where it is; a change with no key keeps the key it has — unless the
+// address moved to another scheme or host, which keeps neither: a key
+// made for one host is not sent to another, and the API is saved without
+// one (not ready) until its new host's key is given — and one with no
 // Pick the pick it has ("turns" puts the default back). One switched off
 // stays off.
 func SetSearchAPI(a SearchAPI) error {
@@ -223,7 +257,21 @@ func SetSearchAPI(a SearchAPI) error {
 	pick := strings.ToLower(strings.TrimSpace(a.Pick))
 	return mutate(func(f *file) (bool, error) {
 		i := slices.IndexFunc(f.Searches, func(x SearchAPI) bool { return x.Vendor == a.Vendor })
-		if i >= 0 && a.Key == "" {
+		moved := i >= 0 && searchHostMoved(f.Searches[i], a)
+		// a key made for one host doesn't go to another: the address
+		// moved, so the saved keys are not kept, and one pasted again
+		// among new ones goes. A path or query change alone keeps them.
+		if moved {
+			old := f.Searches[i].Keys()
+			var kept []string
+			for _, k := range a.Keys() {
+				if !slices.Contains(old, k) {
+					kept = append(kept, k)
+				}
+			}
+			a.Key = strings.Join(kept, ",")
+		}
+		if i >= 0 && a.Key == "" && !moved {
 			a.Key = f.Searches[i].Key
 		}
 		if i >= 0 {
@@ -237,7 +285,7 @@ func SetSearchAPI(a SearchAPI) error {
 		default:
 			a.Pick = pick
 		}
-		if err := a.check(); err != nil {
+		if err := a.check(!(moved && a.Key == "")); err != nil {
 			return false, err
 		}
 		if a.URL != "" {
@@ -309,9 +357,11 @@ func ArrangeSearchAPIs(order []string) error {
 }
 
 // RestoreSearchAPIs puts search APIs from a backup in, each replacing the
-// one of its vendor here; one that came without a key keeps the key here.
-// They are asked in the backup's order, switched on or off as they were
-// there (#2286), and one only here is asked after them.
+// one of its vendor here; one that came without a key keeps the key here,
+// unless it names another scheme or host than the one here: a key made
+// for one host is not sent to another. They are asked in the backup's
+// order, switched on or off as they were there (#2286), and one only here
+// is asked after them.
 func RestoreSearchAPIs(as []SearchAPI) error {
 	if len(as) == 0 {
 		return nil
@@ -322,8 +372,16 @@ func RestoreSearchAPIs(as []SearchAPI) error {
 			if _, ok := SearchVendorOf(a.Vendor); !ok || slices.ContainsFunc(out, func(x SearchAPI) bool { return x.Vendor == a.Vendor }) {
 				continue
 			}
-			if i := slices.IndexFunc(f.Searches, func(x SearchAPI) bool { return x.Vendor == a.Vendor }); i >= 0 && a.Key == "" {
-				a.Key = f.Searches[i].Key
+			if i := slices.IndexFunc(f.Searches, func(x SearchAPI) bool { return x.Vendor == a.Vendor }); i >= 0 {
+				if searchHostMoved(f.Searches[i], a) {
+					if a.Key != "" && a.Key == f.Searches[i].Key {
+						// a caller that filled the key in here (sync
+						// does) is still handing over the old host's key
+						a.Key = ""
+					}
+				} else if a.Key == "" {
+					a.Key = f.Searches[i].Key
+				}
 			}
 			out = append(out, a)
 		}
@@ -338,7 +396,8 @@ func RestoreSearchAPIs(as []SearchAPI) error {
 }
 
 // MirrorSearchAPIs makes the search APIs exactly these, as sync brings
-// them; one that came without a key keeps the key it has here.
+// them; one that came without a key keeps the key it has here, unless it
+// names another scheme or host than the one here.
 func MirrorSearchAPIs(as []SearchAPI) error {
 	return mutate(func(f *file) (bool, error) {
 		out := []SearchAPI{}
@@ -346,8 +405,14 @@ func MirrorSearchAPIs(as []SearchAPI) error {
 			if _, ok := SearchVendorOf(a.Vendor); !ok {
 				continue
 			}
-			if i := slices.IndexFunc(f.Searches, func(x SearchAPI) bool { return x.Vendor == a.Vendor }); i >= 0 && a.Key == "" {
-				a.Key = f.Searches[i].Key
+			if i := slices.IndexFunc(f.Searches, func(x SearchAPI) bool { return x.Vendor == a.Vendor }); i >= 0 {
+				if searchHostMoved(f.Searches[i], a) {
+					if a.Key != "" && a.Key == f.Searches[i].Key {
+						a.Key = ""
+					}
+				} else if a.Key == "" {
+					a.Key = f.Searches[i].Key
+				}
 			}
 			out = append(out, a)
 		}

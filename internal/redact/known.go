@@ -40,7 +40,14 @@ var (
 	// knownGen changes whenever known does, with mu held; what Scrub
 	// remembers is good only at the knownGen it was made at
 	knownGen atomic.Uint64
+	// remembered are the values Remember made known, kept beside values so
+	// that making room for a request's values doesn't let them go; guarded
+	// by mu. A machine's providers' keys are far fewer than the bound.
+	remembered []string
 )
+
+// maxRemembered bounds what Remember keeps.
+const maxRemembered = 1024
 
 func gram(s string, i int) uint32 {
 	g := uint32(s[i]) | uint32(s[i+1])<<8 | uint32(s[i+2])<<16 | uint32(s[i+3])<<24
@@ -73,6 +80,30 @@ func addKnown(p, v string) {
 	knownGen.Add(1)
 }
 
+// Remember makes v a known secret: Scrub takes it out of any text it is
+// in, and Mask masks it wherever a request has it, as a value a request
+// brought is. It is for a secret magpie keeps itself — a provider's key,
+// which a vendor may echo with no shape a rule knows — so text read back
+// from the vendor is scrubbed of it without the caller knowing the rules.
+// The value is kept in memory only, as a request's values are, and a
+// value shorter than minKnown is left alone, as the rules leave one.
+func Remember(v string) {
+	v = strings.TrimSpace(v)
+	if len(v) < minKnown {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.Contains(remembered, v) {
+		return
+	}
+	if len(remembered) >= maxRemembered {
+		return
+	}
+	remembered = append(remembered, v)
+	addKnown("{{SECRET_remembered}}", v)
+}
+
 // reindexKnown makes known again from values, after some were let go;
 // called with mu held.
 func reindexKnown() {
@@ -81,6 +112,9 @@ func reindexKnown() {
 	knownGen.Add(1)
 	for p, v := range values {
 		addKnown(p, v)
+	}
+	for _, v := range remembered {
+		addKnown("{{SECRET_remembered}}", v)
 	}
 }
 

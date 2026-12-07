@@ -16,6 +16,7 @@ import (
 	"sync"
 
 	"github.com/yetone/magpie/internal/edit"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -163,7 +164,9 @@ func load() (*Library, error) {
 		return nil, err
 	}
 	if len(b) > 0 {
-		if err := json.Unmarshal(b, l); err != nil {
+		// a generation sealed for the user (internal/seal, Windows) and a
+		// plain one an older magpie left are read alike
+		if err := json.Unmarshal(seal.Plain(b), l); err != nil {
 			return nil, fmt.Errorf("%s: %w", path(), err)
 		}
 	}
@@ -212,7 +215,15 @@ func (l *Library) save() error {
 	if err != nil {
 		return err
 	}
-	return edit.WriteAtomic(path(), append(b, '\n'))
+	// MCP servers keep an env and headers, which may hold a token or a
+	// key: the generation is sealed for the user (internal/seal, Windows),
+	// so a copy read by another account or on another machine is unknown,
+	// never the credentials
+	sealed, err := seal.Seal(append(b, '\n'))
+	if err != nil {
+		return err
+	}
+	return edit.WriteAtomic(path(), sealed)
 }
 
 func (l *Library) applied(agent string) *Applied {

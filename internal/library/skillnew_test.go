@@ -249,10 +249,7 @@ func TestNoAgentsIsEmptyNotNull(t *testing.T) {
 	mu.Unlock()
 	check(t)
 
-	b, err := os.ReadFile(path())
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := []byte(read(t, path()))
 	if strings.Contains(string(b), `"agents": null`) {
 		t.Errorf("library.json has agents null:\n%s", b)
 	}
@@ -270,7 +267,7 @@ func TestNoAgentsIsEmptyNotNull(t *testing.T) {
 
 	// added, it is on the agents the others are on: none, as []
 	ok(t)(AddNewSkills([]string{v.NewSkills[0].ID}))
-	b, _ = os.ReadFile(path())
+	b = []byte(read(t, path()))
 	if !strings.Contains(string(b), `"skill-usage-stats"`) || strings.Contains(string(b), `"agents": null`) {
 		t.Errorf("after adding the new one:\n%s", b)
 	}

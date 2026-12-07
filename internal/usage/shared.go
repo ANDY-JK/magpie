@@ -120,6 +120,7 @@ func OwnDays(since time.Time) map[string][]SharedCall {
 			continue
 		}
 		r.Archive, r.Computer = "", ""
+		r.Error, r.ErrType = scrubError(r.Error), scrubError(r.ErrType)
 		if len(r.Error) > 300 {
 			r.Error = r.Error[:300]
 		}
@@ -309,6 +310,11 @@ func sharedRecords(since time.Time) (calls []SharedCall) {
 			if !since.IsZero() && c.Time.Before(since) {
 				continue
 			}
+			// a file another computer wrote may have been written before
+			// its magpie scrubbed what it kept
+			// a file another computer wrote may have been written before
+			// its magpie scrubbed what it kept
+			c.Error, c.ErrType = scrubError(c.Error), scrubError(c.ErrType)
 			c.Computer = s.computer
 			calls = append(calls, c)
 		}

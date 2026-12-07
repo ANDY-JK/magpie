@@ -28,7 +28,7 @@ func TestHeldSettingsAreNotWhatAWriteIsMadeFrom(t *testing.T) {
 		t.Fatal("theme not saved")
 	}
 	// another magpie's save, past the time a stamp can't tell apart
-	b, err := os.ReadFile(Path())
+	b, err := readPlain(Path())
 	if err != nil || !bytes.Contains(b, []byte(`"light"`)) {
 		t.Fatalf("%v: %s", err, b)
 	}

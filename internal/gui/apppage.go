@@ -17,6 +17,7 @@ import (
 
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -80,7 +81,9 @@ func loadAppPage() (appPageConf, error) {
 	if err != nil {
 		return appPageConf{}, err
 	}
-	if err := json.Unmarshal(b, &c); err != nil {
+	// a generation sealed for the user (internal/seal, Windows) and a
+	// plain one an older magpie left are read alike
+	if err := json.Unmarshal(seal.Plain(b), &c); err != nil {
 		return appPageConf{}, fmt.Errorf("%s: %w", appPageFile(), err)
 	}
 	if c.Mode != "" && c.Mode != "local" && c.Mode != "lan" {
@@ -101,7 +104,14 @@ func saveAppPage(c appPageConf) error {
 		f.Close()
 	}
 	b, _ := json.MarshalIndent(c, "", "  ")
-	if err := edit.WriteAtomic(p, append(b, '\n')); err != nil {
+	// the key opens every setting and key magpie has: the generation is
+	// sealed for the user (internal/seal, Windows), so a copy of the file
+	// read by another account or on another machine carries no key
+	sealed, err := seal.Seal(append(b, '\n'))
+	if err != nil {
+		return err
+	}
+	if err := edit.WriteAtomic(p, sealed); err != nil {
 		return err
 	}
 	return os.Chmod(p, 0o600)

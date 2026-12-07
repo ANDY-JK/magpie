@@ -129,18 +129,25 @@ func TestUpdateBunHoldsBackSaysWhy(t *testing.T) {
 	if err == nil || !strings.HasPrefix(err.Error(), pkg+" 0.1.21 isn't installed yet: Bun's minimumReleaseAge (in a .bunfig.toml) holds back versions published less than 2 days ago") || !strings.Contains(err.Error(), "blocked by minimum-release-age") {
 		t.Fatalf("Update with 0.1.21 held back by Bun: %v, want bun's reason (installed %s)", err, Installed(pkg))
 	}
+	// the version before the failed update is kept as its rollback point,
+	// and the failed update left it installed
+	if r := readUpdates().Rollback; len(r) != 1 || r[0].Package != pkg || r[0].Version != "0.1.18" {
+		t.Fatalf("rollback points = %+v, want %s at 0.1.18", r, pkg)
+	}
 	if err := Update(ctx); err == nil || !strings.Contains(err.Error(), "minimum-release-age") {
 		t.Fatalf("Update all: %v, want bun's reason", err)
 	}
+	// the hourly look no longer installs: it puts 0.1.21 on the page and
+	// leaves the held 0.1.18 where it was
 	u, err := CheckUpdates(ctx)
-	if err == nil || !strings.Contains(err.Error(), "minimum-release-age") {
-		t.Fatalf("the hourly update: %v, want bun's reason", err)
+	if err != nil {
+		t.Fatalf("the hourly look: %v", err)
 	}
-	if len(u.Updated) != 0 {
-		t.Fatalf("the hourly update said it updated: %+v", u.Updated)
+	if len(u.Updated) != 0 || len(u.Waiting) != 1 || u.Waiting[0].Package != pkg || u.Waiting[0].Latest != "0.1.21" {
+		t.Fatalf("the hourly look: %+v, want %s 0.1.21 waiting", u, pkg)
 	}
 	if v := Installed(pkg); v != "0.1.18" {
-		t.Fatalf("installed %s", v)
+		t.Fatalf("the hourly look installed %s", v)
 	}
 
 	// once bun takes it, Update installs it, and the plugin stays unpinned

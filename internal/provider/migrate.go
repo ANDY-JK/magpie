@@ -511,6 +511,11 @@ func setMigration(id string, f func(m *Migration)) error {
 	if err != nil {
 		sealFellBack("migrations.json", err)
 		sealed = plain
+	} else if err := lastgood.SealBackups(migrationsPath(), 0o600); err != nil {
+		// the generation before, and any bad copy beside it, are sealed
+		// with the new one: a plaintext .bak an older magpie kept holds the
+		// built-in's sign-ins
+		return err
 	}
 	return writePrivate(migrationsPath(), sealed)
 }

@@ -27,17 +27,29 @@ func TestSearchCLI(t *testing.T) {
 			t.Fatalf("%v: %v", args, err)
 		}
 	}
-	// a new address alone keeps the key
-	if err := searchCmd([]string{"add", "brave", "url=https://brave2.example.com"}); err != nil {
+	// a path change alone keeps the key; another scheme or host does not:
+	// a key made for one address is not sent to another, and the API is
+	// saved without one (not ready until its new host's key is given)
+	if err := searchCmd([]string{"add", "brave", "url=https://brave.example.com/other"}); err != nil {
 		t.Fatal(err)
 	}
 	as := provider.SearchAPIs()
 	if len(as) != 3 || as[0] != (provider.SearchAPI{Vendor: "tavily", Key: "tvly-1"}) || as[1].URL != "https://sx.example.com" ||
-		as[2] != (provider.SearchAPI{Vendor: "brave", Key: "b-1", URL: "https://brave2.example.com"}) {
+		as[2] != (provider.SearchAPI{Vendor: "brave", Key: "b-1", URL: "https://brave.example.com/other"}) {
 		t.Fatalf("%+v", as)
 	}
+	if err := searchCmd([]string{"add", "brave", "url=https://brave2.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	brave := provider.StoredSearchAPIs()[2]
+	if brave.Key != "" || brave.Base() != "https://brave2.example.com" {
+		t.Fatalf("the moved address kept the key: %+v", brave)
+	}
+	if as := provider.SearchAPIs(); len(as) != 2 {
+		t.Fatalf("a search API with no key is asked: %+v", as)
+	}
 	// a new key alone keeps the base URL the user set (#1580); url= with
-	// nothing puts the vendor's own back
+	// nothing puts the vendor's own back, another host, so the key goes too
 	if err := searchCmd([]string{"add", "brave", "b-2"}); err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +59,16 @@ func TestSearchCLI(t *testing.T) {
 	if err := searchCmd([]string{"add", "brave", "url="}); err != nil {
 		t.Fatal(err)
 	}
+	brave = provider.StoredSearchAPIs()[2]
+	if brave.Key != "" || brave.Base() != "https://api.search.brave.com" {
+		t.Fatalf("url= kept the base URL or its key: %+v", brave)
+	}
+	// the vendor's own address with a key of its own is asked again
+	if err := searchCmd([]string{"add", "brave", "b-2"}); err != nil {
+		t.Fatal(err)
+	}
 	if as := provider.SearchAPIs(); as[2] != (provider.SearchAPI{Vendor: "brave", Key: "b-2"}) || as[2].Base() != "https://api.search.brave.com" {
-		t.Fatalf("url= kept the base URL: %+v", as[2])
+		t.Fatalf("the vendor's own address took the key: %+v", as[2])
 	}
 	for _, bad := range []string{"url=ftp://x.example.com", "url=https://x.example.com/?k=1", "url=https://x.example.com/#a", "url=x.example.com"} {
 		if err := searchCmd([]string{"add", "tavily", "tvly-2", bad}); err == nil {

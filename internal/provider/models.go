@@ -280,7 +280,7 @@ func (p Provider) RefetchTaking(ctx context.Context) (ms []catalog.Model, droppe
 	}
 	taken, terr := takeMatching(p.ID, func(id string) bool { return !before[id] })
 	if terr != nil {
-		log.Println(p.ID + ": " + terr.Error())
+		log.Println(p.ID + ": " + safeText(p, terr.Error()))
 	}
 	return ms, dropped, taken, nil
 }
@@ -309,7 +309,7 @@ func (p Provider) refetch(ctx context.Context) ([]catalog.Model, []string, map[s
 	if err == nil && p.listsDecisions() {
 		// OpenRouter's decision models, listed apart from its chat ones
 		if _, derr := p.fetchDecide(p.Via(ctx)); derr != nil {
-			log.Println(p.ID + ": " + derr.Error())
+			log.Println(p.ID + ": " + safeText(p, derr.Error()))
 		}
 	}
 	if err != nil {
@@ -319,7 +319,7 @@ func (p Provider) refetch(ctx context.Context) ([]catalog.Model, []string, map[s
 		// nothing to drop against, but a pick set aside comes back
 		if now := liveIDs(p.ID); len(now) > 0 && len(p.Delisted) > 0 {
 			if _, derr := dropGonePicks(p.ID, nil, now); derr != nil {
-				log.Println(p.ID + ": " + derr.Error())
+				log.Println(p.ID + ": " + safeText(p, derr.Error()))
 			}
 		}
 		return ms, nil, before, nil
@@ -330,7 +330,7 @@ func (p Provider) refetch(ctx context.Context) ([]catalog.Model, []string, map[s
 	}
 	dropped, derr := dropGonePicks(p.ID, before, now)
 	if derr != nil {
-		log.Println(p.ID + ": " + derr.Error())
+		log.Println(p.ID + ": " + safeText(p, derr.Error()))
 	}
 	// the list it gained and lost, kept with the provider: the row and the
 	// editor say a model gone from the vendor's list, not only the log
@@ -767,7 +767,10 @@ func fetchDue(due []newFetch, timeout time.Duration) (failed bool) {
 			_, err = p.Fetch(ctx)
 		}
 		if err != nil {
-			log.Println(p.ID + ": " + err.Error())
+			// a vendor may echo the key it was asked with in its refusal:
+			// the background run's log line is scrubbed as the page's text,
+			// this provider's own keys made known first
+			log.Println(p.ID + ": " + safeText(p, err.Error()))
 			failed = true
 		}
 		cancel()

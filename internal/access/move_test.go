@@ -2,7 +2,6 @@ package access
 
 import (
 	"encoding/json"
-	"os"
 	"slices"
 	"testing"
 
@@ -52,7 +51,7 @@ func TestMoveKeyKeepsOrder(t *testing.T) {
 	order := func() []string {
 		t.Helper()
 		// read from the file itself, as a magpie started again would
-		b, err := os.ReadFile(Path())
+		b, err := readPlain(Path())
 		if err != nil {
 			t.Fatal(err)
 		}

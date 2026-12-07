@@ -167,7 +167,10 @@ func TestNoKeys(t *testing.T) {
 	}
 
 	home(t)
-	if err := provider.Save(provider.Provider{ID: "acme", Name: "Acme old", Chat: "https://old.example.com/v1", Key: "sk-here", BalanceToken: "balance-here",
+	// a path on the backup's host: the same account, so its keys stay
+	// here (another host's do not: provider's
+	// TestRestoreAndMirrorKeepSecretsOnlyAtTheSameHost)
+	if err := provider.Save(provider.Provider{ID: "acme", Name: "Acme old", Chat: "https://acme.example.com/v2", Key: "sk-here", BalanceToken: "balance-here",
 		AccessKeyID: "AK-here", SecretAccessKey: "SK-here"}); err != nil {
 		t.Fatal(err)
 	}

@@ -110,7 +110,7 @@ func IngestReported(recs []Record) ([]bool, error) {
 		}
 		r.Source = SourceReported
 		r.CallerKeyID, r.CallerKeyName, r.CallerIssuerID = "", "", ""
-		b, err := json.Marshal(r)
+		b, err := json.Marshal(scrubRecord(r))
 		if err != nil {
 			return nil, err
 		}

@@ -34,10 +34,7 @@ func TestPluginSameNameOtherUID(t *testing.T) {
 	}
 	saved := func() map[string]map[string]any {
 		t.Helper()
-		var m map[string]map[string]any
-		b, _ := os.ReadFile(AuthPath())
-		json.Unmarshal(b, &m)
-		return m
+		return authFile(t)
 	}
 	first, second := signIn("pat/u1"), signIn("pat/u2")
 	if first.Account == second.Account {
@@ -103,10 +100,7 @@ func TestPluginReSignInJoinsAnOldIDShape(t *testing.T) {
 	}
 	saved := func() map[string]map[string]any {
 		t.Helper()
-		var m map[string]map[string]any
-		b, _ := os.ReadFile(AuthPath())
-		json.Unmarshal(b, &m)
-		return m
+		return authFile(t)
 	}
 	if s := signIn("=" + domain); s.Account != "fakeco" {
 		t.Fatalf("the sign-in again went to %q, beside the old record: %v", s.Account, saved())

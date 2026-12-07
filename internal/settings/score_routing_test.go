@@ -43,7 +43,7 @@ func TestScoreRoutingOnByDefault(t *testing.T) {
 	if err := Save(s); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(Path())
+	b, err := readPlain(Path())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -318,7 +318,7 @@ func refreshDueLists(ctx context.Context, now time.Time) []string {
 		cancel()
 		switch {
 		case err != nil && !errors.Is(err, context.Canceled):
-			log.Printf("%s: its scheduled list fetch failed: %s (tried again in %s)", p.ID, err, retry)
+			log.Printf("%s: its scheduled list fetch failed: %s (tried again in %s)", p.ID, safeText(p, err.Error()), retry)
 		case err == nil:
 			log.Printf("%s: fetched its list on schedule, %d models%s%s", p.ID, len(ms), listNote(" taken by rule: ", taken), listNote(" no longer listed: ", dropped))
 		}

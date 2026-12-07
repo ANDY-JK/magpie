@@ -32,11 +32,11 @@ func TestSkillNoteSavedBesideTheLibrary(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h, ".config", "magpie", "skill-notes.json")); err != nil {
 		t.Fatalf("the note is not in skill-notes.json: %v", err)
 	}
-	raw, err := os.ReadFile(path())
-	if err != nil {
-		t.Fatal(err)
+	raw := read(t, path())
+	if !strings.Contains(raw, `"pdf"`) {
+		t.Fatalf("the library didn't read back (a sealed file read as ciphertext?): %q", raw)
 	}
-	if strings.Contains(string(raw), "把 PDF") {
+	if strings.Contains(raw, "把 PDF") {
 		t.Fatal("the note went into library.json")
 	}
 	// read again from the file, as another window or after a restart does

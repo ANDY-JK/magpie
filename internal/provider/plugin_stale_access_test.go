@@ -2,7 +2,6 @@ package provider
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -88,15 +87,7 @@ func TestPluginStaleAccessRenewsNotLapses(t *testing.T) {
 	}
 	stored := func(user string) map[string]any {
 		t.Helper()
-		b, err := os.ReadFile(authPath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var all map[string]map[string]any
-		if err := json.Unmarshal(b, &all); err != nil {
-			t.Fatal(err)
-		}
-		return all[keys[user]]
+		return plugin.Auths("fakeco")[keys[user]]
 	}
 	lapsed := func(user string) bool {
 		for _, l := range pluginLogins(mustPlugin(t)) {

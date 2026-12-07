@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/yetone/magpie/internal/gateway"
+	"github.com/yetone/magpie/internal/seal"
 )
 
 // appPageTest is a fresh home and a fresh appPage in appPageServer's place,
@@ -110,8 +111,8 @@ func TestAppPageServesOnlyWithItsKey(t *testing.T) {
 			t.Errorf("web-page.json: %v %v, want 0600", fi.Mode(), err)
 		}
 	}
-	if b, _ := os.ReadFile(appPageFile()); !strings.Contains(string(b), key) {
-		t.Errorf("the key is not in web-page.json: %s", b)
+	if b, _ := os.ReadFile(appPageFile()); !strings.Contains(string(seal.Plain(b)), key) {
+		t.Errorf("the key is not in web-page.json: %s", seal.Plain(b))
 	}
 	// only on this computer
 	if _, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(port), time.Second); err != nil {

@@ -69,6 +69,9 @@ func ImportFiles(apply bool) (ImportReport, error) {
 			return err
 		}
 		old := findIn(l.MCP, s.Name, func(x *Server) string { return x.Name })
+		if old >= 0 {
+			keepExportedSecrets(&s, l.MCP[old])
+		}
 		if old < 0 {
 			rep.Adds++
 			servers = append(servers, &s)
@@ -176,4 +179,30 @@ func sameJSON(a, b any) bool {
 	}
 	y, err := json.Marshal(b)
 	return err == nil && bytes.Equal(x, y)
+}
+
+// keepExportedSecrets puts back what the export mirror left out: a literal
+// secret there is exportRedacted (nameAndJSON, forExport), and the
+// library's own value for it stays, so reading a mirror back doesn't wipe
+// the token or key it never wrote.
+func keepExportedSecrets(s, old *Server) {
+	for k, v := range s.Env {
+		if v != exportRedacted {
+			continue
+		}
+		if ov, ok := old.Env[k]; ok {
+			s.Env[k] = ov
+		}
+	}
+	for k, v := range s.Headers {
+		if v != exportRedacted {
+			continue
+		}
+		if ov, ok := old.Headers[k]; ok {
+			s.Headers[k] = ov
+		}
+	}
+	if s.OAuth != nil && s.OAuth.ClientSecret == exportRedacted && old.OAuth != nil {
+		s.OAuth.ClientSecret = old.OAuth.ClientSecret
+	}
 }

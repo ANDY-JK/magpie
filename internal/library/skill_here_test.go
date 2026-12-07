@@ -123,10 +123,7 @@ func TestSkillOffHereStaysHere(t *testing.T) {
 func TestSkillOffHereOldLibraryIsOn(t *testing.T) {
 	h := sandbox(t)
 	setUpLibrary(t, h)
-	raw, err := os.ReadFile(path())
-	if err != nil {
-		t.Fatal(err)
-	}
+	raw := []byte(read(t, path()))
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)

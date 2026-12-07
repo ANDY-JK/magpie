@@ -32,6 +32,7 @@ import (
 	"github.com/yetone/magpie/internal/fonts"
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/redact"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/steady"
 )
 
@@ -1657,6 +1658,38 @@ func renameInMap(m reflect.Value, from, to string) bool {
 // Path is the settings file.
 func Path() string { return appdir.Join(Dir(), "settings.json") }
 
+// unsealed is settings.json's contents b as the settings are read from
+// them: the seal read off (internal/seal, Windows), and a byte-order mark
+// an editor left before the JSON trimmed. Off Windows the seal is the
+// identity, so the bytes are the JSON they always were.
+func unsealed(b []byte) []byte {
+	return seal.Plain(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")))
+}
+
+// writeOver replaces the file at target with b in place: over the bytes
+// there, cut to b's length, and flushed before it returns. A rename would
+// split a hard link, whose other name would keep the generation before
+// (the plaintext settings it held), where this keeps every name on the
+// new generation, as edit.WriteAtomic does for a hard link. The last good
+// generation kept before a write is what a crash mid-write is read from.
+func writeOver(target string, b []byte) error {
+	f, err := os.OpenFile(target, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(b)
+	if werr == nil {
+		werr = f.Truncate(int64(len(b)))
+	}
+	if werr == nil {
+		werr = steady.Sync(f)
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	return werr
+}
+
 // Dir is the folder every magpie file lives in: the data folder beside a
 // portable magpie (appdir.Portable), else ~/.config/magpie.
 func Dir() string { return appdir.Config() }
@@ -1713,7 +1746,7 @@ func LoadChecked() (Settings, error) {
 func Shared() Settings {
 	fileMu.RLock()
 	defer fileMu.RUnlock()
-	b, err := filememo.Read("settings", Path(), func(b []byte) ([]byte, error) { return b, nil })
+	b, err := filememo.Read("settings", Path(), func(b []byte) ([]byte, error) { return unsealed(b), nil })
 	if err != nil {
 		return load()
 	}
@@ -1741,7 +1774,7 @@ func SharedModelIDs() map[string]string {
 		var s struct {
 			ModelIDs map[string]string `json:"modelIDs"`
 		}
-		err := json.Unmarshal(b, &s)
+		err := json.Unmarshal(unsealed(b), &s)
 		return s.ModelIDs, err
 	})
 	fileMu.RUnlock()
@@ -1806,7 +1839,7 @@ func loadChecked() (Settings, error) {
 	if writing {
 		through = filememo.ReadNow[[]byte]
 	}
-	b, err := through("settings", Path(), func(b []byte) ([]byte, error) { return b, nil })
+	b, err := through("settings", Path(), func(b []byte) ([]byte, error) { return unsealed(b), nil })
 	if err != nil {
 		if os.IsNotExist(err) {
 			// a new install: its defaults, the Dock's With window and the
@@ -1875,6 +1908,7 @@ var parsed struct {
 // generation when b doesn't parse. Each call has a Settings of its own to
 // change: the one kept for the same bytes is cloned, never handed out.
 func parse(b []byte) (Settings, error) {
+	b = unsealed(b)
 	parsed.Lock()
 	if parsed.raw != nil && bytes.Equal(parsed.raw, b) {
 		s := parsed.s
@@ -1916,10 +1950,11 @@ var parses atomic.Int64
 // each thing it looks at.
 func Parses() int64 { return parses.Load() }
 
-// validSettings is settings.json's contents read as Settings.
+// validSettings is settings.json's contents read as Settings, whichever
+// generation they are on the disk in (sealed for the user, or plain).
 func validSettings(b []byte) bool {
 	var s Settings
-	return json.Unmarshal(bytes.TrimPrefix(b, []byte("\xef\xbb\xbf")), &s) == nil
+	return json.Unmarshal(unsealed(b), &s) == nil
 }
 
 // CheckProxy says whether p is a proxy setting magpie takes: "" (follow),
@@ -2424,8 +2459,12 @@ func saveOwn(s Settings, recording, reads bool) error {
 	// Do not replace it, including its permissions, with those values.
 	consent := false
 	var storedReads *SessionReads
-	if b, err := steady.ReadFile(Path()); err == nil {
-		b = bytes.TrimPrefix(b, []byte("\xef\xbb\xbf"))
+	// an editor's byte-order mark before the seal would make the sealed
+	// generation unreadable, as edit.WriteAtomic keeps the mark it finds
+	hadBOM := false
+	if raw, err := steady.ReadFile(Path()); err == nil {
+		hadBOM = bytes.HasPrefix(raw, []byte("\xef\xbb\xbf"))
+		b := unsealed(raw)
 		if len(bytes.TrimSpace(b)) != 0 {
 			var stored Settings
 			if err := json.Unmarshal(b, &stored); err != nil {
@@ -2477,7 +2516,36 @@ func saveOwn(s Settings, recording, reads bool) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := edit.WriteAtomic(Path(), append(b, '\n')); err != nil {
+	body := append(b, '\n')
+	// the generation is sealed for the current user (Windows): settings
+	// hold the GitHub token and the LAN key, and a copy of the file read
+	// by another account of the machine is unknown, never those
+	sealed, err := seal.Seal(body)
+	if err != nil {
+		return err
+	}
+	// the last good generation kept first, and any bad generation kept
+	// beside it, are sealed too when the seal works: the first write over
+	// an older magpie's plaintext settings leaves no plaintext copy of the
+	// token and key beside them
+	if err := lastgood.SealBackups(Path(), 0o600); err != nil {
+		return err
+	}
+	if hadBOM && !seal.NotWindows {
+		// WriteAtomic keeps a byte-order mark the file had, which before
+		// the seal's marker would leave the generation unreadable. The
+		// file is written over in place instead, without the mark, so
+		// every other name of it (a hard link, a link's target) is the
+		// sealed generation too; the last good generation kept first is
+		// what a crash mid-write is read from.
+		target, err := edit.Target(Path())
+		if err != nil {
+			return err
+		}
+		if err := writeOver(target, sealed); err != nil {
+			return err
+		}
+	} else if err := edit.WriteAtomic(Path(), sealed); err != nil {
 		return err
 	}
 	// a request holding the catalog holds the settings too: it sees these
@@ -2721,6 +2789,7 @@ func UsageClearedNow() []UsageClear {
 	fileMu.RLock()
 	defer fileMu.RUnlock()
 	m, err := filememo.Read("settings.usageCleared", Path(), func(b []byte) ([]UsageClear, error) {
+		b = unsealed(b)
 		if len(bytes.TrimSpace(b)) == 0 {
 			return nil, nil
 		}
@@ -2750,6 +2819,7 @@ func ClientAgentsNow() map[string]string {
 	fileMu.RLock()
 	defer fileMu.RUnlock()
 	m, err := filememo.Read("settings.clientAgents", Path(), func(b []byte) (map[string]string, error) {
+		b = unsealed(b)
 		if len(bytes.TrimSpace(b)) == 0 {
 			return nil, nil
 		}

@@ -57,7 +57,7 @@ func TestNamedKeys(t *testing.T) {
 		t.Fatal("permissions", err)
 	}
 	var persisted []Key
-	b, _ := os.ReadFile(Path())
+	b, _ := readPlain(Path())
 	if err := json.Unmarshal(b, &persisted); err != nil || len(persisted) != 1 || persisted[0].ID != id || persisted[0].Secret != secret {
 		t.Fatal("key was not persisted", err)
 	}

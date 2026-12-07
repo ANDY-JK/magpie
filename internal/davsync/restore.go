@@ -2,7 +2,6 @@ package davsync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -32,14 +31,7 @@ func SetAuto(minutes int) error {
 		if minutes == int(Every/time.Minute) {
 			c.AutoEvery = 0
 		}
-		b, err := json.MarshalIndent(c, "", "  ")
-		if err != nil {
-			return err
-		}
-		if err := edit.WriteAtomic(path("sync.json"), b); err != nil {
-			return err
-		}
-		return os.Chmod(path("sync.json"), 0o600)
+		return writeConfig(c)
 	})
 }
 

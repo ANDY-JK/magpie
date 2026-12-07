@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -14,6 +15,8 @@ import (
 	"github.com/yetone/magpie/internal/filememo"
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/seal"
+	"github.com/yetone/magpie/internal/steady"
 )
 
 // The stash remembers what an agent's config said before magpie pointed it
@@ -51,7 +54,9 @@ func stashShared() map[string]string {
 func stashRead(read func(kind, path string, parse func([]byte) (map[string]string, error)) (map[string]string, error)) map[string]string {
 	m, _ := read("stash", stashPath(), func(b []byte) (map[string]string, error) {
 		out := map[string]string{}
-		json.Unmarshal(b, &out)
+		// the stash holds keys: its writer seals each generation (seal.Seal),
+		// and a plain one an older magpie left is read as it is
+		json.Unmarshal(seal.Plain(b), &out)
 		return out, nil
 	})
 	return m
@@ -82,7 +87,22 @@ func stashWrite(m map[string]string) error {
 	} else if !errors.Is(err, fs.ErrExist) {
 		return err
 	}
-	return edit.WriteAtomic(p, b)
+	// A sealed generation is not the bytes of the one before it (DPAPI's
+	// salt, a fresh IV elsewhere): sealing the same map again writes
+	// different bytes, which wakes every watcher of the file and swaps it
+	// under an agent reading it (#3870), and a sync that changes nothing
+	// writes nothing. A plain generation an older magpie left is sealed
+	// even when it says the same.
+	if cur, err := steady.ReadFile(p); err == nil && seal.Sealed(cur) && bytes.Equal(seal.Plain(cur), b) {
+		return nil
+	}
+	// the stash holds keys: seal the generation for the user (internal/seal,
+	// Windows) so a copy or a backup of it carries no token in the clear
+	body, err := seal.Seal(b)
+	if err != nil {
+		return err
+	}
+	return edit.WriteAtomic(p, body)
 }
 
 func stash(kv map[string]string) {

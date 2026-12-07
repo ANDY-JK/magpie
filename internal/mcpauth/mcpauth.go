@@ -40,6 +40,7 @@ import (
 	"github.com/yetone/magpie/internal/filelock"
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/netproxy"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/steady"
 )
@@ -161,7 +162,22 @@ func save(m map[string]*Record) error {
 	if err := lastgood.Keep(path(), validRecords, 0o600); err != nil {
 		return err
 	}
-	return writePrivate(path(), append(b, '\n'))
+	// the sign-ins' tokens are the user's: the generation is sealed for
+	// the account magpie runs as (internal/seal, Windows), so a copy of
+	// the file on another machine or read by another account is unknown,
+	// never the tokens
+	sealed, err := seal.Seal(append(b, '\n'))
+	if err != nil {
+		return err
+	}
+	// the last good generation kept first, and any bad copy beside it, are
+	// sealed too when the seal works: the first write over an older
+	// magpie's plaintext file leaves no plaintext copy of the tokens beside
+	// it
+	if err := lastgood.SealBackups(path(), 0o600); err != nil {
+		return err
+	}
+	return writePrivate(path(), sealed)
 }
 
 // writePrivate replaces a file only the user can read, atomically.

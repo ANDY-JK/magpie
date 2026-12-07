@@ -10,6 +10,12 @@
 // copied aside as <file>.bad-<time> when it isn't, and a read of a file
 // that isn't valid gives the .bak's contents instead, noted for the GUI and
 // the log.
+//
+// A generation sealed for the user (internal/seal, Windows) reads back as
+// the bytes it holds. A writer that seals its file calls SealBackups, so the
+// .bak and the bad copies kept from plaintext generations are sealed too; a
+// file another program reads in the clear (the plugin host's
+// plugin-auth.json) keeps its .bak in the generation it was on the disk in.
 package lastgood
 
 import (
@@ -28,6 +34,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/steady"
 )
 
@@ -60,17 +67,21 @@ func (e *UnreadableError) Error() string {
 
 func (e *UnreadableError) Unwrap() []error { return []error{ErrUnreadable, e.Err} }
 
-// Read gives path's contents when they are valid. A file there that isn't
-// gives its .bak's contents, when that is valid, and the recovery is noted
-// (Recovered). A file not there is fs.ErrNotExist, its .bak not looked at:
-// a crash leaves a file renamed over as it was or as it became, never
-// gone, so one gone was removed on purpose. Anything else is an
-// *UnreadableError, or the error that stopped the read.
+// Read gives path's contents when they are valid, with the seal read off
+// (seal.Plain): a generation sealed for the user (Windows) and a plain one
+// an older magpie or another machine left are both read as the bytes they
+// hold. A file there that isn't gives its .bak's contents, when that is
+// valid, and the recovery is noted (Recovered). A file not there is
+// fs.ErrNotExist, its .bak not looked at: a crash leaves a file renamed
+// over as it was or as it became, never gone, so one gone was removed on
+// purpose. Anything else is an *UnreadableError, or the error that stopped
+// the read.
 func Read(path string, valid Valid) ([]byte, error) {
 	b, err := steady.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
+	b = seal.Plain(b)
 	if valid(b) {
 		return b, nil
 	}
@@ -79,12 +90,22 @@ func Read(path string, valid Valid) ([]byte, error) {
 
 // Fallback is Read for a caller that read path itself and found bad (its
 // contents, or nil when only its parse said so): the .bak's contents when
-// they are valid, noted, else an *UnreadableError.
+// they are valid, noted, else an *UnreadableError. Both are read through
+// the seal, as Read's are. A file sealed for another account or computer
+// can't be opened here, and says so: it is not a file that doesn't parse,
+// and moving it aside (the bytes kept for its owner, elsewhere) is what a
+// write over it would need.
 func Fallback(path string, bad []byte, valid Valid) ([]byte, error) {
-	why := describe(bad)
-	if b, err := steady.ReadFile(Bak(path)); err == nil && valid(b) {
-		note(path, why)
-		return b, nil
+	plain := seal.Plain(bad)
+	why := describe(plain)
+	if seal.Sealed(bad) && seal.Sealed(plain) {
+		why = "it is sealed and this account can't open it (another account's or computer's, or a damaged copy); move it aside to start over"
+	}
+	if raw, err := steady.ReadFile(Bak(path)); err == nil {
+		if b := seal.Plain(raw); valid(b) {
+			note(path, why)
+			return b, nil
+		}
 	}
 	return nil, &UnreadableError{Path: path, Err: errors.New(why)}
 }
@@ -109,6 +130,12 @@ func describe(b []byte) string {
 // that can't be read is never written over before a copy of it is kept.
 // A file not there needs neither. An error stops the write: the file there
 // couldn't be read, or a bad one couldn't be kept.
+//
+// The .bak keeps the generation it was on the disk in: a sealed file's
+// backup is sealed, a plaintext file's stays plaintext, as a file another
+// program reads in the clear (the plugin host's plugin-auth.json) needs.
+// A writer that seals its file calls SealBackups, so the backup and the bad
+// copies kept from plaintext generations are sealed too.
 func Keep(path string, valid Valid, perm fs.FileMode) error {
 	b, err := steady.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -117,7 +144,7 @@ func Keep(path string, valid Valid, perm fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if valid(b) {
+	if valid(seal.Plain(b)) {
 		if old, err := os.ReadFile(Bak(path)); err == nil && bytes.Equal(old, b) {
 			return nil
 		}
@@ -125,6 +152,63 @@ func Keep(path string, valid Valid, perm fs.FileMode) error {
 	}
 	_, err = KeepBad(path, b)
 	return err
+}
+
+// SealBackups seals path's last good generation, Bak(path), and the bad
+// generations kept beside it (path.bad-*), each in place when it is
+// plaintext, its bytes kept for this user alone as the file's are: for a
+// writer that has sealed path itself (internal/seal, Windows), neither the
+// backup nor a copy of a generation that didn't read is plainer than the
+// file, so a crash or a run of an older magpie leaves no credentials
+// readable beside it. What is sealed already, or not there, is left alone;
+// off Windows the seal is the identity and nothing is written. An error
+// stops the write: a backup that can't be sealed would leave credentials
+// in plain bytes.
+func SealBackups(path string, perm fs.FileMode) error {
+	if seal.NotWindows {
+		return nil
+	}
+	if err := sealOne(Bak(path), perm); err != nil {
+		return err
+	}
+	names, err := filepath.Glob(globEscape(path) + ".bad-*")
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := sealOne(name, perm); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sealOne seals the file at name in place when it is plaintext: a
+// generation sealed already, an empty one, or one that isn't a regular
+// file is left as it is.
+func sealOne(name string, perm fs.FileMode) error {
+	fi, err := os.Stat(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil
+	}
+	b, err := steady.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	if seal.Sealed(b) || len(b) == 0 {
+		return nil
+	}
+	sealed, err := seal.Seal(b)
+	if err != nil {
+		return err
+	}
+	return steady.WriteFile(name, sealed, perm)
 }
 
 // Into is a file that unmarshals into a T: what a reader that takes any
@@ -149,7 +233,10 @@ func KeepUnparsed(path string, parses Valid) error {
 	if err != nil {
 		return err
 	}
-	if len(bytes.TrimSpace(b)) == 0 || parses(b) {
+	// A generation sealed for the user is unsealed first: its own reader
+	// reads through seal.Plain, so a sealed file that holds what the
+	// reader takes is not "bad" and mustn't be copied aside on every write
+	if len(bytes.TrimSpace(b)) == 0 || parses(seal.Plain(b)) {
 		return nil
 	}
 	_, err = KeepBad(path, b)
@@ -207,10 +294,13 @@ func KeepBad(path string, b []byte) (string, error) {
 func keptAlready(path string, b []byte) string {
 	names, _ := filepath.Glob(globEscape(path) + ".bad-*")
 	for _, name := range names {
-		if fi, err := os.Stat(name); err != nil || fi.Size() != int64(len(b)) {
+		old, err := os.ReadFile(name)
+		if err != nil {
 			continue
 		}
-		if old, err := os.ReadFile(name); err == nil && bytes.Equal(old, b) {
+		// the copy may have been sealed since (SealBackups): the bytes it
+		// keeps are compared through the seal
+		if bytes.Equal(seal.Plain(old), b) {
 			return name
 		}
 	}

@@ -38,7 +38,7 @@ func TestWarmAtsMigrate(t *testing.T) {
 		t.Fatalf("several: %q %q", s.CodexWarmAts, s.CodexWarmAt)
 	}
 	// what an older magpie reads of the file: the day's first
-	b, _ := os.ReadFile(Path())
+	b, _ := readPlain(Path())
 	var old struct {
 		CodexWarmAt string `json:"codexWarmAt"`
 	}

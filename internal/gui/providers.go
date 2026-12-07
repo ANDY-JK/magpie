@@ -21,6 +21,7 @@ import (
 	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/redact"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/update"
 	"github.com/yetone/magpie/internal/upstream"
@@ -648,6 +649,12 @@ type providersJSON struct {
 	Had   int `json:"had,omitempty"`
 	// Removed: of the keys removed at once (keys/remove-many), how many.
 	Removed int `json:"removed,omitempty"`
+	// KeyCleared: this save moved the provider to another scheme or host,
+	// so the key saved for the one it was on was cleared; the editor's
+	// key field shows empty, and a new key is for the new host. A path or
+	// query change alone keeps it, and a new key given in the same save
+	// replaces it (this is false then).
+	KeyCleared bool `json:"keyCleared,omitempty"`
 	// FileError is why providers.json can't be read (provider.FileError):
 	// the page says so over what is listed, which is then the signed-in
 	// accounts alone, never "add your first provider".
@@ -1318,6 +1325,176 @@ var appLink = agent.OpenAppLink
 // exceeded").
 var testOneMost = 3 * time.Minute
 
+// safeProviderText is text a vendor said about p, as the page may show it:
+// p's own keys masked (RedactError), and every secret Scrub finds gone.
+// The routes that ask without a Save (detect, list, models, balance) use
+// it, so the key typed in the form is masked even though it was never
+// saved, and a key none of the rules knows is known through RememberKeys.
+func safeProviderText(p provider.Provider, s string) string {
+	if s == "" {
+		return s
+	}
+	provider.RememberKeys(p)
+	return redact.Scrub(p.RedactError(s))
+}
+
+// safeTestResults is results as the page may show them: a vendor's text in
+// them scrubbed again, so a key a probe didn't know goes before it reaches
+// the page.
+func safeTestResults(p provider.Provider, rs []provider.Result) []provider.Result {
+	for i := range rs {
+		rs[i].Error = safeProviderText(p, rs[i].Error)
+		rs[i].Identity = safeProviderText(p, rs[i].Identity)
+	}
+	return rs
+}
+
+// safeDetections is detections as the page may show them, each one's
+// error scrubbed as a test's is.
+func safeDetections(p provider.Provider, ds []provider.Detection) []provider.Detection {
+	for i := range ds {
+		ds[i].Error = safeProviderText(p, ds[i].Error)
+	}
+	return ds
+}
+
+// safeModelDetections is each model's detections scrubbed as safeDetections
+// scrubs one API's.
+func safeModelDetections(p provider.Provider, ms []provider.ModelDetection) []provider.ModelDetection {
+	for i := range ms {
+		ms[i].Results = safeDetections(p, ms[i].Results)
+	}
+	return ms
+}
+
+// savedHost is raw as a save stores it: a URL typed without a scheme is
+// https (provider.Save's normalize), so comparing the form's "relay.example"
+// with a saved "https://relay.example" sees the same host, not none.
+func savedHost(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw != "" && !strings.Contains(raw, "://") {
+		raw = "https://" + raw
+	}
+	return provider.SchemeHost(raw)
+}
+
+// keyHosts are the places saving p sends its key: each protocol's base (a
+// preset's own where the form leaves it out), its decision API, its model
+// list and its balance URL.
+func keyHosts(p provider.Provider) map[string]bool {
+	out := map[string]bool{}
+	for _, raw := range []string{p.Base(provider.Chat), p.Base(provider.Responses), p.Base(provider.Anthropic),
+		p.Base(provider.Gemini), p.Decide, p.ModelsURL, p.BalanceURL} {
+		if h := savedHost(raw); h != "" {
+			out[h] = true
+		}
+	}
+	return out
+}
+
+// withoutSavedSecrets is headers less the secret-looking ones that carry
+// saved's values: a form that sends a saved provider's headers back must
+// not take them to an address they were not saved for. A new value, or a
+// header saved didn't have, stays.
+func withoutSavedSecrets(headers, saved map[string]string) map[string]string {
+	if len(headers) == 0 || len(saved) == 0 {
+		return headers
+	}
+	out, cloned := headers, false
+	for k, v := range headers {
+		if !provider.SecretHeader(k) || v == "" || saved[k] != v {
+			continue
+		}
+		if !cloned {
+			c := make(map[string]string, len(headers))
+			for k, v := range headers {
+				c[k] = v
+			}
+			out, cloned = c, true
+		}
+		delete(out, k)
+	}
+	return out
+}
+
+// presetOwnsHost says host is one of the preset's own addresses: its
+// endpoints or one of its region/plan choices, which the editor swaps
+// without the user typing another host (a region moved, not the key sent
+// somewhere new). A workspace placeholder in a Bailian address matches the
+// host the editor fills in under the same scheme and suffix.
+func presetOwnsHost(preset, host string) bool {
+	pr := provider.Preset(preset)
+	if pr == nil {
+		return false
+	}
+	urls := []string{pr.Chat, pr.Responses, pr.Anthropic, pr.Decide}
+	for _, r := range pr.Regions {
+		urls = append(urls, r.Chat, r.Responses, r.Anthropic, r.Decide)
+	}
+	for _, raw := range urls {
+		if presetOwnsAddress(raw, host) {
+			return true
+		}
+	}
+	return false
+}
+
+// presetOwnsAddress says raw is host, or names it with a workspace
+// placeholder: {WorkspaceId}.cn-beijing.maas.aliyuncs.com owns
+// ws-1.cn-beijing.maas.aliyuncs.com. A URL with braces in its host parses
+// as none, so the placeholder is stood in for a plain label first.
+func presetOwnsAddress(raw, host string) bool {
+	if !strings.Contains(raw, provider.WorkspaceID) {
+		return savedHost(raw) == host
+	}
+	t := savedHost(strings.ReplaceAll(raw, provider.WorkspaceID, "workspaceid"))
+	i := strings.Index(t, "workspaceid")
+	if i < 0 {
+		return false
+	}
+	prefix, suffix := t[:i], t[i+len("workspaceid"):]
+	if !strings.HasPrefix(suffix, ".") || strings.Contains(suffix, "/") {
+		return false
+	}
+	return len(host) > len(prefix)+len(suffix) && strings.HasPrefix(host, prefix) && strings.HasSuffix(host, suffix)
+}
+
+// presetEndpointsOwned says p is on its preset's own protocol endpoints, not
+// one the user put another host at: only then is a region/plan move the
+// preset's own, and not a key sent somewhere new.
+func presetEndpointsOwned(p provider.Provider) bool {
+	if provider.Preset(p.Preset) == nil {
+		return false
+	}
+	for _, raw := range []string{p.Base(provider.Chat), p.Base(provider.Responses), p.Base(provider.Anthropic), p.Base(provider.Gemini), p.Decide} {
+		if h := savedHost(raw); h != "" && !presetOwnsHost(p.Preset, h) {
+			return false
+		}
+	}
+	return true
+}
+
+// keyHostMoved says saving next sends the key somewhere old's key was not
+// sent: another scheme or host, or one more of them. A path or query
+// changed alone is the same host, and the key stays; so does it when the
+// editor moved the provider among its own preset's region/plan addresses
+// from the preset's own endpoints.
+func keyHostMoved(old, next provider.Provider) bool {
+	was := keyHosts(old)
+	samePreset := old.Preset != "" && old.Preset == next.Preset
+	presetMove := samePreset && presetEndpointsOwned(old)
+	for h := range keyHosts(next) {
+		if was[h] {
+			continue
+		}
+		if presetMove && presetOwnsHost(next.Preset, h) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
 func providerRoutes(mux *http.ServeMux, w Windows) {
 	importAppsRoutes(mux)
 	pluginRoutes(mux, w)
@@ -1738,6 +1915,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			in.AuthHeader = *req.AuthHeader
 		}
 		var moved []agent.Move
+		keyCleared := false
 		switch r.PathValue("action") {
 		case "show":
 			// a signed-in account the user removed, back with its picks
@@ -1807,6 +1985,10 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				return
 			}
 		case "save":
+			// the addresses the form carries, before a preset fills in the
+			// ones it doesn't show: only a form that names another host
+			// moves the key, never an omitted field a save would restore
+			form := in
 			// a preset needs nothing but the key; a saved provider keeps
 			// its key when the form left it blank
 			if pr, err := provider.FromPreset(in.Preset); err == nil && in.Chat == "" && in.Responses == "" && in.Anthropic == "" && in.Gemini == "" {
@@ -1982,6 +2164,31 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 					in.ID = req.From
 				}
 				old, _ = provider.Find(in.ID)
+				// a key made for the old address is not sent to a new one:
+				// the save clears it, unless the form gives one for the new
+				// address. A path or query change alone is the same host.
+				movedHost := old != nil && keyHostMoved(*old, form)
+				// Save trims a key before it keeps it: compare the trimmed
+				// form of it, or a pasted key with spaces around it (the
+				// editor sends the field as typed) goes through
+				typedKey := strings.TrimSpace(in.Key)
+				if movedHost && typedKey != "" && old.HasKey(typedKey) {
+					in.Key = "" // the saved key sent back; it is not this host's
+				}
+				if movedHost {
+					// nor are the saved keys pasted again with a new one,
+					// nor sent in the body as the provider's other keys
+					moreKeys = slices.DeleteFunc(moreKeys, func(k string) bool { return old.HasKey(strings.TrimSpace(k)) })
+					if len(in.Keys) > 0 {
+						in.Keys = slices.DeleteFunc(in.Keys, func(k provider.KeyAccount) bool { return old.HasKey(strings.TrimSpace(k.Key)) })
+					}
+				}
+				if movedHost && in.Key == "" {
+					in.KeyName, in.KeyProtocol, in.KeyWeight, in.KeyPlan = "", "", 0, ""
+				}
+				if movedHost && in.Key == "" && (old.Key != "" || len(old.Keys) > 0) {
+					keyCleared = true
+				}
 				if req.Proxy != nil {
 					in.Proxy = *req.Proxy
 				} else if old != nil {
@@ -2125,15 +2332,20 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				if in.Vertex == nil && old != nil {
 					in.Vertex = old.Vertex
 				}
-				if in.Key == "" && old != nil {
+				if in.Key == "" && old != nil && !movedHost {
 					in.Key = old.Key
 				}
-				if in.BalanceToken == "" && old != nil && !req.ClearBalanceToken {
+				if in.BalanceToken == "" && old != nil && !req.ClearBalanceToken && !movedHost {
+					// a balance token is a credential for the address it was
+					// saved with: a moved address keeps none of it
 					in.BalanceToken = old.BalanceToken
 				}
 				if old != nil {
-					// the other keys are kept apart, in the Accounts list
-					in.Keys = old.Keys
+					// the other keys are kept apart, in the Accounts list;
+					// a moved address keeps none of them either
+					if !movedHost {
+						in.Keys = old.Keys
+					}
 					// the editor's picks, or as they were
 					if req.Routing == nil {
 						in.Routing = old.Routing
@@ -2161,7 +2373,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 					if in.Contexts == nil {
 						in.Contexts = old.Contexts // a save that doesn't say
 					}
-					if in.Key == old.Key {
+					if !movedHost && in.Key == old.Key {
 						in.KeyName, in.KeyProtocol, in.KeyWeight, in.KeyPlan = old.KeyName, old.KeyProtocol, old.KeyWeight, old.KeyPlan
 					}
 					// what the editor doesn't show, set from the CLI or the
@@ -2460,11 +2672,11 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				switch {
 				case req.Identity && req.Caps:
 					// the one button: answers, capabilities and identity together
-					writeJSON(rw, map[string]any{"results": p.TestModelsAll(ctx, req.Test)})
+					writeJSON(rw, map[string]any{"results": safeTestResults(*p, p.TestModelsAll(ctx, req.Test))})
 				case req.Identity:
-					writeJSON(rw, map[string]any{"results": p.TestIdentity(ctx, req.Test)})
+					writeJSON(rw, map[string]any{"results": safeTestResults(*p, p.TestIdentity(ctx, req.Test))})
 				default:
-					writeJSON(rw, map[string]any{"results": p.TestModelsWith(ctx, req.Test, req.Caps)})
+					writeJSON(rw, map[string]any{"results": safeTestResults(*p, p.TestModelsWith(ctx, req.Test, req.Caps))})
 				}
 				return
 			}
@@ -2473,7 +2685,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			writeJSON(rw, struct {
 				Results  []provider.Result `json:"results"`
 				Provider providerJSON      `json:"provider"`
-			}{p.Test(ctx), providerInfo(saved, agentUses(agent.Detected(), provider.GroupFinder()))})
+			}{safeTestResults(*p, p.Test(ctx)), providerInfo(saved, agentUses(agent.Detected(), provider.GroupFinder()))})
 			return
 		case "detect":
 			// which APIs answer at the URL typed (Model, or one from the
@@ -2501,7 +2713,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				// POST …/systemone (#647)
 				ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 				defer cancel()
-				writeJSON(rw, map[string]any{"results": []provider.Detection{p.DetectDecide(ctx, req.Model)}})
+				writeJSON(rw, map[string]any{"results": safeDetections(p, []provider.Detection{p.DetectDecide(ctx, req.Model)})})
 				return
 			}
 			if len(req.DetectModels) > 0 {
@@ -2514,7 +2726,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 					fail(rw, err)
 					return
 				}
-				writeJSON(rw, map[string]any{"results": sum, "models": each})
+				writeJSON(rw, map[string]any{"results": safeDetections(p, sum), "models": safeModelDetections(p, each)})
 				return
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
@@ -2524,7 +2736,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 				fail(rw, err)
 				return
 			}
-			writeJSON(rw, map[string]any{"results": got})
+			writeJSON(rw, map[string]any{"results": safeDetections(p, got)})
 			return
 		case "balance":
 			// the editor's check of a balance as it stands in the form,
@@ -2541,17 +2753,26 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			if in.Headers != nil {
 				q.Headers = in.Headers
 			}
+			moved := keyHostMoved(*p, q)
 			if in.BalanceToken != "" {
 				q.BalanceToken = in.BalanceToken
-			} else if req.ClearBalanceToken {
+			} else if req.ClearBalanceToken || moved {
+				// a blank token with the address typed elsewhere is not the
+				// saved one sent to a host it was not saved for
 				q.BalanceToken = ""
+			}
+			if moved {
+				// nor is the key, which Balance sends where it has no
+				// token, nor the saved headers that carry it
+				q.Key, q.Keys = "", nil
+				q.Headers = withoutSavedSecrets(q.Headers, p.Headers)
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 			defer cancel()
 			amount, ok, err := provider.Balance(ctx, q)
 			out := map[string]any{"ok": ok, "amount": amount}
 			if err != nil {
-				out["error"] = err.Error()
+				out["error"] = safeProviderText(q, err.Error())
 			}
 			writeJSON(rw, out)
 			return
@@ -2577,7 +2798,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			defer cancel()
 			ms, err := p.List(ctx)
 			if err != nil {
-				fail(rw, err)
+				fail(rw, errors.New(safeProviderText(p, err.Error())))
 				return
 			}
 			type listed struct {
@@ -2611,7 +2832,7 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			}
 			ms, dropped, err := ask.Refetch(ctx)
 			if err != nil {
-				fail(rw, err)
+				fail(rw, errors.New(safeProviderText(ask, err.Error())))
 				return
 			}
 			// the picks the vendor's list no longer has are gone from
@@ -2631,8 +2852,10 @@ func providerRoutes(mux *http.ServeMux, w Windows) {
 			return
 		}
 		st := providersState()
-		st.Moved = moved
+		st.Moved, st.KeyCleared = moved, keyCleared
 		writeJSON(rw, st)
+		// the kept list is no save's answer: it carries no keyCleared
+		st.KeyCleared = false
 		// the tray panel's account switch draws the kept list: a change
 		// made here is in it at once
 		keepProviders(st)
@@ -3036,8 +3259,10 @@ var testRuns sync.Map
 // account are the ones typed, spelled as a Save keeps them, unless no
 // project is.
 func typed(p, in provider.Provider, proxy *string, insecureTLS *bool) provider.Provider {
-	if k := strings.TrimSpace(in.Key); k != "" && k != p.Key {
-		p.Key, p.KeyName, p.KeyProtocol, p.KeyWeight, p.KeyPlan = k, "", "", 0, ""
+	saved := p
+	typedKey := strings.TrimSpace(in.Key)
+	if typedKey != "" && typedKey != p.Key {
+		p.Key, p.KeyName, p.KeyProtocol, p.KeyWeight, p.KeyPlan = typedKey, "", "", 0, ""
 	}
 	if v := in.Vertex.Normal(); v != nil && p.IsVertex() && v.Project != "" {
 		p.Vertex = v
@@ -3052,6 +3277,19 @@ func typed(p, in provider.Provider, proxy *string, insecureTLS *bool) provider.P
 	}
 	if in.Headers != nil {
 		p.Headers = in.Headers
+	}
+	// an address typed another host doesn't take the saved key or its
+	// secret headers with it, even before a Save: the probe would send
+	// them there (a key typed now for the new host is its own and stays).
+	// The other saved keys and the balance token go too — they were made
+	// for the saved address.
+	if keyHostMoved(saved, p) {
+		p.Keys = nil
+		p.BalanceToken = ""
+		if typedKey == "" || typedKey == saved.Key {
+			p.Key, p.KeyName, p.KeyProtocol, p.KeyWeight, p.KeyPlan = "", "", "", 0, ""
+		}
+		p.Headers = withoutSavedSecrets(p.Headers, saved.Headers)
 	}
 	if in.ExtraBody != nil {
 		p.ExtraBody = in.ExtraBody

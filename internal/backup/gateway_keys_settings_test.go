@@ -88,7 +88,13 @@ func TestRestoreSettingsKeysScope(t *testing.T) {
 				version = BundleVersion // a sync bundle from a keyed uploader carries the markers
 			}
 			b := Bundle{Version: version, SettingsKeys: Flag(tc.keys), Settings: &incoming, GatewayKeys: &keys,
-				Providers: []provider.Provider{{ID: "acme", Name: "Remote", Chat: "https://remote.example.com/v1"}},
+				// the same host as this computer's, a path changed: a
+				// keyless entry keeps the local key here (another host's
+				// does not, and that is
+				// TestRestoreAndMirrorKeepSecretsOnlyAtTheSameHost in
+				// internal/provider), so this test stays about the settings
+				// credential marker's scope
+				Providers: []provider.Provider{{ID: "acme", Name: "Remote", Chat: "https://local.example.com/v2"}},
 				Library: &library.Bundle{MCP: []*library.Server{{Name: "github", Transport: "stdio", Command: "remote-mcp",
 					Env: map[string]string{"GITHUB_TOKEN": "", "MODE": "remote"}, Agents: []string{}}}}}
 			r, err := Restore(b, tc.parts)

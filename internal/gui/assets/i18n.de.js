@@ -4218,7 +4218,7 @@ I18N.de = Object.assign(I18N.de || {}, {
     "npm answered with an error: {error}": "npm meldet einen Fehler: {error}",
     "v{have} installed, v{v} on npm": "v{have} installiert, v{v} auf npm",
     "v{v} is the newest on npm": "v{v} ist die neueste auf npm",
-    "magpie updates it by itself within the hour; Update does it now": "magpie aktualisiert es innerhalb einer Stunde selbst; „Aktualisieren“ tut es sofort",
+    "A newer version is ready; click Update to install it": "Eine neuere Version ist bereit; klicken Sie zum Installieren auf „Aktualisieren“",
     "Auto-updated": "Automatisch aktualisiert",
     "Middleware": "Middleware",
     "Gateway middleware": "Gateway-Middleware",

@@ -45,6 +45,7 @@ import (
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/profile"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/usage"
 )
@@ -260,7 +261,10 @@ func Load() (Config, bool) {
 	var c Config
 	b, err := filememo.Read("davsync-setup", path("sync.json"), func(b []byte) ([]byte, error) {
 		loadReads.Add(1)
-		return bytes.Clone(b), nil // its own, not a buffer filememo reads into again
+		// its own, not a buffer filememo reads into again; the seal is
+		// read off here, once per generation (internal/seal, Windows), as
+		// sync.json holds the server's password and the passphrase
+		return seal.Plain(bytes.Clone(b)), nil
 	})
 	if err != nil || json.Unmarshal(b, &c) != nil || c.URL == "" {
 		return Config{}, false
@@ -354,16 +358,30 @@ func Configure(c Config) error {
 			}
 			return errors.New("the passphrase is the server's password: the server is sent the password, and could open the file with it. Pick a passphrase of its own")
 		}
-		b, err := json.MarshalIndent(c, "", "  ")
-		if err != nil {
-			return err
-		}
 		os.MkdirAll(settings.Dir(), 0o755)
-		if err := edit.WriteAtomic(path("sync.json"), b); err != nil {
-			return err
-		}
-		return os.Chmod(path("sync.json"), 0o600)
+		return writeConfig(c)
 	})
+}
+
+// writeConfig replaces sync.json with c: the setup holds the server's
+// password or S3 secret and the passphrase, so the generation is sealed
+// for the user (internal/seal, Windows), and a copy of it read on another
+// machine or by another account is unknown. The file is written through
+// the package's atomic write, readable by its owner alone.
+func writeConfig(c Config) error {
+	b, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	sealed, err := seal.Seal(b)
+	if err != nil {
+		return err
+	}
+	p := path("sync.json")
+	if err := edit.WriteAtomic(p, sealed); err != nil {
+		return err
+	}
+	return os.Chmod(p, 0o600)
 }
 
 // Check is Configure's look at the address (and an S3 endpoint), for a

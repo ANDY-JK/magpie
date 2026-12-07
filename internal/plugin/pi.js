@@ -522,32 +522,77 @@ export async function load(h, list) {
   // specOf is the pi package that registered each provider id: what a
   // credential may change is checked as host.js checks client.auth, with the
   // spec serving the id, so an extension naming another subscription's
-  // provider cannot overwrite or delete its sign-in (the report's plugin-3)
+  // provider cannot overwrite or delete its sign-in (the report's plugin-3).
   const specOf = new Map()
+  // served is the provider ids each package registered: a package's runtime
+  // reads only its own (see credentials.read), never a sibling package's
+  // providers in the same host, nor another subscription's.
+  const served = new Map()
+  function serve(spec, id) {
+    if (!served.has(spec)) served.set(spec, new Set())
+    served.get(spec).add(id)
+  }
+  // piCaller is the pi package whose hook is running: every runtime call it
+  // makes runs inside it (packageRuntime), so the credential store knows
+  // whose providers are being read. Outside a package's hook (pi's own
+  // runtime at create) there is no caller and the store reads what it knows,
+  // as pi's availability refresh does.
+  const piCaller = new AsyncLocalStorage()
+  // packageRuntime is pi's runtime as one package's hooks call it: each call
+  // runs with that package as the caller (across its awaits and timers), so
+  // the credential store reads only the providers that package registered.
+  function packageRuntime(runtime, spec) {
+    return new Proxy(runtime, {
+      get(target, key) {
+        const v = target[key]
+        if (typeof v !== "function") return v
+        return (...args) => piCaller.run(spec, () => v.apply(target, args))
+      },
+    })
+  }
   function credentialKey(id, what) {
     const spec = specOf.get(id)
     if (!spec) throw new Error(`${what}: ${id} is not a provider a pi plugin serves`)
+    // the caller, when a package's hook or session event is running, may
+    // change only the providers it registered: the target id's own spec
+    // alone let one package write a registered sibling's account
+    const caller = piCaller.getStore()
+    if (caller !== undefined && caller !== spec) throw new Error(`${what}: ${id} is not a provider ${caller} serves`)
     return h.authKeyFor(id, spec, what)
   }
   const credentials = {
-    // a read is pi's runtime asking for a sign-in, not a plugin's write: its
-    // availability refresh reads every provider it knows — pi's built-in
-    // ones, and the other providers of the package the refresh runs for —
-    // so only the request's account is picked (keyFor), not checked.
+    // a read is pi's runtime asking for a sign-in, not a plugin's write: a
+    // provider no pi package registered answers as unknown, and a package's
+    // hook reads only the providers that package registered — not a sibling
+    // package's account, nor another subscription's.
     async read(id) {
-      return toPi(h.readAuth()[h.keyFor(id)])
+      const caller = piCaller.getStore()
+      if (caller !== undefined) {
+        if (!served.get(caller)?.has(id)) return undefined
+      } else if (!specOf.has(id)) {
+        return undefined
+      }
+      return toPi(h.readAuth(h.keyFor(id)))
     },
+    // pi's list is the providers the caller registered (all of them outside
+    // a package's hook), each its own account's type: what other pi packages
+    // or other subscriptions have is not this one's to see.
     async list() {
-      return Object.entries(h.readAuth())
-        .filter(([k, a]) => !k.includes("#") && toPi(a))
-        .map(([k, a]) => ({ providerId: k, type: toPi(a).type }))
+      const caller = piCaller.getStore()
+      const ids = caller === undefined ? specOf.keys() : served.get(caller) ?? []
+      const out = []
+      for (const id of ids) {
+        const a = toPi(h.readAuth(id))
+        if (a) out.push({ providerId: id, type: a.type })
+      }
+      return out
     },
     // one change at a time to an account, read afresh
     modify(id, fn) {
       const key = credentialKey(id, "credentials.modify")
       const prev = chains.get(key) ?? Promise.resolve()
       const run = prev.catch(() => {}).then(async () => {
-        const was = h.readAuth()[key]
+        const was = h.readAuth(key)
         const next = await fn(toPi(was))
         if (next === undefined) return toPi(was)
         h.changeAuth((all) => {
@@ -578,15 +623,15 @@ export async function load(h, list) {
   // starts, and a provider again once newly signed in (pi-zcode registers
   // its plans' models then).
   const runners = new Map() // provider id → its package's runner
+  const packageSpec = new Map() // runner → the package whose extensions it runs
   const mirrored = new Map()
   const authFile = path.join(process.env.PI_CODING_AGENT_DIR, "auth.json")
   let started = false
   function mirror() {
-    const all = h.readAuth()
     const fresh = new Set()
     let file
     for (const [id, runner] of runners) {
-      const c = toPi(all[id])
+      const c = toPi(h.readAuth(id))
       const now = c ? JSON.stringify(c) : ""
       // a session starts for each package as pi starts, signed in or not
       // (pi-provider-kiro keeps the UI its sign-in asks on from it)
@@ -610,8 +655,13 @@ export async function load(h, list) {
     const reason = started ? "new" : "startup"
     for (const runner of fresh) {
       const before = JSON.stringify([...runners.keys()].map((id) => (mr.getModels(id) ?? []).map((m) => m.id)))
-      runner
-        .emit({ type: "session_start", reason })
+      // the event runs as its package's, so a session_start handler reading
+      // or writing credentials is held to the providers that package
+      // registered, as its hooks are
+      const emit = () => runner.emit({ type: "session_start", reason })
+      const spec = packageSpec.get(runner)
+      const run = spec === undefined ? emit() : piCaller.run(spec, emit)
+      run
         .catch(() => {})
         .then(() => {
           // magpie asks the models again when they changed
@@ -632,12 +682,14 @@ export async function load(h, list) {
       if (r.errors?.length && !r.extensions?.length) throw new Error(r.errors.map((e) => e.error).join("; "))
       for (const e of r.errors ?? []) h.send({ event: "log", level: "error", message: `${p.spec}: ${e.error}` })
       if (!ids.length && !r.extensions?.length) throw new Error("has no pi extension")
+      // the providers are pi's before their registration is run: a read
+      // while the runtime registers them is this package's, not unknown
+      for (const id of ids) specOf.set(id, p.spec)
+      for (const id of ids) serve(p.spec, id)
       const runner = bind(pi, r, mr, none, h, p.spec)
-      for (const id of ids) {
-        runners.set(id, runner)
-        specOf.set(id, p.spec)
-      }
-      const hooks = [...new Set(ids)].map((id) => ({ spec: p.spec, target: p.target, hooks: hooksOf(hp, mr, ai, id) }))
+      for (const id of ids) runners.set(id, runner)
+      if (runner) packageSpec.set(runner, p.spec)
+      const hooks = [...new Set(ids)].map((id) => ({ spec: p.spec, target: p.target, hooks: hooksOf(hp, packageRuntime(mr, p.spec), ai, id) }))
       out.push({ spec: p.spec, hooks })
     } catch (e) {
       out.push({ spec: p.spec, error: String(e?.stack ?? e) })

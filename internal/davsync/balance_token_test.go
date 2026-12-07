@@ -32,7 +32,10 @@ func TestTakeBalanceToken(t *testing.T) {
 				server.Key, server.BalanceToken = "sk-server", "balance-server"
 				server.AccessKeyID, server.SecretAccessKey = "AK-server", "SK-server"
 			}
-			incoming := provider.Provider{ID: "relay", Name: "New", Chat: "https://new.example.com/v1", BalanceToken: c.token}
+			// a path on the server's host: these cases are about what a
+			// keyless upload keeps of the same account (a new host keeps
+			// none of it: TestTakeDoesNotCarrySecretsToANewHost)
+			incoming := provider.Provider{ID: "relay", Name: "New", Chat: "https://old.example.com/v2", BalanceToken: c.token}
 			if c.incomingKeys {
 				incoming.Key = "sk-new"
 				incoming.AccessKeyID, incoming.SecretAccessKey = "AK-new", "SK-new"

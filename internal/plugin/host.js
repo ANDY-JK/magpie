@@ -33,7 +33,7 @@
 // used to overwrite another subscription's sign-in.
 
 import { AsyncLocalStorage } from "node:async_hooks"
-import { createHash, randomUUID } from "node:crypto"
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto"
 import dns from "node:dns"
 import fs from "node:fs"
 import http2 from "node:http2"
@@ -328,6 +328,9 @@ for (const name of ["spawn", "spawnSync"]) {
 }
 
 let authPath = ""
+// authKey is plugin-auth.json's 32-byte key, from magpie's init config (a
+// program a plugin starts reads the environment, so it never goes there)
+let authKey = null
 let modelsDevPath = ""
 let piPath = "" // pi.js, which loads pi's extensions
 let directory = process.cwd()
@@ -822,6 +825,10 @@ function tunnel(which, host, port) {
 // keeps first; a write over one that doesn't read copies it aside
 // (plugin-auth.json.bad-<time>) first, and never writes none over it. As
 // internal/lastgood does for magpie's own files.
+//
+// The file, its .bak and the bad generations are sealed with AES-256-GCM
+// under plugin-auth.key, which magpie gives this host at init; a plaintext
+// one from before the seal is read as it is and sealed by the next write.
 
 // parseAuth is the sign-ins in text, null when it isn't one JSON object.
 function parseAuth(text) {
@@ -831,6 +838,40 @@ function parseAuth(text) {
   } catch {
     return null
   }
+}
+
+// plugin-auth.json is sealed with AES-256-GCM under plugin-auth.key, which
+// magpie gives the host at init: the marker, a 12-byte IV, the 16-byte tag,
+// then the ciphertext. A generation from before the seal is plain JSON and
+// is read as it is; the next write seals it. internal/plugin reads and
+// writes the same bytes under the same key.
+const AUTH_MAGIC = Buffer.from("MGA\x01", "latin1")
+const AUTH_IV = 12
+const AUTH_TAG = 16
+
+// authEncrypted is whether buf is a sealed plugin-auth.json.
+function authEncrypted(buf) {
+  return buf.length >= AUTH_MAGIC.length + AUTH_IV + AUTH_TAG && buf.subarray(0, AUTH_MAGIC.length).equals(AUTH_MAGIC)
+}
+
+// authOpen is buf's text: a plain generation as it is, a sealed one opened
+// with the key. A sealed one this key doesn't open throws: its sign-ins are
+// unknown, never none, and are not written over.
+function authOpen(buf) {
+  if (!authEncrypted(buf)) return buf.toString("utf8")
+  if (!authKey) throw new Error("plugin-auth.json is sealed and this host has no key")
+  const d = createDecipheriv("aes-256-gcm", authKey, buf.subarray(AUTH_MAGIC.length, AUTH_MAGIC.length + AUTH_IV))
+  d.setAuthTag(buf.subarray(AUTH_MAGIC.length + AUTH_IV, AUTH_MAGIC.length + AUTH_IV + AUTH_TAG))
+  return Buffer.concat([d.update(buf.subarray(AUTH_MAGIC.length + AUTH_IV + AUTH_TAG)), d.final()]).toString("utf8")
+}
+
+// authSealed is text as plugin-auth.json is written.
+function authSealed(text) {
+  if (!authKey) throw new Error("plugin-auth.json can't be written without its key")
+  const iv = randomBytes(AUTH_IV)
+  const c = createCipheriv("aes-256-gcm", authKey, iv)
+  const body = Buffer.concat([c.update(Buffer.from(text, "utf8")), c.final()])
+  return Buffer.concat([AUTH_MAGIC, iv, c.getAuthTag(), body])
 }
 
 function readFileSteady(p) {
@@ -849,6 +890,7 @@ function readFileSteady(p) {
 
 // describeBad says what is wrong with a file that doesn't read.
 function describeBad(buf) {
+  if (authEncrypted(buf)) return "it is sealed and doesn't open as sign-ins"
   if (buf.length > 0 && buf.every((b) => b === 0)) return `${buf.length} bytes, every one zero`
   if (buf.toString("utf8").trim() === "") return "it is empty"
   return "it doesn't parse"
@@ -858,16 +900,20 @@ let authRecovered = false
 let authUnread = false
 
 // readAuthState is the sign-ins and whether they are known: a file not
-// there is none, known; one that doesn't read is its .bak's, known, or
-// none, unknown.
+// there is none, known; one that doesn't read (or a sealed one this key
+// doesn't open) is its .bak's, known, or none, unknown.
 function readAuthState(buf = readFileSteady(authPath)) {
   if (buf === null) return { all: {}, known: true }
-  const v = parseAuth(buf.toString("utf8"))
+  let text = null
+  try {
+    text = authOpen(buf)
+  } catch {}
+  const v = text === null ? null : parseAuth(text)
   if (v) return { all: v, known: true, own: true }
   const why = describeBad(buf)
   let bak = null
   try {
-    bak = parseAuth(fs.readFileSync(authPath + ".bak", "utf8"))
+    bak = parseAuth(authOpen(fs.readFileSync(authPath + ".bak")))
   } catch {}
   if (bak) {
     if (!authRecovered) {
@@ -959,10 +1005,13 @@ function badStamp(d = new Date()) {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
 }
 
-// keepBad copies buf, a plugin-auth.json that doesn't read, aside: two
-// within one second are both kept (-2, …), the same bytes kept already
-// not again.
+// keepBad copies buf, a plugin-auth.json that doesn't read, aside sealed:
+// what it holds, a token cut short included, is not left readable beside
+// the sealed file. Two within one second are both kept (-2, …), the same
+// bytes kept already not again.
 function keepBad(buf) {
+  const why = describeBad(buf)
+  if (!authEncrypted(buf)) buf = authSealed(buf)
   const stamp = authPath + ".bad-" + badStamp()
   for (let i = 1; i < 1000; i++) {
     const name = i > 1 ? `${stamp}-${i}` : stamp
@@ -989,7 +1038,7 @@ function keepBad(buf) {
       throw e
     }
     fs.closeSync(f)
-    toErr(`plugin-auth.json can't be read (${describeBad(buf)}); it is kept as ${path.basename(name)}`)
+    toErr(`plugin-auth.json can't be read (${why}); it is kept as ${path.basename(name)}`)
     return name
   }
   throw new Error("plugin-auth.json can't be read and there is no free name to keep it under")
@@ -997,26 +1046,33 @@ function keepBad(buf) {
 
 // keepAuth is called before plugin-auth.json is replaced: the file there
 // now becomes plugin-auth.json.bak when it reads, or is copied aside when
-// it doesn't. A failure stops the write.
+// it doesn't. A plaintext generation from before the seal is sealed as it
+// goes into the .bak, so a backup is never plainer than the file. A failure
+// stops the write.
 function keepAuth() {
   const buf = readFileSteady(authPath)
   if (buf === null) return
-  if (!parseAuth(buf.toString("utf8"))) {
+  let text = null
+  try {
+    text = authOpen(buf)
+  } catch {}
+  if (text === null || !parseAuth(text)) {
     keepBad(buf)
     return
   }
+  const sealed = authEncrypted(buf) ? buf : authSealed(text)
   const bak = authPath + ".bak"
   let old = null
   try {
     old = fs.readFileSync(bak)
   } catch {}
-  if (!old || !old.equals(buf)) writeDurable(bak, buf)
+  if (!old || !old.equals(sealed)) writeDurable(bak, sealed)
 }
 
 function writeAuth(all) {
   fs.mkdirSync(path.dirname(authPath), { recursive: true })
   keepAuth()
-  writeDurable(authPath, Buffer.from(JSON.stringify(all, null, 2) + "\n"))
+  writeDurable(authPath, authSealed(JSON.stringify(all, null, 2) + "\n"))
 }
 
 function pause(ms) {
@@ -1059,15 +1115,31 @@ function lockAuth() {
 }
 
 // changeAuth runs change on the file as it is now, under the lock, and
-// writes it back when change says it changed it.
+// writes it back when change says it changed it. A sealed generation this
+// host's key doesn't open is unknown, never none: a change that would add
+// or remove a sign-in is refused rather than write a store only partly
+// read over accounts that may be real. A plaintext generation that
+// doesn't read (a crash's zeroed file, a cut-off write) is kept aside by
+// writeAuth (keepBad), so a sign-in added over it is saved, as before. A
+// change that changes nothing (a sign-out of an account already not
+// known) is a no-op.
 function changeAuth(change) {
   const unlock = lockAuth()
   try {
-    const { all, known } = readAuthState()
+    const buf = readFileSteady(authPath)
+    const { all, known } = readAuthState(buf)
+    const before = JSON.stringify(all)
     const out = change(all)
-    // sign-ins that don't read are never written over with none: a
-    // sign-out of one of them waits for the file to be put right
-    if (out !== false && (known || Object.keys(all).length > 0)) writeAuth(all)
+    const changed = JSON.stringify(all) !== before
+    if (!known && changed && buf !== null && authEncrypted(buf)) {
+      let opens = false
+      try {
+        authOpen(buf)
+        opens = true
+      } catch {}
+      if (!opens) throw new Error("plugin-auth.json can't be read; its sign-ins are unknown, so nothing is written over them")
+    }
+    if (out !== false && (known || changed)) writeAuth(all)
     return out
   } finally {
     unlock()
@@ -1114,17 +1186,27 @@ function keyFor(id) {
 
 // authKeyFor is where a plugin's client.auth.set/remove may write id, or an
 // error when it may not: a request may change only the account it runs in,
-// and outside a request a plugin only a provider it serves (signsIn). A
-// plugin that wrote another provider's id used to overwrite or delete that
-// subscription's first account. A plugin's own load function has returned
-// nothing yet, so it has declared no provider and a write there is refused;
-// the hooks it returns declare them.
+// and outside a request only the plugin that serves the provider (auths,
+// prefer applied) may write it. A plugin that signs in to the same id as
+// another does, but doesn't serve it, must not overwrite or delete the
+// serving plugin's sign-in; nor may one write a provider it doesn't serve
+// at all. A plugin that wrote an id it only declared used to take that
+// subscription's first account over. A plugin's own load function has
+// returned nothing yet, so it declares no provider and a write there is
+// refused; the hooks it returns declare them.
 function authKeyFor(id, spec, what) {
   const s = scope.getStore()
   if (s) {
     if (id !== s.provider) throw new Error(`${what}: ${id} is not the provider this request is for (${s.provider})`)
+    // the scope belongs to the provider id, not to whoever runs in it:
+    // only the plugin serving the provider may write its account from here
+    // (a provider.models hook of a plugin that doesn't serve it used to)
+    const server = auths().get(s.provider)?.spec
+    if (server !== spec) throw new Error(`${what}: ${s.provider} is served by ${server ?? "no plugin"}, not ${spec}`)
     return s.key
   }
+  const server = auths().get(id)
+  if (server && server.spec !== spec) throw new Error(`${what}: ${id} is served by ${server.spec}, not ${spec}`)
   const ids = signsIn(spec)
   if (!ids.includes(id)) throw new Error(`${what}: ${id} is not a provider ${spec} serves${ids.length ? ` (${ids.join(", ")})` : ""}`)
   return id
@@ -1932,9 +2014,11 @@ async function info(id, key, strict, limit, quiet) {
   for (const h of quiet ? [] : hooks) {
     const ph = h.hooks.provider
     if (ph?.id !== id || typeof ph.models !== "function") continue
-    // a plugin that signs in to id too but doesn't serve it: its list
-    // would be asked with the serving plugin's account
-    if (server && h.spec !== server && signsIn(h.spec).includes(id)) continue
+    // only the plugin serving id lists its models: another one's hook
+    // would run in this provider's account scope, be handed its account
+    // and could write it (a plugin that merely declares a provider hook
+    // for id, or signs in to another provider, used to be asked here)
+    if (server && h.spec !== server) continue
     const k = key ?? accountsOf(readAuth(), id)[0] ?? id
     // the wait for a due renewal spends the hook's own budget: one
     // provider then costs one listWait in a listing, not listWait plus
@@ -1946,7 +2030,9 @@ async function info(id, key, strict, limit, quiet) {
     try {
       const given = JSON.parse(JSON.stringify(out))
       const l = { tried: false, lastOk: false }
-      const ask = () => listing.run(l, () => inScope(id, k, () => ph.models(given, { auth: authCopy(k) })))
+      // a provider no auth hook serves has no sign-in to hand over: a
+      // stale account kept under its id is not another plugin's to give
+      const ask = () => listing.run(l, () => inScope(id, k, () => ph.models(given, { auth: server ? authCopy(k) : undefined })))
       const next = limit > 0 ? await inTime(ask, Math.max(limit - (Date.now() - began), 0), "the plugin's model list") : await ask()
       // a hook that asked its vendor, got no list and gave back the one it
       // was given fell back: magpie keeps the list it had, as a built-in
@@ -2871,11 +2957,15 @@ async function fetchAs(id, record, key, params) {
     for (const [k, v] of Object.entries(sdkHeaders(npm, o.apiKey))) h.set(k, v)
     for (const [k, v] of Object.entries(o.headers ?? {})) h.set(k, String(v))
     for (const [k, v] of Object.entries(headers ?? {})) h.set(k, v)
-    // chat.headers: what the plugins add to the request, theirs winning.
-    // They are told the provider as info builds it once for the account
-    // (infoOf), the one object every request is told, as OpenCode tells
-    // them the provider it keeps
-    const said = hooks.filter((x) => typeof x.hooks["chat.headers"] === "function")
+    // chat.headers: what the plugin that serves the provider adds to its
+    // request, theirs winning; no plugin's is called for a provider no
+    // plugin serves. Another plugin must not add headers to a request, nor
+    // be told its options (the account's key), for a provider it doesn't
+    // serve. They are told the provider as info builds it once for the
+    // account (infoOf), the one object every request is told, as OpenCode
+    // tells them the provider it keeps
+    const server = auths().get(provider)?.spec
+    const said = server ? hooks.filter((x) => x.spec === server && typeof x.hooks["chat.headers"] === "function") : []
     let p, m
     if (said.length) {
       p = await infoOf(provider, key)
@@ -2980,6 +3070,10 @@ const handlers = {
     // a listing blocks, and a stuck one is what magpie's watchdog reads
     tickAt(p.tickMillis > 0 ? p.tickMillis : tickEvery)
     authPath = p.authPath
+    // the key magpie made for plugin-auth.json: absent when it can't be
+    // read, when the sign-ins are unknown and none is written over them
+    authKey = typeof p.authKey === "string" && p.authKey.length ? Buffer.from(p.authKey, "base64") : null
+    if (authKey && authKey.length !== 32) authKey = null
     modelsDevPath = p.modelsDevPath ?? ""
     piPath = p.piPath ?? ""
     directory = p.directory ?? directory

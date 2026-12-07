@@ -110,8 +110,11 @@ func TestSkillRepoTraced(t *testing.T) {
 			t.Errorf("%s: repo %q, want %q", n, got[n], r)
 		}
 	}
-	b, _ := os.ReadFile(path())
-	if strings.Contains(string(b), "ghp_secret") {
+	b := read(t, path())
+	if !strings.Contains(b, `"grill-me"`) {
+		t.Fatalf("the library didn't read back (a sealed file read as ciphertext?): %q", b)
+	}
+	if strings.Contains(b, "ghp_secret") {
 		t.Error("the remote's token was written down")
 	}
 	// the clone moved in kept where it came from

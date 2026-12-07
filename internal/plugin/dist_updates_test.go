@@ -12,12 +12,13 @@ import (
 // A community plugin npm has never had (CodeArts and River were merged and
 // packed onto the dist branch, never published to npm) is offered the
 // branch's newer version with the 「国内镜像」 switch on, while jsDelivr's
-// copy of the branch is still the one from before it: the hourly update
-// installs it, Check for updates says "update", and Update installs it
-// (star21321321124 on Discord: CodeArts 0.2.3 "auto-updated", every plugin
-// "up to date", Update doing nothing, with 0.2.4 on the branch and a Gcore
-// edge of jsDelivr serving the index with 0.2.3 as its latest). A plugin
-// with no newer version anywhere stays current, not unknown.
+// copy of the branch is still the one from before it: the hourly look
+// reports it waiting (it installs nothing now), Check for updates says
+// "update", and the reader's Update / Update all installs it (star21321321124
+// on Discord: CodeArts 0.2.3 "auto-updated", every plugin "up to date",
+// Update doing nothing, with 0.2.4 on the branch and a Gcore edge of
+// jsDelivr serving the index with 0.2.3 as its latest). A plugin with no
+// newer version anywhere stays current, not unknown.
 func TestDistOnlyPluginUpdatesPastAStaleMirror(t *testing.T) {
 	for _, how := range []string{"hourly", "update"} {
 		t.Run(how, func(t *testing.T) {
@@ -57,12 +58,23 @@ func TestDistOnlyPluginUpdatesPastAStaleMirror(t *testing.T) {
 			}
 
 			if how == "hourly" {
+				// the look reports 0.2.4 and installs nothing; the reader's
+				// Update all is what installs it, from the merged dist index
 				u, err := CheckUpdates(ctx)
 				if err != nil {
 					t.Fatalf("CheckUpdates: %v", err)
 				}
-				if len(u.Updated) != 1 || u.Updated[0].Package != pkg || u.Updated[0].From != "0.2.3" || u.Updated[0].To != "0.2.4" {
-					t.Fatalf("the hourly look updated %+v, want CodeArts 0.2.3 to 0.2.4", u.Updated)
+				if len(u.Updated) != 0 {
+					t.Fatalf("the hourly look updated %+v", u.Updated)
+				}
+				if w := PendingUpdates().Waiting; len(w) != 1 || w[0].Package != pkg || w[0].Latest != "0.2.4" {
+					t.Fatalf("the hourly look left %+v waiting, want CodeArts 0.2.4", w)
+				}
+				if v := Installed(pkg); v != "0.2.3" {
+					t.Fatalf("the hourly look installed %s", v)
+				}
+				if err := Update(ctx); err != nil {
+					t.Fatalf("Update all: %v", err)
 				}
 			} else if err := Upgrade(ctx, pkg); err != nil {
 				t.Fatalf("Update: %v", err)

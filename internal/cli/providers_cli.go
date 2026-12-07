@@ -491,6 +491,17 @@ func providerCmd(args []string) error {
 			}
 		}
 		fmt.Println(green.Render("✓"), "saved", p.Name, muted.Render("("+p.ID+")"))
+		// a move to another address clears the secrets made for the old
+		// one (provider.Save): say so, or the next request's 401 is the
+		// first the user hears of it
+		savedID := cmp.Or(to, from)
+		if saved, err := provider.Find(savedID); err == nil {
+			cleared := before.Key != "" && saved.Key == "" || len(before.Keys) > 0 && len(saved.Keys) == 0 ||
+				before.BalanceToken != "" && saved.BalanceToken == ""
+			if cleared {
+				fmt.Println(amber.Render("!"), "the key saved for the old address was cleared", muted.Render("· magpie provider key "+p.ID+" <key> gives one for the new one"))
+			}
+		}
 		if !slices.Equal(before.Models, p.Models) {
 			// models= replaces the picks, as provider models does
 			printPicksChange(before, *p, nil)

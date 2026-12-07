@@ -93,6 +93,9 @@ const context = vm.createContext({
   sdkHeaders: () => ({}), bodyOf: () => undefined,
   accountKey: () => '',
   via: { run: (_, fn) => fn() }, inScope: (_, key, fn) => fn(),
+  // the plugins serving a provider, as init leaves them: a case that wants
+  // a chat.headers hook called says so in context.serving
+  auths: () => new Map(context.serving ?? []),
 })
 const run = code => vm.runInContext(code, context)
 run(section('const rpcWrite =', '// A plugin writing to stdout'))
@@ -263,8 +266,10 @@ async function main() {
         if (stage === 'info') { entered = true; await barrier }
         return { models: {} }
       }
-      // a request is told the provider only for a chat.headers hook
+      // a request is told the provider only for the chat.headers hook of the
+      // plugin serving it
       run('hooks.length = 0')
+      context.serving = stage === 'info' ? new Map([['test', { spec: 't' }]]) : new Map()
       if (stage === 'info') run('hooks.push({ spec: "t", hooks: { "chat.headers": async () => {} } })')
       fetchOne()
       await until(() => entered, 'plugin setup entered its deferred await')

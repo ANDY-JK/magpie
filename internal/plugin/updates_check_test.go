@@ -60,10 +60,6 @@ func TestCheckNow(t *testing.T) {
 		npmCached()[p] = npmEntry{NPM{Version: "0.1.2"}, time.Now().Add(-time.Minute)}
 	}
 	npmMu.Unlock()
-	was := installNewest
-	t.Cleanup(func() { installNewest = was })
-	installNewest = func(_ context.Context, pkg, _ string) error { t.Errorf("a check installed %s", pkg); return nil }
-
 	c := CheckNow(context.Background())
 	got := map[string]string{}
 	for _, p := range c.Plugins {
@@ -87,8 +83,9 @@ func TestCheckNow(t *testing.T) {
 	if c.At.IsZero() || len(c.Plugins) != len(want) {
 		t.Fatalf("checked %+v", c)
 	}
+	// no plugin is updated by itself any more: every newer version waits
 	for _, p := range c.Plugins {
-		if p.Auto != (p.Package == ours || p.Package == current) {
+		if p.Auto {
 			t.Errorf("%s: Auto %v", p.Package, p.Auto)
 		}
 	}
@@ -96,9 +93,8 @@ func TestCheckNow(t *testing.T) {
 	if v := InfoCached([]string{ours})[ours].Version; v != "0.1.4" {
 		t.Errorf("kept %s, want 0.1.4", v)
 	}
-	// someone else's update waits for the reader; the community's comes
-	// by itself
-	if p := PendingUpdates(); len(p.Waiting) != 1 || p.Waiting[0].Package != theirs || p.Waiting[0].Latest != "1.0.0" || p.Checked.IsZero() {
+	// every update found waits for the reader, the community's included
+	if p := PendingUpdates(); len(p.Waiting) != 2 || p.Waiting[0].Package != ours || p.Waiting[0].Latest != "0.1.4" || p.Waiting[1].Package != theirs || p.Waiting[1].Latest != "1.0.0" || p.Checked.IsZero() {
 		t.Fatalf("waiting %+v", p)
 	}
 }

@@ -23,6 +23,7 @@ import (
 
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/probelog"
+	"github.com/yetone/magpie/internal/redact"
 )
 
 // Result is what a probe of one endpoint came back with.
@@ -50,10 +51,55 @@ type Result struct {
 	otherAPI bool
 }
 
+// safeText is text a vendor said, as it may be kept and shown: this
+// provider's own keys masked (RedactError), and every secret Scrub finds
+// in it — another channel's key, a token, a password — gone. Every place
+// a probe's error, the request log's row and the page's answer are made
+// goes through it, rather than through RedactError alone.
+func safeText(p Provider, s string) string {
+	rememberKeys(p)
+	if s == "" {
+		return s
+	}
+	return redact.Scrub(p.RedactError(s))
+}
+
+// rememberKeys makes p's keys known to redact.Scrub, so one with no shape
+// a rule knows (a relay's own) is scrubbed from text a caller hands to
+// Scrub alone: the request log's row, the usage ledger, the page.
+func rememberKeys(p Provider) {
+	redact.Remember(p.Key)
+	redact.Remember(p.SecretAccessKey)
+	redact.Remember(p.BalanceToken)
+	for _, k := range p.Keys {
+		redact.Remember(k.Key)
+	}
+}
+
+// RememberKeys makes p's keys known to redact.Scrub, for a caller that
+// scrubs text about p outside a probe (the page's detect route, whose
+// errors don't pass through a test).
+func RememberKeys(p Provider) { rememberKeys(p) }
+
+// safeResults is results with what their tests said safe to show: a
+// vendor's refusal, a probe's answer, a network error, and what the model
+// said it is — a vendor may echo the key it was asked with in any of them.
+func safeResults(p Provider, rs []Result) []Result {
+	for i := range rs {
+		rs[i].Error = safeText(p, rs[i].Error)
+		rs[i].Identity = redact.Scrub(rs[i].Identity)
+	}
+	return rs
+}
+
 // Test sends the smallest possible request to each endpoint the vendor
 // serves, signed with a key made for it and asking for a model that key
 // sees, and reports what came back.
-func (p Provider) Test(ctx context.Context) []Result {
+func (p Provider) Test(ctx context.Context) (results []Result) {
+	defer func() { results = safeResults(p, results) }()
+	// the keys are known before any request goes out, so a row written for
+	// a request that failed before its result did loses them too
+	rememberKeys(p)
 	ctx = withUnreached(p.ownRequests(p.Via(ctx), probelog.KindTest))
 	if p.DecideOnly() {
 		return p.testDecide(ctx)
@@ -403,6 +449,9 @@ func testEachWithin(ctx context.Context) time.Duration {
 // testModelsWith runs each model's test, adding what caps settles and what
 // identity says of it.
 func (p Provider) testModelsWith(ctx context.Context, models []string, caps, identity bool) []Result {
+	// known before any request goes out: a row for a test that failed
+	// before its result was made loses them too
+	rememberKeys(p)
 	ctx = withUnreached(p.ownRequests(p.Via(ctx), probelog.KindTest))
 	out := make([]Result, len(models))
 	sem := make(chan struct{}, 4)
@@ -430,7 +479,7 @@ func (p Provider) testModelsWith(ctx context.Context, models []string, caps, ide
 		}()
 	}
 	wg.Wait()
-	return out
+	return safeResults(p, out)
 }
 
 func (p Provider) testOne(ctx context.Context, model string, caps, identity bool) Result {
@@ -447,7 +496,7 @@ func (p Provider) testOne(ctx context.Context, model string, caps, identity bool
 		err := p.AskSystemOne(ctx, model)
 		r.Millis = time.Since(t0).Milliseconds()
 		if err != nil {
-			r.Error = err.Error()
+			r.Error = safeText(p, err.Error())
 			return r
 		}
 		r.OK, r.Status = true, http.StatusOK
@@ -786,6 +835,7 @@ func probeHeaders(ctx context.Context, p Provider, proto Protocol, url string, r
 
 func probeOnce(ctx context.Context, p Provider, proto Protocol, url string, body []byte, model string, wait time.Duration) (r Result) {
 	r = Result{Protocol: proto, Model: model}
+	rememberKeys(p)
 	if model == "" {
 		r.Error = "no model to try: expose one, or refresh the model list"
 		return r
@@ -814,19 +864,19 @@ func probeOnce(ctx context.Context, p Provider, proto Protocol, url string, body
 	}
 	req, err := http.NewRequestWithContext(rctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		r.Error = err.Error()
+		r.Error = safeText(p, err.Error())
 		return r
 	}
 	host := hostPort(req.URL)
 	dead, _ := ctx.Value(unreachedKey{}).(*unreached)
 	if dead != nil {
 		if why, ok := dead.Load(host); ok {
-			r.Error = why.(string)
+			r.Error = safeText(p, why.(string))
 			return r
 		}
 	}
 	if err := probeHeaders(ctx, p, proto, url, req, body); err != nil {
-		r.Error = err.Error()
+		r.Error = safeText(p, err.Error())
 		return r
 	}
 	start := time.Now()
@@ -879,7 +929,7 @@ func probeOnce(ctx context.Context, p Provider, proto Protocol, url string, body
 	}
 	r.Millis = time.Since(start).Milliseconds()
 	if err != nil {
-		r.Error = strings.TrimPrefix(err.Error(), "Post \""+url+"\": ")
+		r.Error = safeText(p, strings.TrimPrefix(err.Error(), "Post \""+url+"\": "))
 		if context.Cause(rctx) == errNoConnect {
 			err, r.Error = errNoConnect, fmt.Sprintf("couldn't connect to %s in %s", req.URL.Host, connectWait)
 		} else if ctx.Err() == context.DeadlineExceeded {
@@ -897,7 +947,7 @@ func probeOnce(ctx context.Context, p Provider, proto Protocol, url string, body
 		// can still fail in it: read on to its first word or its error
 		if streams(body) {
 			if msg, failed := streamAnswer(res.Body); failed {
-				r.Error = msg
+				r.Error = safeText(p, msg)
 				if ctx.Err() == context.DeadlineExceeded {
 					r.Error = fmt.Sprintf("no answer in %s", time.Since(start).Round(time.Second))
 				}
@@ -911,14 +961,14 @@ func probeOnce(ctx context.Context, p Provider, proto Protocol, url string, body
 		// instead was a green check before (review relay-3)
 		said, _ := io.ReadAll(io.LimitReader(res.Body, probeRead))
 		if why := probeEvidence(proto, said); why != "" {
-			r.Error = why
+			r.Error = safeText(p, why)
 			return r
 		}
 		r.OK = true
 		return r
 	}
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-	r.Error = APIError(b, res.Status)
+	r.Error = safeText(p, APIError(b, res.Status))
 	r.otherAPI = catalog.WrongEndpoint(res.StatusCode, b)
 	return r
 }

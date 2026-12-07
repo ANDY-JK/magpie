@@ -212,9 +212,7 @@ func TestPiPackage(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(filepath.Dir(AuthPath()), "pi", "stolen")); err == nil {
 		t.Fatalf("a program the login started read magpie's messages: %s", b)
 	}
-	var saved map[string]map[string]any
-	b, _ := os.ReadFile(AuthPath())
-	json.Unmarshal(b, &saved)
+	saved := authFile(t)
 	if a := saved["fakepi"]; a["type"] != "oauth" || a["refresh"] != "r-blue" || a["access"] != "a-blue" || a["team"] != "blue" || a["region"] != "cn" || a["org"] != "https://acme.invalid/start" {
 		t.Fatalf("saved %v", saved)
 	}
@@ -231,7 +229,7 @@ func TestPiPackage(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	var piAuth map[string]map[string]any
-	b, _ = os.ReadFile(filepath.Join(filepath.Dir(AuthPath()), "pi", "auth.json"))
+	b, _ := os.ReadFile(filepath.Join(filepath.Dir(AuthPath()), "pi", "auth.json"))
 	json.Unmarshal(b, &piAuth)
 	if a := piAuth["fakepi"]; a["type"] != "oauth" || a["refresh"] != "r-blue" || !late {
 		t.Fatalf("pi's auth.json %v; the model added on session_start listed: %v", piAuth, late)
@@ -355,19 +353,20 @@ func TestPiPackage(t *testing.T) {
 
 	// a sign-in about to expire is renewed by magpie, with pi's refresh,
 	// and kept
-	b, _ = os.ReadFile(AuthPath())
-	var all map[string]map[string]any
-	json.Unmarshal(b, &all)
-	all["fakepi"]["expires"] = time.Now().Add(time.Minute).UnixMilli()
-	b, _ = json.Marshal(all)
-	if err := os.WriteFile(AuthPath(), b, 0o600); err != nil {
+	soon := authFile(t)
+	soon["fakepi"]["expires"] = time.Now().Add(time.Minute).UnixMilli()
+	raw, _ := json.Marshal(soon)
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeAuthFile(m); err != nil {
 		t.Fatal(err)
 	}
 	if s := piAsk(t, ctx, "fakepi", "fp-plain", map[string]any{"max_tokens": 100, "messages": []map[string]any{{"role": "user", "content": "hi"}}}).seen(t); s["apiKey"] != "renewed-r-blue" {
 		t.Fatalf("after the renewal pi was handed %v", s)
 	}
-	b, _ = os.ReadFile(AuthPath())
-	json.Unmarshal(b, &saved)
+	saved = authFile(t)
 	if a := saved["fakepi"]; a["access"] != "renewed-r-blue" || a["team"] != "blue" || a["type"] != "oauth" {
 		t.Fatalf("the renewal kept %v", a)
 	}

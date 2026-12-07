@@ -770,7 +770,10 @@ func Routings() ([]string, error) {
 // reads it as unknown, never as the keys. A seal that fails (a DPAPI that
 // is down) is not a save failure: the generation is written plain, at the
 // permissions it had before the seal (0600), and the fallback is said once
-// a minute (sealFellBack), not on every save.
+// a minute (sealFellBack), not on every save. The last good generation
+// kept first, and any bad generation kept beside it, are sealed too when
+// the seal works: the first write over an older magpie's plaintext file
+// leaves no plaintext copy of the keys beside it (lastgood.SealBackups).
 func store(f file) error {
 	p := Path()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -794,6 +797,8 @@ func store(f file) error {
 	if err != nil {
 		sealFellBack("providers.json", err)
 		sealed = plain
+	} else if err := lastgood.SealBackups(p, 0o600); err != nil {
+		return err
 	}
 	if err := writePrivate(p, sealed); err != nil {
 		return err
@@ -1178,6 +1183,14 @@ func Save(p Provider) error {
 	if p.Name == "" {
 		p.Name = p.ID
 	}
+	// a key made for one address is not sent to another: a save that moves
+	// the provider to another scheme or host clears the secrets the old
+	// address had, unless the save gives its own for the new one (the GUI
+	// clears and says so before its Save; this is the same guard for the
+	// CLI and every other caller). A path or query changed alone keeps them.
+	if old, ok := find(storedFile().Providers, p.ID); ok {
+		p = clearMovedSecrets(p, old)
+	}
 	if _, ok := find(Accounts(), p.ID); ok || p.ID == "kiro" && (p.Key != "" || stored(p.ID)) {
 		// an account keeps only the user's model picks; the rest is the
 		// agent's own sign-in. One the user removed stays removed: only
@@ -1451,17 +1464,29 @@ func AddCopy(p Provider, from string) (string, error) {
 	if src.Account != nil {
 		return "", fmt.Errorf("%s is a signed-in account, which can't be copied", src.Name)
 	}
+	// a copy the user put on another scheme or host is another address: the
+	// key, the other keys, the balance token and the access key are made
+	// for the source's, and are not copied there. A copy at the same host
+	// (another model list, another path) is the same account, and keeps them.
+	moved := keyHostMoved(*src, p)
+	if moved {
+		// the form may carry the source's saved headers (or key) into the
+		// copy; they were made for the source's host and don't go there
+		p = clearMovedSecrets(p, *src)
+	}
 	if p.Key == "" {
-		p.Key, p.KeyName, p.KeyProtocol, p.KeyWeight, p.KeyPlan = src.Key, src.KeyName, src.KeyProtocol, src.KeyWeight, src.KeyPlan
-		p.Keys = slices.Clone(src.Keys)
+		if !moved {
+			p.Key, p.KeyName, p.KeyProtocol, p.KeyWeight, p.KeyPlan = src.Key, src.KeyName, src.KeyProtocol, src.KeyWeight, src.KeyPlan
+			p.Keys = slices.Clone(src.Keys)
+		}
 		p.Routing, p.Sink, p.Affinity = src.Routing, src.Sink, src.Affinity
 	}
-	if p.BalanceToken == "" {
+	if p.BalanceToken == "" && !moved {
 		p.BalanceToken = src.BalanceToken
 	}
 	// the access key as the copy's editor showed it: the form sends its ID
 	// but never the saved Secret, which went missing from the copy (#1821)
-	if p.SecretAccessKey == "" && (p.AccessKeyID == "" || p.AccessKeyID == src.AccessKeyID) {
+	if !moved && p.SecretAccessKey == "" && (p.AccessKeyID == "" || p.AccessKeyID == src.AccessKeyID) {
 		p.AccessKeyID, p.SecretAccessKey = src.AccessKeyID, src.SecretAccessKey
 	}
 	if p.ZhipuTeam == nil {

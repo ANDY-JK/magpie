@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 	"maps"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -1391,7 +1393,7 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			fail(rw, err)
 			return
 		}
-		in, cur, err := settingsapi.Apply(body, isWeb(w))
+		in, cur, err := settingsapi.Apply(keepProxyLogin(body, settings.Load()), isWeb(w))
 		if err != nil {
 			fail(rw, err)
 			return
@@ -2422,18 +2424,24 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 		}
 		writeJSON(rw, settingsState())
 	})
-	// the proxy as saved, login and all: the settings state strips the
-	// login, and Custom again in Settings brings it back (Zane on Discord),
-	// so the page asks for it here when it draws the row
+	// the proxy as saved, with its login off, and whether one is saved: a
+	// page is never told the login (the settings state strips it too), and
+	// Custom again in Settings brings the address back (Zane on Discord).
+	// A save that leaves the login out keeps the one saved now
+	// (keepProxyLogin).
 	mux.HandleFunc("GET /api/settings/proxy", func(rw http.ResponseWriter, r *http.Request) {
 		s := settings.Load()
-		writeJSON(rw, map[string]string{"proxy": s.Proxy, "proxyCustom": s.ProxyCustom})
+		proxy, proxyLogin := proxyShown(s.Proxy)
+		custom, customLogin := proxyShown(s.ProxyCustom)
+		writeJSON(rw, proxyView{Proxy: proxy, ProxyCustom: custom, ProxyLogin: proxyLogin, ProxyCustomLogin: customLogin})
 	})
 	// the OTLP headers' values, set on their own: the settings state holds
 	// the names alone, and the settings' save never writes them, so the
-	// page reads them here when it draws the tab and saves them here
+	// page reads them here when it draws the tab and saves them here. A
+	// value the page is told is masked; the value it sends back masked, or
+	// empty, keeps the saved one
 	mux.HandleFunc("GET /api/settings/otel-headers", func(rw http.ResponseWriter, r *http.Request) {
-		writeJSON(rw, map[string]map[string]string{"headers": settings.Load().OTel.Headers})
+		writeJSON(rw, map[string]map[string]string{"headers": maskedOTelHeaders(settings.Load().OTel.Headers)})
 	})
 	mux.HandleFunc("POST /api/settings/otel-headers", func(rw http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -2444,12 +2452,12 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 			return
 		}
 		s := settings.Load()
-		s.OTel.Headers = in.Headers
+		s.OTel.Headers = unmaskOTelHeaders(s.OTel.Headers, in.Headers)
 		if err := settings.Save(s); err != nil {
 			fail(rw, err)
 			return
 		}
-		writeJSON(rw, map[string]map[string]string{"headers": s.OTel.Headers})
+		writeJSON(rw, map[string]map[string]string{"headers": maskedOTelHeaders(s.OTel.Headers)})
 	})
 	// the GitHub token the library's requests to GitHub carry: set, or
 	// taken away with ""
@@ -2653,19 +2661,222 @@ func Handler(w Windows, gw *gateway.Server) http.Handler {
 	speedsAPI(mux)
 	modelStatsAPI(mux)
 	devListen(mux)
-	return noFramedAPI(held(mux))
+	return apiSameOriginOnly(held(mux))
 }
 
-// noFramedAPI turns away a request for /api that no page of the window's
-// own makes (apiFramed): a plugin's page in its frame among them.
-func noFramedAPI(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if apiFramed(r) {
-			http.Error(rw, "magpie's API answers magpie's own window only", http.StatusForbidden)
-			return
+// proxyView is GET /api/settings/proxy: the saved proxy and the last
+// custom one, with the password in their login shown as proxyLoginMask,
+// and whether a login is saved. The page shows the username and a masked
+// password; a save with the mask, or an empty password, keeps the saved
+// one (keepProxyLogin), so a reload or a change of the address, port or
+// username doesn't drop it.
+type proxyView struct {
+	Proxy            string `json:"proxy"`
+	ProxyCustom      string `json:"proxyCustom"`
+	ProxyLogin       bool   `json:"proxyLogin,omitempty"`
+	ProxyCustomLogin bool   `json:"proxyCustomLogin,omitempty"`
+}
+
+// proxyLoginMask is the password a page is shown a saved proxy's login
+// with. It is no password: a save that sends it keeps the saved one.
+const proxyLoginMask = "••••••••"
+
+// parseProxyURL reads a proxy setting as settings.CheckProxy does: a
+// scheme-less address is parsed as http://, and schemeLess says the
+// string form must stay scheme-less. false for none or Off.
+func parseProxyURL(p string) (u *url.URL, schemeLess, ok bool) {
+	p = strings.TrimSpace(p)
+	if p == "" || p == "direct" {
+		return nil, false, false
+	}
+	schemeLess = !strings.Contains(p, "://")
+	raw := p
+	if schemeLess {
+		raw = "http://" + p
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return nil, false, false
+	}
+	return u, schemeLess, true
+}
+
+// proxyString is u as a proxy setting is written: as typed, a
+// scheme-less address keeps no http://.
+func proxyString(u *url.URL, schemeLess bool) string {
+	s := u.String()
+	if schemeLess {
+		s = strings.TrimPrefix(s, "http://")
+	}
+	return s
+}
+
+// proxyShown is p as the page is told it: its login's username, with the
+// password replaced by proxyLoginMask. login says whether a login is
+// saved. It is never the password.
+func proxyShown(p string) (shown string, login bool) {
+	u, schemeLess, ok := parseProxyURL(p)
+	if !ok || u.User == nil {
+		return p, false
+	}
+	if _, has := u.User.Password(); has {
+		u.User = url.UserPassword(u.User.Username(), proxyLoginMask)
+	}
+	return proxyString(u, schemeLess), true
+}
+
+// keepProxyLogin is the settings body with the proxy's login put back
+// before it is saved: the page is shown the login only with its password
+// masked (proxyShown). A password that is the mask, or empty, keeps the
+// saved one; a login with no userinfo sent for the same host keeps the
+// saved login whole (a port change included). A new host takes none of
+// the saved password: the page sent no secret for it. A login the page
+// typed in full is the page's.
+func keepProxyLogin(body []byte, cur settings.Settings) []byte {
+	saved, _, ok := parseProxyURL(cur.Proxy)
+	if !ok || saved.User == nil {
+		saved, _, ok = parseProxyURL(cur.ProxyCustom) // remembered, not in force
+	}
+	if !ok || saved.User == nil {
+		return body
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return body
+	}
+	raw, ok := fields["proxy"]
+	if !ok {
+		return body
+	}
+	var p string
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return body
+	}
+	posted, schemeLess, ok := parseProxyURL(p)
+	if !ok {
+		return body
+	}
+	savedPass, savedHasPass := saved.User.Password()
+	sameHost := strings.EqualFold(posted.Hostname(), saved.Hostname())
+	changed := false
+	if posted.User != nil {
+		before := posted.User.String()
+		user := posted.User.Username()
+		pass, hasPass := posted.User.Password()
+		if pass == "" || pass == proxyLoginMask || !hasPass {
+			// no secret from the page: the saved password stands on the
+			// same host, and a new host gets the username alone
+			if sameHost && savedHasPass {
+				posted.User = url.UserPassword(user, savedPass)
+			} else {
+				posted.User = url.User(user)
+			}
 		}
-		h.ServeHTTP(rw, r)
-	})
+		changed = posted.User.String() != before
+	} else if sameHost {
+		posted.User = saved.User
+		changed = true
+	}
+	if !changed {
+		return body
+	}
+	written, err := json.Marshal(proxyString(posted, schemeLess))
+	if err != nil {
+		return body
+	}
+	fields["proxy"] = written
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return body
+	}
+	return out
+}
+
+// maskedOTelHeaders is the OTLP headers' values as a page is told them:
+// each masked, never the value. The page sends them back as shown; empty or
+// masked keeps the saved value (unmaskOTelHeaders).
+func maskedOTelHeaders(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return in
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = maskedOTelHeader(k, v)
+	}
+	return out
+}
+
+// maskedOTelHeader is one OTLP header value, masked. Langfuse's Basic
+// authorization keeps its public key and masks the secret key alone, so
+// the page still shows the saved Langfuse keys and a save of it can be
+// told from a new one.
+func maskedOTelHeader(name, v string) string {
+	if strings.EqualFold(name, "Authorization") {
+		if user, secret, ok := basicAuth(v); ok {
+			return basicHeader(user, basicMask(secret))
+		}
+	}
+	return provider.Mask(v)
+}
+
+// basicMask is a Basic authorization's secret key as a page is shown it:
+// four at each end, in ASCII, since the page reads the header through
+// atob (base64 to bytes) and a UTF-8 "…" would arrive as three bytes.
+func basicMask(secret string) string {
+	if len(secret) <= 8 {
+		return strings.Repeat("*", len(secret))
+	}
+	return secret[:4] + "..." + secret[len(secret)-4:]
+}
+
+// basicAuth reads a "Basic <base64(user:secret)>" header. A value in any
+// other form, or one that doesn't decode, is not one.
+func basicAuth(v string) (user, secret string, ok bool) {
+	scheme, rest, ok := strings.Cut(strings.TrimSpace(v), " ")
+	if !ok || !strings.EqualFold(scheme, "Basic") {
+		return "", "", false
+	}
+	raw, err := base64.StdEncoding.DecodeString(rest)
+	if err != nil {
+		return "", "", false
+	}
+	user, secret, ok = strings.Cut(string(raw), ":")
+	return user, secret, ok
+}
+
+// basicHeader is a Basic authorization for user and secret.
+func basicHeader(user, secret string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+secret))
+}
+
+// unmaskOTelHeader is one OTLP header value a page set: empty, or only as
+// it was shown (maskedOTelHeader), keeps the saved one. A Basic
+// authorization whose secret key is the shown mask keeps the saved secret
+// and takes the public key as sent: editing the public key alone in
+// Langfuse's row must not write the mask over the secret.
+func unmaskOTelHeader(name, cur, sent string) string {
+	if sent == "" || sent == maskedOTelHeader(name, cur) {
+		return cur
+	}
+	if strings.EqualFold(name, "Authorization") {
+		if _, secret, ok := basicAuth(cur); ok {
+			if user, sentSecret, ok := basicAuth(sent); ok && (sentSecret == "" || sentSecret == basicMask(secret)) {
+				return basicHeader(user, secret)
+			}
+		}
+	}
+	return sent
+}
+
+// unmaskOTelHeaders is the OTLP headers a page set: a value it left empty,
+// or only as it was shown (unmaskOTelHeader), keeps the saved one. A key
+// left out is taken away, as a page that removes one sends.
+func unmaskOTelHeaders(cur, sent map[string]string) map[string]string {
+	out := make(map[string]string, len(sent))
+	for k, v := range sent {
+		out[k] = unmaskOTelHeader(k, cur[k], v)
+	}
+	return out
 }
 
 // held has a page's reads share one build of the catalog, which every row

@@ -12,16 +12,21 @@
 //
 // What magpie keeps: plugins.json, the plugins and the config handed to
 // them (OpenCode's, its provider section: a plugin's options); the npm
-// packages under plugins/; plugin-auth.json, the sign-ins, in OpenCode's
-// auth.json shape (so one can be moved between the two).
+// packages under plugins/; plugin-auth.json, the sign-ins, each in
+// OpenCode's auth.json shape and the file sealed with a key of its own
+// (plugin-auth.key), never plain text on the disk.
 package plugin
 
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -39,6 +44,7 @@ import (
 	"github.com/yetone/magpie/internal/lastgood"
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/proc"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/steady"
 	"github.com/yetone/magpie/internal/update"
@@ -123,6 +129,291 @@ func Dir() string { return filepath.Join(settings.Dir(), "plugins") }
 
 // AuthPath is the plugins' sign-ins, OpenCode's auth.json in shape.
 func AuthPath() string { return filepath.Join(settings.Dir(), "plugin-auth.json") }
+
+// AuthKeyPath is the key plugin-auth.json is sealed with: 32 random bytes,
+// kept sealed for the user where the seal is real (Windows) so a copy of
+// the key on another machine or in another account opens nothing. The host
+// gets the key through its init config, never the environment: a program a
+// plugin starts reads that.
+func AuthKeyPath() string { return filepath.Join(settings.Dir(), "plugin-auth.key") }
+
+// authMagic heads plugin-auth.json's sealed generation: the marker, a
+// 12-byte IV, the 16-byte tag, then the AES-256-GCM ciphertext. host.js
+// reads and writes the same bytes under the same key.
+var authMagic = []byte("MGA\x01")
+
+const (
+	authIV     = 12
+	authTag    = 16
+	authKeyLen = 32
+)
+
+// authEncrypted is whether b is a sealed plugin-auth.json.
+func authEncrypted(b []byte) bool {
+	return len(b) >= len(authMagic)+authIV+authTag && bytes.Equal(b[:len(authMagic)], authMagic)
+}
+
+// authKey is plugin-auth.key's 32 bytes, made once when there is no file
+// yet. A key file there that can't be read or opened is an error: it is
+// never replaced, or the sign-ins sealed under it would be lost.
+func authKey() ([]byte, error) { return authKeyFrom(true) }
+
+// authKeyRead is authKey without making one: a read never rotates the key
+// under a store it can't open, and a missing key is unknown, not a new one.
+func authKeyRead() ([]byte, error) { return authKeyFrom(false) }
+
+func authKeyFrom(create bool) ([]byte, error) {
+	path := AuthKeyPath()
+	for attempt := 0; ; attempt++ {
+		b, err := os.ReadFile(path)
+		if err == nil {
+			if len(b) == 0 {
+				// the key path only ever holds a whole key: an empty one is
+				// not a writer's to replace, and it opens nothing
+				return nil, fmt.Errorf("%s is empty; remove it and sign in again", filepath.Base(path))
+			}
+			key, uerr := seal.Unseal(b)
+			if uerr != nil {
+				return nil, fmt.Errorf("%s: %w", filepath.Base(path), uerr)
+			}
+			if len(key) != authKeyLen {
+				return nil, fmt.Errorf("%s is %d bytes, not %d", filepath.Base(path), len(key), authKeyLen)
+			}
+			return key, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if !create {
+			return nil, fmt.Errorf("%s: %w", filepath.Base(path), fs.ErrNotExist)
+		}
+		key, err := createAuthKey(path)
+		if err == nil {
+			return key, nil
+		}
+		if errors.Is(err, fs.ErrExist) && attempt < 100 {
+			// another magpie's key won the race: read it
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		return nil, err
+	}
+}
+
+// createAuthKey makes a key and puts it at path whole: written and flushed
+// to a temp file first, then linked into place, so the key path never holds
+// a half-written (or empty) key and two magpies starting at once have one
+// winner the other reads. A filesystem without hard links falls back to an
+// exclusive create, whose writer is still one; a reader in its window sees
+// an empty file and fails closed rather than replace it.
+func createAuthKey(path string) ([]byte, error) {
+	key := make([]byte, authKeyLen)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	sealed, err := seal.Seal(key)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return nil, err
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(sealed)
+	if werr == nil {
+		werr = tmp.Chmod(0o600)
+	}
+	if werr == nil {
+		werr = tmp.Sync()
+	}
+	if cerr := tmp.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr == nil {
+		werr = os.Link(name, path)
+	}
+	os.Remove(name)
+	if werr == nil {
+		return key, nil
+	}
+	if errors.Is(werr, fs.ErrExist) {
+		return nil, fs.ErrExist
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	_, werr = f.Write(sealed)
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		os.Remove(path)
+		return nil, werr
+	}
+	return key, nil
+}
+
+// encryptAuth seals plain under plugin-auth.key.
+func encryptAuth(plain []byte) ([]byte, error) {
+	key, err := authKey()
+	if err != nil {
+		return nil, err
+	}
+	return encryptAuthWith(key, plain)
+}
+
+// encryptAuthWith seals plain under key: the marker, a fresh IV, the tag,
+// then the ciphertext.
+func encryptAuthWith(key, plain []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	iv := make([]byte, authIV)
+	if _, err := rand.Read(iv); err != nil {
+		return nil, err
+	}
+	sealed := gcm.Seal(nil, iv, plain, nil) // ciphertext, then the tag
+	body, tag := sealed[:len(sealed)-authTag], sealed[len(sealed)-authTag:]
+	out := make([]byte, 0, len(authMagic)+authIV+authTag+len(body))
+	out = append(out, authMagic...)
+	out = append(out, iv...)
+	out = append(out, tag...)
+	return append(out, body...), nil
+}
+
+// decryptAuth gives b's text: a sealed generation opened with the key, a
+// plain one from before the seal as it is. A sealed one this key doesn't
+// open is an error, never text.
+func decryptAuth(b []byte) ([]byte, error) {
+	if !authEncrypted(b) {
+		return b, nil
+	}
+	key, err := authKeyRead()
+	if err != nil {
+		return nil, err
+	}
+	return decryptAuthWith(key, b)
+}
+
+// decryptAuthWith opens a sealed plugin-auth.json under key.
+func decryptAuthWith(key, b []byte) ([]byte, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	iv := b[len(authMagic) : len(authMagic)+authIV]
+	tag := b[len(authMagic)+authIV : len(authMagic)+authIV+authTag]
+	body := b[len(authMagic)+authIV+authTag:]
+	sealed := make([]byte, 0, len(body)+len(tag))
+	sealed = append(append(sealed, body...), tag...)
+	return gcm.Open(nil, iv, sealed, nil)
+}
+
+// migrateAuth seals plugin-auth.json and its last good generation when an
+// older magpie left them plain, their bytes kept as they were: it runs
+// before the host starts, so both read and write one format.
+func migrateAuth() error {
+	unlock := lockAuth()
+	defer unlock()
+	return migrateAuthLocked()
+}
+
+// migrateAuthLocked is migrateAuth under the caller's lock.
+func migrateAuthLocked() error {
+	key, err := authKey()
+	if err != nil {
+		return err
+	}
+	for _, p := range []string{AuthPath(), lastgood.Bak(AuthPath())} {
+		b, err := steady.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if authEncrypted(b) {
+			continue
+		}
+		// an older lastgood sealed its .bak for the user: the bytes are
+		// under that seal, never read as plain JSON
+		b = seal.Plain(b)
+		if !validAuth(b) {
+			continue // unreadable: lastgood's to keep, not this to seal
+		}
+		sealed, err := encryptAuthWith(key, b)
+		if err != nil {
+			return err
+		}
+		if err := writeWhole(p, sealed); err != nil {
+			return err
+		}
+	}
+	// the bad generations an older magpie kept aside, and the temp files a
+	// crash left from a write of the store (writeDurable's
+	// plugin-auth.json.tmp-<pid>, steady's .plugin-auth.json.* and their
+	// .bak forms), hold what was being written: sealed too, whatever their
+	// bytes are, so a token cut short beside the store stays unreadable. An
+	// unreadable main or .bak is left as lastgood keeps it: its bytes are
+	// what says why (a zeroed write, a parse error) and .bad keeps them.
+	entries, err := os.ReadDir(filepath.Dir(AuthPath()))
+	if err != nil {
+		return err
+	}
+	base, bakBase := filepath.Base(AuthPath()), filepath.Base(lastgood.Bak(AuthPath()))
+	prefixes := []string{base + ".bad-", base + ".tmp-", "." + base + ".", bakBase + ".tmp-", "." + bakBase + "."}
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		side := false
+		for _, pre := range prefixes {
+			if strings.HasPrefix(e.Name(), pre) {
+				side = true
+				break
+			}
+		}
+		if !side {
+			continue
+		}
+		p := filepath.Join(filepath.Dir(AuthPath()), e.Name())
+		b, err := steady.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if authEncrypted(b) {
+			continue
+		}
+		sealed, err := encryptAuthWith(key, b)
+		if err != nil {
+			return err
+		}
+		if err := writeWhole(p, sealed); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // authLockStale is how long plugin-auth.json.lock is held at most: one
 // older was left by a host or a magpie that died holding it.
@@ -260,8 +551,18 @@ func save(l List) error {
 	if err := lastgood.Keep(listPath(), lastgood.JSON, 0o600); err != nil {
 		return err
 	}
+	// a plugin's options may hold a key or a token (a server's headers,
+	// say): the generation is sealed for the user (internal/seal,
+	// Windows), and the last good and bad generations with it
+	sealed, err := seal.Seal(append(b, '\n'))
+	if err != nil {
+		return err
+	}
+	if err := lastgood.SealBackups(listPath(), 0o600); err != nil {
+		return err
+	}
 	defer filememo.Forget() // what follows plugins.json looks again (Written)
-	if err := writeWhole(listPath(), append(b, '\n')); err != nil {
+	if err := writeWhole(listPath(), sealed); err != nil {
 		return err
 	}
 	listSeen.Lock()
@@ -562,12 +863,14 @@ func notPlugin(target string) error {
 }
 
 // Update installs npm's newest version (asked now, installAt) of each npm
-// plugin, and fetches each git one again. A plugin pinned to a version
-// that npm has a newer one of is updated too, and unpinned, as its row's
-// Update does: the page counts it in Update all, and the CLI's update
-// says it installs the newest of each (ARNO on Discord: a plugin updated
-// with Update all still said an update was out, pinned where it was). A
-// pinned one already at npm's newest stays as its spec says.
+// plugin, and fetches each git one again: the reader's Update all, or
+// magpie plugin update. A plugin pinned to a version that npm has a newer
+// one of is updated too, and unpinned, as its row's Update does: the page
+// counts it in Update all, and the CLI's update says it installs the newest
+// of each (ARNO on Discord: a plugin updated with Update all still said an
+// update was out, pinned where it was). A pinned one already at npm's
+// newest stays as its spec says. Each plugin's version before its update is
+// kept as its rollback point, and an update that fails puts it back.
 func Update(ctx context.Context) error {
 	var errs []error
 	for _, e := range Load().Plugins {
@@ -576,6 +879,9 @@ func Update(ctx context.Context) error {
 			if !IsGit(e.Spec) {
 				v = newestOf(ctx, Name(e.Spec))
 			}
+			// what was installed before this update is the point a failure
+			// puts back (plugin-updates.json, and Bun's install cache)
+			rollback := keepRollback(e)
 			var err error
 			switch {
 			case v != "" && Pinned(e.Spec):
@@ -591,6 +897,7 @@ func Update(ctx context.Context) error {
 				err = reinstall(ctx, e.Spec)
 			}
 			if err != nil {
+				restoreRollback(ctx, rollback)
 				errs = append(errs, fmt.Errorf("%s: %w", e.Spec, err))
 				continue
 			}

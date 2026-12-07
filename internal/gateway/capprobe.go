@@ -37,6 +37,7 @@ import (
 
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/redact"
 	"github.com/yetone/magpie/internal/settings"
 	"github.com/yetone/magpie/internal/steady"
 )
@@ -185,8 +186,16 @@ func loadCapProbes() {
 		log.Printf("caps.json: unparsable, the capability probes begin again: %v", err)
 		return
 	}
+	// a relay's own key has no shape a rule knows, so the saved providers'
+	// keys are made known before the old text is washed: one a vendor
+	// echoed in a self-report before the probe scrubbed it is still caught
+	if ps, err := provider.Stored(); err == nil {
+		for _, p := range ps {
+			provider.RememberKeys(p)
+		}
+	}
 	capProbes.Lock()
-	defer capProbes.Unlock()
+	washed := false
 	for key, r := range saved.Records {
 		id, model, ok := strings.Cut(key, "\x00")
 		if !ok || id == "" || model == "" {
@@ -194,11 +203,25 @@ func loadCapProbes() {
 		}
 		if k := (capProbeKey{id, model}); !capProbes.queued[k] {
 			if _, had := capProbes.recs[k]; !had {
+				// a file from before the probe's answer was scrubbed may
+				// hold a key the vendor echoed: it is washed before it is
+				// kept, compared or shown, and written back so it doesn't
+				// stay on the disk for good
+				was := r.Identity
+				r.Identity = redact.Scrub(r.Identity)
+				washed = washed || r.Identity != was
 				capProbes.recs[k] = r
 			}
 		}
 	}
 	capProbes.day, capProbes.dayN = saved.Day, saved.DayN
+	if washed {
+		capProbes.dirty = true
+	}
+	capProbes.Unlock()
+	if washed {
+		saveCapProbes()
+	}
 }
 
 // capProbeSaveMu holds a save from its snapshot to its rename, the two

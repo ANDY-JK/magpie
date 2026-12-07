@@ -15,6 +15,7 @@ import (
 
 	"github.com/yetone/magpie/internal/catalog"
 	"github.com/yetone/magpie/internal/provider"
+	"github.com/yetone/magpie/internal/redact"
 	"github.com/yetone/magpie/internal/sessions"
 	"github.com/yetone/magpie/internal/settings"
 )
@@ -355,7 +356,7 @@ const UnknownProvider = "session-unknown"
 func logRecord(c sessions.Call) Record {
 	r := Record{Time: c.Time, Agent: c.Agent, Provider: UnknownProvider, Model: c.Model, Served: c.Model, Requested: c.Requested,
 		Input: c.Input, Output: c.Output, CacheRead: c.CacheRead, CacheWrite: c.CacheWrite, CacheWrite1h: c.CacheWrite1h, Reasoning: c.Reasoning, Effort: c.Effort,
-		Millis: c.Millis, TTFT: c.TTFT, Session: c.Session, RequestID: c.RequestID, Error: c.ErrorText, ErrType: c.Error, Subagent: sessions.SubagentOf(c.File), ParentAgent: sessions.SubagentParent(c.File)}
+		Millis: c.Millis, TTFT: c.TTFT, Session: c.Session, RequestID: c.RequestID, Error: scrubError(c.ErrorText), ErrType: scrubError(c.Error), Subagent: sessions.SubagentOf(c.File), ParentAgent: sessions.SubagentParent(c.File)}
 	if c.Agent == "codex" {
 		r.ResponseID = c.ResponseID
 		r.Compaction = codexCompactionOf(c)
@@ -667,10 +668,20 @@ func WriteCSV(w io.Writer, rows []Row) error {
 		if r.RouteID != 0 {
 			routeID = strconv.FormatInt(r.RouteID, 10)
 		}
+		// a row read from a log written before the write scrubbed it, or
+		// handed in by a caller that didn't: its error text goes without
+		// a key the vendor echoed
+		errText, errType := r.Error, r.ErrType
+		if errText != "" {
+			errText = redact.Scrub(errText)
+		}
+		if errType != "" {
+			errType = redact.Scrub(errType)
+		}
 		cw.Write([]string{r.Time.Format(time.RFC3339), r.Agent, r.Requested, r.Provider, r.Host, r.Model, r.Served,
 			strconv.FormatBool(r.Swapped), r.Effort, n(r.Input), n(r.Output), n(r.CacheWrite), n(r.CacheRead), n(r.Reasoning),
 			cost, strconv.FormatInt(r.Millis, 10), ttft, n(r.Status), strconv.FormatBool(r.Failed()), r.Session, r.Kind, r.ProviderKeyID, r.ProviderKeyName, r.Account(), routeID,
-			r.RequestID, r.Endpoint, r.Error, r.ErrType, r.Source, strconv.FormatBool(r.IsRejected()), r.SessionProvider, r.SessionAccount, strconv.FormatBool(r.SessionOfficialLogin), r.CallerKeyID, r.CallerKeyName, r.ResponseID, r.Upstream,
+			r.RequestID, r.Endpoint, errText, errType, r.Source, strconv.FormatBool(r.IsRejected()), r.SessionProvider, r.SessionAccount, strconv.FormatBool(r.SessionOfficialLogin), r.CallerKeyID, r.CallerKeyName, r.ResponseID, r.Upstream,
 			n(r.CacheWrite - min(r.CacheWrite1h, r.CacheWrite)), n(min(r.CacheWrite1h, r.CacheWrite)), tries, strconv.FormatBool(r.HandedOn),
 			r.TierAsked, r.TierSent, r.TierServed, r.Stop, credits, strconv.FormatInt(r.Queued, 10)})
 	}
@@ -1179,7 +1190,9 @@ func ledgerSeriesAt(p Period, rows []Row, now time.Time) (bucket string, pts []S
 // reads usage.jsonl: only its blocks that reach since are decoded.
 // Each record is as it was recorded: a provider renamed since is named
 // by the id it had then, which provider.UsageRenames tells (NewCoster
-// does so itself).
+// does so itself). Its error text is scrubbed as it is read, so a line
+// written before Append scrubbed one — by an older magpie — shows and
+// exports without the key the vendor echoed.
 func Visit(since time.Time, fn func(Record)) { readLogSnapshot().visit(since, fn) }
 
 // VisitSessions is Visit for the records whose Session or NativeSession

@@ -21,6 +21,7 @@ import (
 	"github.com/tidwall/jsonc"
 
 	"github.com/yetone/magpie/internal/agentenv"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/testenv"
 )
 
@@ -106,7 +107,10 @@ func read(t *testing.T, p string) string {
 	if err != nil && !os.IsNotExist(err) {
 		t.Fatal(err)
 	}
-	return string(b)
+	// a generation sealed for the user (internal/seal, Windows) and a
+	// plain one read alike, as library.load does: what the tests check is
+	// the library it holds, not the bytes on the disk
+	return string(seal.Plain(b))
 }
 
 // ok fails the test on an error or a problem: ok(t)(SaveServer(…)).

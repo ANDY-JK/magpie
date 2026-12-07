@@ -115,6 +115,10 @@ func callerKeyRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, map[string]any{"models": out, "accounts": accounts})
 	})
+	// a key added (or changed) here answers with its secret: /api's
+	// same-origin guard (apiSameOrigin) is what keeps another page, on
+	// this computer's other port or elsewhere, from minting one with a
+	// secret it chose
 	mux.HandleFunc("POST /api/caller-keys/{action}", func(w http.ResponseWriter, r *http.Request) {
 		var in access.Change
 		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {

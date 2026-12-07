@@ -64,7 +64,7 @@ func relistAccounts(ctx context.Context, now time.Time) []string {
 		ms, err := p.Fetch(fctx)
 		cancel()
 		if err != nil {
-			log.Printf("%s: fetching its list again failed: %s (the last list stays)", p.ID, err)
+			log.Printf("%s: fetching its list again failed: %s (the last list stays)", p.ID, safeText(p, err.Error()))
 			continue
 		}
 		log.Printf("%s: fetched its list again, %d models", p.ID, len(ms))

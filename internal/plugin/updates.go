@@ -1,11 +1,16 @@
 package plugin
 
-// Plugin updates, as magpie keeps itself up to date: the community's
-// plugins (@magpie-community/*, the ones the built-in subscriptions move
-// onto) update by themselves, a little after magpie starts and every hour; anyone else's new version waits for the reader, who sees a dot
-// on Plugins and updates it with a click. A plugin pinned to a version
-// stays on it. Updating never cuts a reply streaming through a plugin:
-// the host it runs on finishes it (see Restart).
+// Plugin updates, as magpie keeps itself up to date: a little after magpie
+// starts and every hour it looks for newer versions, and every one of them
+// waits for the reader, who sees it on Plugins and starts it with a click
+// (Update, Update all). Nothing is installed by itself: a release carries
+// no signature, so a new version is the user's call. The one update that
+// acts without the user is a built-in subscription's move needing the
+// plugin's minimum version (keepMovedCurrent in internal/provider). A
+// plugin pinned to a version stays on it. Before an update the installed
+// version is kept as its rollback point. Updating never cuts a reply
+// streaming through a plugin: the host it runs on finishes it (see
+// Restart).
 
 import (
 	"context"
@@ -33,11 +38,18 @@ import (
 // Updates is what magpie's last look at npm found for the plugins.
 type Updates struct {
 	Checked time.Time `json:"checked"`
-	// Waiting are the plugins with a newer version that magpie leaves to
-	// the reader: someone else's, or one pinned to a version.
+	// Waiting are the plugins with a newer version, waiting for the reader:
+	// every plugin's, the community's included. Nothing is installed by the
+	// look.
 	Waiting []Waiting `json:"waiting"`
-	// Updated are the plugins magpie updated by itself, the latest last.
+	// Updated are the plugins magpie updated by itself, the latest last:
+	// what a magpie from before updates waited for the reader wrote, kept
+	// for the page's "updated automatically" note.
 	Updated []Updated `json:"updated"`
+	// Rollback is the version installed before each plugin's last update,
+	// by package: the point an update that fails is put back to, and the
+	// version Bun's install cache keeps for it.
+	Rollback []Rollback `json:"rollback,omitempty"`
 }
 
 // Waiting is a plugin with a newer version on npm than the one installed,
@@ -60,9 +72,20 @@ type Updated struct {
 	At      time.Time `json:"at"`
 }
 
+// Rollback is a plugin's version before an update: What it was installed at
+// (Version, or Commit for a git one) and the spec that was on the list. An
+// update that fails puts it back.
+type Rollback struct {
+	Package string    `json:"package"`
+	Spec    string    `json:"spec"`
+	Version string    `json:"version,omitempty"`
+	Commit  string    `json:"commit,omitempty"`
+	At      time.Time `json:"at"`
+}
+
 const (
 	// updateEvery is how often magpie looks for plugin updates: a fix to a
-	// community plugin reaches its users within the hour (one look at npm's
+	// community plugin is on the page within the hour (one look at npm's
 	// metadata for the plugins installed; six hours left someone told of a
 	// fix installing it by hand, #681)
 	updateEvery = time.Hour
@@ -71,10 +94,6 @@ const (
 	// keepUpdated is how many updates magpie remembers making
 	keepUpdated = 20
 )
-
-// Official is whether the package is the community's, magpie's own,
-// which magpie keeps up to date by itself.
-func Official(pkg string) bool { return strings.HasPrefix(pkg, "@magpie-community/") }
 
 // Pinned is whether spec names a version (or a range or a tag other than
 // latest): the user chose it, and it stays. A git one's version is its
@@ -102,9 +121,9 @@ var (
 		}
 		return out
 	}
-	// installNewest installs the version of the package npm has as its
-	// newest (installAt; tests stub it)
-	installNewest = installAt
+	// installVersion installs the version of the package given, as a
+	// rollback does (installAt; tests stub it)
+	installVersion = installAt
 )
 
 func updatesPath() string { return filepath.Join(settings.Dir(), "plugin-updates.json") }
@@ -204,10 +223,88 @@ func LastUpdated(pkg string, since time.Time) (Updated, bool) {
 	return Updated{}, false
 }
 
-// CheckUpdates asks npm for each plugin's newest version, updates the
-// community's (unpinned, switched on) to it and notes the others' as
-// waiting. The plugins updated are loaded again, a reply streaming
-// through the old ones finishing first.
+// keepRollback writes down e's installed version as its rollback point
+// before an update replaces it: Version for an npm one, Commit for a git
+// one, and the spec the list has so a failed update can install that spec
+// again. Bun's install cache keeps the version too (pruneInstallCache
+// reads this). A record that can't be written is logged and doesn't stop
+// the update.
+func keepRollback(e Entry) Rollback {
+	r := Rollback{Package: Name(e.Spec), Spec: e.Spec, At: time.Now().UTC().Truncate(time.Second)}
+	if IsGit(e.Spec) {
+		r.Commit = GitCommit(e.Spec)
+	} else {
+		r.Version = Installed(e.Spec)
+	}
+	if r.Version == "" && r.Commit == "" {
+		return r
+	}
+	updatesMu.Lock()
+	defer updatesMu.Unlock()
+	u := readUpdates()
+	u.Rollback = slices.DeleteFunc(u.Rollback, func(x Rollback) bool { return x.Package == r.Package })
+	u.Rollback = append(u.Rollback, r)
+	if n := len(u.Rollback); n > keepUpdated {
+		u.Rollback = u.Rollback[n-keepUpdated:]
+	}
+	b, err := json.MarshalIndent(u, "", "  ")
+	if err != nil {
+		return r
+	}
+	if err := os.MkdirAll(settings.Dir(), 0o700); err != nil {
+		return r
+	}
+	if err := writeUpdates(b); err != nil {
+		log.Printf("plugin-updates.json: %s %s isn't kept as its rollback point: %s", r.Package, firstNonEmpty(r.Version, r.Commit), err)
+	}
+	return r
+}
+
+// restoreRollback puts back the version an update replaced when the update
+// failed: the version installed again from the spec the list has, or the
+// commit from before for a git one. One that never left is left alone.
+func restoreRollback(ctx context.Context, r Rollback) {
+	if r.Package == "" {
+		return
+	}
+	if r.Commit != "" {
+		if r.Spec != "" && SameCommit(GitCommit(r.Spec), r.Commit) {
+			return
+		}
+		base, _, _ := strings.Cut(r.Spec, "#")
+		if base == "" {
+			return
+		}
+		if err := install(ctx, base+"#"+r.Commit); err != nil {
+			log.Printf("putting %s back to %s after a failed update: %s", r.Package, r.Commit, err)
+		}
+		return
+	}
+	if r.Version == "" || Installed(r.Package) == r.Version {
+		return
+	}
+	if err := installVersion(ctx, r.Package, r.Version); err != nil {
+		log.Printf("putting %s back to %s after a failed update: %s", r.Package, r.Version, err)
+	}
+}
+
+// rollbackVersions is the version kept as each package's rollback point,
+// by package: what Bun's install cache must not prune.
+func rollbackVersions() map[string]string {
+	keep := map[string]string{}
+	for _, r := range readUpdates().Rollback {
+		if r.Version != "" {
+			keep[r.Package] = r.Version
+		}
+	}
+	return keep
+}
+
+// CheckUpdates asks npm (and each git repository) for every plugin's newest
+// version and writes the newer ones down as waiting for the reader. Nothing
+// is installed: a release carries no signature, so the reader starts the
+// update (Update, Update all), while a moved built-in's minimum version is
+// keepMovedCurrent's to install.
 func CheckUpdates(ctx context.Context) (Updates, error) {
 	var es, gits []Entry
 	var names []string
@@ -226,10 +323,8 @@ func CheckUpdates(ctx context.Context) (Updates, error) {
 		latest = latestOf(ctx, names)
 	}
 	var waiting []Waiting
-	var made []Updated
-	var errs []error
-	// a git one waits for the reader whoever's it is: its repository's
-	// newest commit is nobody's release
+	// a git one waits like any other: its repository's newest commit is
+	// nobody's release
 	for _, e := range gits {
 		if head, err := GitHead(ctx, e.Spec, true); err == nil && GitBehind(e.Spec, head) {
 			waiting = append(waiting, Waiting{Spec: e.Spec, Package: Name(e.Spec), Version: short(GitCommit(e.Spec)), Latest: short(head), Git: true})
@@ -240,62 +335,44 @@ func CheckUpdates(ctx context.Context) (Updates, error) {
 		if e.Off || have == "" || now == "" || !update.Newer(now, have) {
 			continue
 		}
-		if !Official(pkg) || Pinned(e.Spec) {
-			waiting = append(waiting, Waiting{Spec: e.Spec, Package: pkg, Version: have, Latest: now})
-			continue
-		}
-		if err := installNewest(ctx, pkg, now); err != nil {
-			errs = append(errs, err)
-			log.Printf("updating the plugin %s: %s", pkg, err)
-			waiting = append(waiting, Waiting{Spec: e.Spec, Package: pkg, Version: have, Latest: now})
-			continue
-		}
-		v := Installed(e.Spec)
-		if v == "" {
-			v = now
-		}
-		made = append(made, Updated{Package: pkg, From: have, To: v, At: time.Now().UTC().Truncate(time.Second)})
-		log.Printf("updated the plugin %s from %s to %s", pkg, have, v)
+		waiting = append(waiting, Waiting{Spec: e.Spec, Package: pkg, Version: have, Latest: now})
 	}
 	updatesMu.Lock()
 	u := readUpdates()
 	u.Checked = time.Now().UTC().Truncate(time.Second)
 	u.Waiting = waiting
-	u.Updated = append(u.Updated, made...)
-	if n := len(u.Updated); n > keepUpdated {
-		u.Updated = u.Updated[n-keepUpdated:]
-	}
 	if b, err := json.MarshalIndent(u, "", "  "); err == nil {
 		if err := os.MkdirAll(settings.Dir(), 0o700); err == nil {
 			_ = writeUpdates(b)
 		}
 	}
 	updatesMu.Unlock()
-	if len(made) > 0 {
-		Restart()
-	}
-	if len(errs) > 0 {
-		return u, errs[0]
-	}
 	return u, nil
 }
 
 // InstallMissing installs again each plugin on the list whose package
 // isn't in plugins/ (a git one's too when package.json no longer names
-// it), as its spec says, and says how many it installed. Nothing else
-// does: an update skips a plugin with no version installed, and the host
-// says "no such plugin" for it at every start until the user takes it off
-// and adds it again (#2002, anganing: after an update every plugin
-// switched on said so, on Windows). One switched off is installed too, so
-// it loads when it is switched back on.
+// it), and says how many it installed. A package with a rollback point is
+// put back at that version (or commit), not at what its spec resolves to
+// now: a missing package is repaired, never updated without the reader's
+// click. Nothing else does this: an update skips a plugin with no version
+// installed, and the host says "no such plugin" for it at every start until
+// the user takes it off and adds it again (#2002, anganing: after an update
+// every plugin switched on said so, on Windows). One switched off is
+// installed too, so it loads when it is switched back on.
 func InstallMissing(ctx context.Context) (int, error) {
 	n := 0
 	var errs []error
+	rollback := map[string]Rollback{}
+	for _, r := range readUpdates().Rollback {
+		rollback[r.Package] = r
+	}
 	for _, e := range Load().Plugins {
 		if IsPath(e.Spec) || Installed(e.Spec) != "" {
 			continue
 		}
-		if err := install(ctx, e.Spec); err != nil {
+		err := installMissingOne(ctx, e, rollback[Name(e.Spec)])
+		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", e.Spec, err))
 			continue
 		}
@@ -311,8 +388,28 @@ func InstallMissing(ctx context.Context) (int, error) {
 	return n, errors.Join(errs...)
 }
 
+// installMissingOne installs e again: at its rollback point when one was
+// kept, else as its spec says. The rollback version is the one that was
+// installed before the last update; an exact version bun won't install any
+// more falls back to the spec, best effort.
+func installMissingOne(ctx context.Context, e Entry, r Rollback) error {
+	switch {
+	case r.Commit != "":
+		base, _, _ := strings.Cut(e.Spec, "#")
+		return install(ctx, base+"#"+r.Commit)
+	case r.Version != "":
+		err := installVersion(ctx, Name(e.Spec), r.Version)
+		if err == nil {
+			return nil
+		}
+		log.Printf("%s %s isn't installed again; taking its spec: %s", Name(e.Spec), r.Version, err)
+	}
+	return install(ctx, e.Spec)
+}
+
 // KeepUpdated looks for plugin updates a little after magpie starts, then
-// every updateEvery, run by the magpie serving the gateway (one magpie,
+// every updateEvery, and writes the newer versions down for the reader;
+// it installs nothing. Run by the magpie serving the gateway (one magpie,
 // never two at once).
 func KeepUpdated(ctx context.Context) {
 	t := time.NewTimer(30 * time.Second)
@@ -361,8 +458,9 @@ type VersionCheck struct {
 	// because GitHub's rate limit was used up, for the page to say so in
 	// its own words, as the library's skills do (#1942)
 	Limited *GitHubLimit `json:"limited,omitempty"`
-	// Auto is whether magpie updates it by itself (the community's,
-	// unpinned, switched on), so an update found would come anyway
+	// Auto is whether magpie updates it by itself: false for every plugin,
+	// as no release is signed and every update waits for the reader; kept
+	// for the page's API
 	Auto bool `json:"auto"`
 	Off  bool `json:"off"`
 }
@@ -386,8 +484,8 @@ var checkEach = 15 * time.Second
 // CheckNow asks npm now, not what it said within the hour, for the newest
 // version of each installed plugin, for the reader's Check for updates.
 // Nothing is installed: what it finds is updated as any update is, with
-// Upgrade. What npm says is kept, as Info keeps it, and the updates found
-// for the reader (someone else's, or pinned) wait for them as the
+// Upgrade or Update all. What npm says is kept, as Info keeps it, and every
+// update found (the community's included) waits for the reader as the
 // background look's do, putting the dot on Plugins.
 func CheckNow(ctx context.Context) VersionChecks {
 	es := Load().Plugins
@@ -396,12 +494,12 @@ func CheckNow(ctx context.Context) VersionChecks {
 	sem := make(chan struct{}, npmAtOnce)
 	for i, e := range es {
 		c := VersionCheck{Spec: e.Spec, Package: Name(e.Spec), Version: Installed(e.Spec), Off: e.Off}
-		c.Auto = Official(c.Package) && !Pinned(e.Spec) && !e.Off
+		// Auto is false for every plugin now: no release is signed, so
+		// every update waits for the reader, the community's included
 		switch {
 		case IsPath(e.Spec):
 			c.Status = "folder"
 		case IsGit(e.Spec):
-			c.Auto = false
 			if c.Commit = short(GitCommit(e.Spec)); c.Commit == "" {
 				c.Status = "git"
 			}
@@ -467,7 +565,7 @@ func CheckNow(ctx context.Context) VersionChecks {
 	wg.Wait()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	// the updates found wait for the reader, as the background look's do;
+	// every update found waits for the reader, the community's included;
 	// one npm didn't answer for waits as it did
 	updatesMu.Lock()
 	u := readUpdates()
@@ -479,7 +577,7 @@ func CheckNow(ctx context.Context) VersionChecks {
 		}
 		asked[c.Package] = true
 		switch {
-		case c.Status != "update" || c.Off || c.Auto:
+		case c.Status != "update" || c.Off:
 		case c.Head != "":
 			waiting = append(waiting, Waiting{Spec: c.Spec, Package: c.Package, Version: c.Commit, Latest: c.Head, Git: true})
 		default:

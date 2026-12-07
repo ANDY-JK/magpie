@@ -47,6 +47,8 @@ const fs = { ...realFs, readFileSync: (p, ...rest) => {
 } }
 const context = vm.createContext({ fs, authPath, Buffer, structuredClone, Date, toErr: () => {}, send: () => {}, pause: () => {} })
 const run = code => vm.runInContext(code, context)
+// the host's key: absent, as a plaintext generation needs none
+run('let authKey = null')
 run(section('function parseAuth(', '// writeDurable'))
 const past = new Date(Date.now() - 60e3)
 const write = (v, at) => {

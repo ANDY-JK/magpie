@@ -6,6 +6,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// NotWindows is false: here the seal is real, and a file sealed for this
+// user doesn't read for another account of the machine or on another one.
+const NotWindows = false
+
 // Seal wraps b: the marker, then b sealed for this user (DPAPI), so a
 // copy of the file on another machine or in another account decrypts to
 // nothing, never to the keys.

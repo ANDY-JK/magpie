@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yetone/magpie/internal/gateway"
 	"github.com/yetone/magpie/internal/plugin"
 	"github.com/yetone/magpie/internal/provider"
 	"github.com/yetone/magpie/internal/usage"
@@ -33,7 +36,7 @@ import (
 // Their files are served under
 // pluginPagePrefix and a token only this run of magpie hands out, with a
 // policy that lets the page load nothing but its own files and reach
-// nothing over the network; it has no way to magpie's /api (apiFramed),
+// nothing over the network; it has no way to magpie's /api (apiSameOrigin),
 // and what it may read of magpie's it asks the window for, which asks
 // /api/plugin-pages/read for the reads its package declared.
 
@@ -388,23 +391,217 @@ func servePluginPage(rw http.ResponseWriter, r *http.Request, web bool) {
 	http.ServeContent(rw, r, filepath.Base(file), st.ModTime(), f)
 }
 
-// apiFramed is whether r is a request for /api that no page of the window's
-// own makes: one from a sandboxed frame (Origin: null, which a plugin's
-// page's fetch would send were its policy not to stop it), one that loads
-// /api into a frame, or one another site's page sends. The desktop
-// window's /api has no key, so this is what keeps a plugin's page out.
-func apiFramed(r *http.Request) bool {
+// apiSameOrigin is whether r is a request magpie's /api answers: one its
+// own page makes. The desktop window's calls have no key of their own, and
+// a browser's page carries the web cookie; what keeps another page out is
+// the browser's own account of where the request came from:
+//
+//   - an Origin is the page's address. It must be this request's own: the
+//     same host (r.Host, or the one a proxy says, or the page's configured
+//     public address) and port, on the scheme this request came over. A
+//     page on another port of 127.0.0.1 is same-site, and a SameSite
+//     cookie goes with its requests, so only the exact origin counts.
+//   - no Origin: a navigation, an <img>, or the desktop window's own call.
+//     Sec-Fetch-Site must be same-origin or none; same-site and cross-site
+//     are another page's.
+//   - Origin: null, which a sandboxed frame or a file:// page sends, is no
+//     origin of this server's (a plugin's page is such a frame).
+//
+// A page can't put either header on a request as it likes: the browser
+// writes them, and a request a page makes from another origin names that
+// origin. A caller that isn't a browser can send none of them, as the
+// desktop window does, and only the web page's cookie stands in its way.
+// A browser too old to send Origin or Sec-Fetch-Site is indistinguishable
+// from the window's own call, which may send neither, so it is let
+// through too: what it can reach is a GET's side effect, since another
+// site reads no reply (no CORS headers).
+func apiSameOrigin(r *http.Request) bool {
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
-		return false
-	}
-	if r.Header.Get("Origin") == "null" {
 		return true
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		return originOfPage(origin, r)
 	}
 	switch r.Header.Get("Sec-Fetch-Dest") {
 	case "iframe", "frame", "embed", "object":
+		// a page that loads /api into a frame of its own (it names no
+		// Origin on a navigation, and the frame could be the window's own)
+		return false
+	}
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "none":
 		return true
 	}
-	return r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Sec-Fetch-Dest") != "document"
+	return false
+}
+
+// apiSameOriginOnly turns away a request for /api that isn't its own
+// page's (apiSameOrigin), before the route runs its reads and writes.
+func apiSameOriginOnly(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if !apiSameOrigin(r) {
+			http.Error(rw, "magpie's API answers magpie's own page only", http.StatusForbidden)
+			return
+		}
+		h.ServeHTTP(rw, r)
+	})
+}
+
+// originOfPage says whether origin is r's own page's: its host and port
+// are the request's, and its scheme is one this request can have come
+// over. The host is r.Host, or one a proxy in front says it came to
+// (forwardedHosts): nginx's default rewrites Host to the upstream's, and
+// then the browser's Origin names the public address only the proxy's
+// headers, or the page's configured public URL, still say.
+func originOfPage(origin string, r *http.Request) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		// "null" is not one of them, nor is a form no browser sends
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if slices.Contains(pageSchemes(r), scheme) {
+		for _, host := range append([]string{r.Host}, forwardedHosts(r)...) {
+			if sameHostPort(u.Host, host, scheme) {
+				return true
+			}
+		}
+	}
+	// and the page's own public address (MAGPIE_WEB_URL, else
+	// MAGPIE_PUBLIC_URL), on the scheme it names there
+	for _, p := range publicPageOrigins() {
+		if p.scheme == scheme && sameHostPort(u.Host, p.host, scheme) {
+			return true
+		}
+	}
+	return false
+}
+
+// forwardedHosts are the hosts a proxy in front says the page came to:
+// X-Forwarded-Host, then RFC 7239's Forwarded host=. The first of a list
+// is the client-facing one.
+func forwardedHosts(r *http.Request) []string {
+	var out []string
+	add := func(h string) {
+		h = strings.TrimSpace(strings.Trim(h, `"`))
+		if h != "" && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	if v := r.Header.Get("X-Forwarded-Host"); v != "" {
+		add(strings.Split(v, ",")[0])
+	}
+	if f := r.Header.Get("Forwarded"); f != "" {
+		for _, part := range strings.Split(strings.Split(f, ",")[0], ";") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(part), "="); ok && strings.EqualFold(k, "host") {
+				add(v)
+			}
+		}
+	}
+	return out
+}
+
+// pageOrigin is an address the page is reached at through a proxy.
+type pageOrigin struct{ scheme, host string }
+
+// publicPageOrigins are the page's own addresses behind a reverse proxy,
+// as docs/reference.md names them: MAGPIE_WEB_URL (the page's address
+// there), and MAGPIE_PUBLIC_URL (the public base a portless proxy URL
+// is). Each is paired with the scheme it was written with.
+func publicPageOrigins() []pageOrigin {
+	var out []pageOrigin
+	seen := map[string]bool{}
+	add := func(v string) {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			return
+		}
+		if !strings.Contains(v, "://") {
+			v = "https://" + v // MAGPIE_WEB_URL may be a bare host
+		}
+		u, err := url.Parse(v)
+		if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || u.RawQuery != "" || u.Fragment != "" {
+			return
+		}
+		scheme := strings.ToLower(u.Scheme)
+		key := scheme + "://" + strings.ToLower(u.Host)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, pageOrigin{scheme: scheme, host: u.Host})
+	}
+	add(os.Getenv("MAGPIE_WEB_URL"))
+	add(gateway.PublicURL())
+	return out
+}
+
+// pageSchemes are the schemes r's own page's Origin can carry. The
+// desktop window's is the one its transport names (ownWindow): wails://,
+// or http:// on Windows. A proxied browser page ends TLS before magpie, so
+// a forwarding header that says https names it; with nothing saying which,
+// both http and https are the page's, since a browser only sends the one
+// it was loaded over, and wails:// is one only a webview can send.
+func pageSchemes(r *http.Request) []string {
+	if scheme, _ := r.Context().Value(windowSchemeKey{}).(string); scheme != "" {
+		return []string{scheme}
+	}
+	if r.TLS != nil {
+		return []string{"https"}
+	}
+	if scheme := forwardedProto(r); scheme != "" {
+		return []string{scheme}
+	}
+	return []string{"http", "https", "wails"}
+}
+
+// forwardedProto is the scheme a proxy in front says the client used:
+// X-Forwarded-Proto, RFC 7239's Forwarded, or Cloudflare's Cf-Visitor.
+// The host a proxy says the page came to is forwardedHosts'.
+func forwardedProto(r *http.Request) string {
+	if v := r.Header.Get("X-Forwarded-Proto"); v != "" {
+		if s := strings.ToLower(strings.TrimSpace(strings.Split(v, ",")[0])); s == "http" || s == "https" {
+			return s
+		}
+	}
+	if f := r.Header.Get("Forwarded"); f != "" {
+		for _, part := range strings.Split(strings.Split(f, ",")[0], ";") {
+			if k, v, ok := strings.Cut(strings.TrimSpace(part), "="); ok && strings.EqualFold(k, "proto") {
+				if v = strings.ToLower(strings.Trim(strings.TrimSpace(v), `"`)); v == "http" || v == "https" {
+					return v
+				}
+			}
+		}
+	}
+	// Cf-Visitor: {"scheme":"https"}
+	if s := strings.ToLower(r.Header.Get("Cf-Visitor")); strings.Contains(s, `"scheme":"https"`) {
+		return "https"
+	} else if strings.Contains(s, `"scheme":"http"`) {
+		return "http"
+	}
+	return ""
+}
+
+// sameHostPort says hosts a and b are one host and port, as a browser's
+// Origin writes a default port out and a Host may leave it in (or the
+// other way round).
+func sameHostPort(a, b, scheme string) bool {
+	return originHostPort(a, scheme) == originHostPort(b, scheme)
+}
+
+func originHostPort(hp, scheme string) string {
+	hp = strings.ToLower(strings.TrimSpace(hp))
+	if hp == "" {
+		return ""
+	}
+	if h, p, err := net.SplitHostPort(hp); err == nil {
+		return net.JoinHostPort(strings.Trim(h, "[]"), p)
+	}
+	port := "80"
+	if scheme == "https" {
+		port = "443"
+	}
+	return net.JoinHostPort(strings.Trim(hp, "[]"), port)
 }
 
 // pluginPageRoutes are the routes of the plugins' pages and panels. web is

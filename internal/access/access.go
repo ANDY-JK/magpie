@@ -21,6 +21,7 @@ import (
 
 	"github.com/yetone/magpie/internal/edit"
 	"github.com/yetone/magpie/internal/filelock"
+	"github.com/yetone/magpie/internal/seal"
 	"github.com/yetone/magpie/internal/settings"
 )
 
@@ -208,7 +209,16 @@ func load() ([]Key, error) {
 		return nil, err
 	}
 	var keys []Key
-	err = json.Unmarshal(b, &keys)
+	// a generation sealed for the user (internal/seal, Windows) and a
+	// plain one an older magpie left are read alike
+	plain := seal.Plain(b)
+	if seal.Sealed(b) && seal.Sealed(plain) {
+		// another account's or machine's: unknown, and said so rather
+		// than a parse error, since moving it aside is what starting over
+		// takes
+		return nil, fmt.Errorf("%s is sealed and this account can't open it (another account's or computer's, or a damaged copy); move it aside to start over", Path())
+	}
+	err = json.Unmarshal(plain, &keys)
 	return keys, err
 }
 
@@ -730,5 +740,12 @@ func save(keys []Key) error {
 	if err := os.Chmod(Path(), 0o600); err != nil {
 		return err
 	}
-	return edit.WriteAtomic(Path(), append(b, '\n'))
+	// the keys are the gateway's own credentials: the generation is sealed
+	// for the user (internal/seal, Windows), so a copy of it read by
+	// another account or on another machine is unknown, never the keys
+	sealed, err := seal.Seal(append(b, '\n'))
+	if err != nil {
+		return err
+	}
+	return edit.WriteAtomic(Path(), sealed)
 }

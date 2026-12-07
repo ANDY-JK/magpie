@@ -17,7 +17,7 @@ func TestReplyModelFoldsMemberModel(t *testing.T) {
 	}
 	file := func() map[string]any {
 		t.Helper()
-		b, err := os.ReadFile(Path())
+		b, err := readPlain(Path())
 		if err != nil {
 			t.Fatal(err)
 		}

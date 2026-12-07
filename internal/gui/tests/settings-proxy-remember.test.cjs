@@ -1,10 +1,11 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // Custom proxy remembered (Zane on Discord): a SOCKS address with a login,
-// then Off or Auto, then Custom again shows the same address and login,
-// after a restart too. The page never sends the remembered copy itself:
-// settings.Save keeps it from the proxy, which the fixture does as Go does.
-// The settings state holds the login masked (settings.ForUI); the login
-// comes back from /api/settings/proxy, which the fixture serves as Go does.
+// then Off or Auto, then Custom again shows the same address, with the
+// login's username and a masked password, after a restart too. The page
+// never sends the remembered copy itself: settings.Save keeps it from the
+// proxy, which the fixture does as Go does. The settings state holds the
+// login masked (settings.ForUI); the route tells the password masked, as
+// Go serves it.
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
@@ -12,7 +13,18 @@ const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
 
 const assets = path.resolve(__dirname, "../assets");
-function server(lang, posts) {
+// the password the Go route shows a saved proxy's login with (api.go)
+const loginMask = "••••••••";
+// shownLogin is a saved proxy as /api/settings/proxy serves it: its login's
+// username, the password masked.
+function shownLogin(v) {
+  if (!v) return v || "";
+  const [, scheme = "", auth, rest] = /^([a-z][\w+.-]*:\/\/)?([^/?#]*)(.*)$/is.exec(v.trim());
+  const at = auth.lastIndexOf("@"), info = at < 0 ? "" : auth.slice(0, at), c = info.indexOf(":");
+  if (at < 0 || c < 0) return v;
+  return scheme + info.slice(0, c + 1) + encodeURIComponent(loginMask) + "@" + auth.slice(at + 1) + rest;
+}
+function server(lang, posts, shown = []) {
   let cur = {
     theme: "light", lang, tray: "panel", currency: "usd", textSize: 100,
     proxy: "", proxyNow: "", proxySource: "none",
@@ -39,7 +51,12 @@ function server(lang, posts) {
       }
       return json(state());
     }
-    if (url.pathname === "/api/settings/proxy") return json({ proxy: cur.proxy || "", proxyCustom: cur.proxyCustom || "" });
+    if (url.pathname === "/api/settings/proxy") {
+      const login = (v) => !!v && shownLogin(v).includes(encodeURIComponent(loginMask) + "@");
+      const out = { proxy: shownLogin(cur.proxy || ""), proxyCustom: shownLogin(cur.proxyCustom || ""), proxyLogin: login(cur.proxy), proxyCustomLogin: login(cur.proxyCustom) };
+      shown.push(out);
+      return json(out);
+    }
     if (url.pathname === "/api/plugins") return json({ plugins: [] });
     if (url.pathname === "/api/usage/quotas") return json([]);
     if (url.pathname === "/api/groups") return json({ groups: [], models: [] });
@@ -68,9 +85,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const page = await context.newPage();
       page.setDefaultTimeout(4000);
       page.setDefaultNavigationTimeout(60000);
-      const posts = [], errors = [];
+      const posts = [], errors = [], shown = [];
       page.on("pageerror", (e) => errors.push(e.message));
-      await page.route("**/*", server(lang, posts));
+      await page.route("**/*", server(lang, posts, shown));
       await page.goto("http://magpie.test/?view=settings&tab=network");
       const box = page.locator("#proxySegs");
       const address = box.locator("input.proxy");
@@ -91,7 +108,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await mode(l.custom).click();
         assert.equal(await address.inputValue(), "socks5://127.0.0.1:1080", why);
         assert.equal(await user.inputValue(), "名 a@b", why);
-        assert.equal(await pass.inputValue(), "p@ss 密", why);
       };
 
       const login = "socks5://%E5%90%8D%20a%40b:p%40ss%20%E5%AF%86@127.0.0.1:1080";
@@ -108,14 +124,22 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await pass.press("Escape");
       assert.equal(posts.length, offSaves, "Escape keeps Off");
 
+      const echo = page.waitForResponse((r) => r.url().endsWith("/api/settings/proxy"));
       await page.reload(); // a restart: the copy is the server's, not the page's
+      await echo;
+      // the route tells the login's username and a masked password, never
+      // the password, and the page draws it
+      const last = shown.at(-1) || {};
+      assert(last.proxyCustom?.includes(encodeURIComponent(loginMask) + "@"), `the route shows no mask: ${JSON.stringify(last)}`);
+      assert(!last.proxyCustom?.includes("p%40ss%20%E5%AF%86"), "the route shows the password");
       await restored("after Off and a restart");
       await pass.press("Escape");
 
       await saved(() => mode(l.auto).click(), "");
       await restored("after Auto");
-      // leaving the restored fields puts the proxy back in force
-      await saved(() => pass.press("Enter"), login);
+      // leaving the restored fields puts the proxy back in force, with the
+      // mask it was shown (the server keeps the saved password)
+      await saved(() => pass.press("Enter"), shownLogin(login));
 
       // a draft never saved is not what Custom brings back
       await address.fill("socks5://127.0.0.1:2080");

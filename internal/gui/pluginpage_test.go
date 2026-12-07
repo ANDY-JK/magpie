@@ -76,7 +76,7 @@ func pageMux() http.Handler {
 	mux.HandleFunc("GET /api/state", func(rw http.ResponseWriter, r *http.Request) {
 		writeJSON(rw, map[string]string{"secret": "the window's"})
 	})
-	return noFramedAPI(mux)
+	return apiSameOriginOnly(mux)
 }
 
 func do(h http.Handler, r *http.Request) *httptest.ResponseRecorder {
@@ -285,14 +285,16 @@ func TestPluginPageStartsItsHost(t *testing.T) {
 }
 
 // The desktop window's /api has no key: what keeps a plugin's page off it
-// is that every way a sandboxed frame can ask is turned away, a fetch
-// (Origin: null), a frame of /api, another site's page; the window's own
-// requests, and a link opened from elsewhere, go on.
+// is that every way a sandboxed frame or another page can ask is turned
+// away — a fetch (Origin: null), a frame of /api, another site's page, and
+// another page on this computer's other port (same-site) — while the
+// window's own requests, and a link opened from elsewhere, go on.
 func TestPluginPageNoAPI(t *testing.T) {
 	pagePlugins(t)
 	h := pageMux()
 	ask := func(set map[string]string) int {
 		r := httptest.NewRequest("GET", "/api/state", nil)
+		r.Host = "127.0.0.1:3437"
 		for k, v := range set {
 			r.Header.Set(k, v)
 		}
@@ -304,6 +306,9 @@ func TestPluginPageNoAPI(t *testing.T) {
 		{"Sec-Fetch-Dest": "iframe", "Sec-Fetch-Site": "same-origin"},
 		{"Sec-Fetch-Dest": "image", "Sec-Fetch-Site": "cross-site"},
 		{"Sec-Fetch-Dest": "script", "Sec-Fetch-Site": "cross-site"},
+		{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "document"},
+		{"Sec-Fetch-Site": "same-site", "Sec-Fetch-Dest": "empty"},
+		{"Origin": "http://127.0.0.1:50000", "Sec-Fetch-Site": "same-site"},
 	} {
 		if code := ask(c); code != http.StatusForbidden {
 			t.Errorf("%v: %d", c, code)
@@ -318,7 +323,7 @@ func TestPluginPageNoAPI(t *testing.T) {
 	for _, c := range []map[string]string{
 		{},
 		{"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "empty", "Origin": "http://127.0.0.1:3437"},
-		{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "document"},
+		{"Sec-Fetch-Site": "none", "Sec-Fetch-Dest": "document"},
 	} {
 		if code := ask(c); code != 200 {
 			t.Errorf("%v: %d", c, code)

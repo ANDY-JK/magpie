@@ -233,9 +233,11 @@ func TestAutoRestoreRoundTripAndUndo(t *testing.T) {
 	if err != nil || a == nil {
 		t.Fatal(a, err)
 	}
-	// then the setup changes: another address, theme and profile
+	// then the setup changes: another path on the same host (an auto
+	// backup carries no keys, so another host would rightly come back
+	// keyless: Save clears the old key for it), theme and profile
 	p, _ := provider.Find("acme")
-	p.Chat = "https://changed.example.com/v1"
+	p.Chat = "https://acme.example.com/v2"
 	if err := provider.Save(*p); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +273,7 @@ func TestAutoRestoreRoundTripAndUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	p, _ = provider.Find("acme")
-	if p.Chat != "https://changed.example.com/v1" || p.Key != "sk-acme" {
+	if p.Chat != "https://acme.example.com/v2" || p.Key != "sk-acme" {
 		t.Fatalf("acme after the undo: %+v", p)
 	}
 	if s := settings.Load(); s.Theme != "light" {
@@ -291,7 +293,7 @@ func TestAutoRestoreNeedsTheBackupFirst(t *testing.T) {
 		t.Fatal(a, err)
 	}
 	p, _ := provider.Find("acme")
-	p.Chat = "https://changed.example.com/v1"
+	p.Chat = "https://acme.example.com/v2"
 	if err := provider.Save(*p); err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +308,7 @@ func TestAutoRestoreNeedsTheBackupFirst(t *testing.T) {
 	if _, _, err := AutoRestore(a.Name, "test"); err == nil {
 		t.Fatal("restored with no backup of what was here")
 	}
-	if p, _ := provider.Find("acme"); p.Chat != "https://changed.example.com/v1" {
+	if p, _ := provider.Find("acme"); p.Chat != "https://acme.example.com/v2" {
 		t.Fatalf("acme put back anyway: %+v", p)
 	}
 	if _, _, err := AutoRestore("../settings.json", "test"); err == nil {

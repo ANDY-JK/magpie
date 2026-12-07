@@ -2,7 +2,6 @@ package access
 
 import (
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -66,7 +65,7 @@ func TestKeyModelsKept(t *testing.T) {
 	if _, err := Update("models-key", Change{Key: id, Models: []string{"openai/gpt-5", "anthropic/*"}}); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(Path())
+	b, _ := readPlain(Path())
 	if !strings.Contains(string(b), `"models": [`) {
 		t.Fatal("caller-keys.json", string(b))
 	}
@@ -84,7 +83,7 @@ func TestKeyModelsKept(t *testing.T) {
 	if who, _ := Authenticate(secret); who.Restricted() {
 		t.Fatal("every model kept a list", who)
 	}
-	if b, _ := os.ReadFile(Path()); strings.Contains(string(b), `"models"`) {
+	if b, _ := readPlain(Path()); strings.Contains(string(b), `"models"`) {
 		t.Fatal("an empty list written", string(b))
 	}
 }

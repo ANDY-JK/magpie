@@ -33,7 +33,7 @@ func TestTrayUsagesMigrate(t *testing.T) {
 	if err := Save(s); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(Path())
+	b, _ := readPlain(Path())
 	s = Load()
 	if !slices.Equal(s.TrayUsages, []string{"codex|x@y.z", "claude|a@b.c"}) || s.TrayUsage != "codex|x@y.z" {
 		t.Fatalf("several: %q %q\n%s", s.TrayUsages, s.TrayUsage, b)

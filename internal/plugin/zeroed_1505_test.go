@@ -74,8 +74,10 @@ func TestZeroedPluginAuthReadFromBackup(t *testing.T) {
 	if len(kept) != 1 {
 		t.Fatalf("the zeroed file not kept aside: %v", kept)
 	}
-	if got, _ := os.ReadFile(kept[0]); !bytes.Equal(got, zeroedAuth) {
-		t.Fatalf("kept %d bytes", len(got))
+	if got, _ := os.ReadFile(kept[0]); !authEncrypted(got) {
+		t.Fatalf("the zeroed file kept aside isn't sealed: %d bytes", len(got))
+	} else if plain, err := decryptAuth(got); err != nil || !bytes.Equal(plain, zeroedAuth) {
+		t.Fatalf("kept %d bytes that don't open as the zeroed file: %v", len(got), err)
 	}
 	for wait := time.Now().Add(5 * time.Second); len(lastgood.Recovered()) == 0 && time.Now().Before(wait); {
 		time.Sleep(20 * time.Millisecond)

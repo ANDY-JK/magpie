@@ -315,6 +315,11 @@ func writeLogins(ls []savedLogin) error {
 	if err != nil {
 		sealFellBack("logins.json", err)
 		sealed = plain
+	} else if err := lastgood.SealBackups(loginsPath(), 0o600); err != nil {
+		// the generation before, and any bad copy beside it, are sealed
+		// with the new one: a plaintext .bak an older magpie kept holds the
+		// sign-ins' refresh tokens
+		return err
 	}
 	if err := writePrivate(loginsPath(), sealed); err != nil {
 		return err

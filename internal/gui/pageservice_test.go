@@ -113,7 +113,7 @@ func servicePlugins(t *testing.T, service string, options map[string]any) {
 func serviceMux(web bool) http.Handler {
 	mux := http.NewServeMux()
 	pluginPageRoutes(mux, web)
-	return noFramedAPI(mux)
+	return apiSameOriginOnly(mux)
 }
 
 func listed(t *testing.T, h http.Handler) pluginPage {

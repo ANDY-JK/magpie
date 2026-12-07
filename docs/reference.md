@@ -3599,7 +3599,12 @@ magpie's folder, `~/.config/magpie`, is kept flat on purpose: backups,
 sync, Docker volume mounts and older magpies all find each file by its
 name there (#2028). Below, each file says what it is for. A `.lock`
 beside a file is held while it is written, across magpies; a `.bak` is
-the copy made before a write.
+the copy made before a write. On Windows the files that hold credentials
+are sealed for the user (`internal/seal`, DPAPI): a copy of one read by
+another account of the machine, or on another machine, is unknown, never
+the keys or sign-ins, and so are their `.bak` and `.bad-<time>` copies
+(an older magpie's are sealed at start-up). Off Windows the seal is the
+identity and the bytes are the files they always were.
 
 What you set:
 
