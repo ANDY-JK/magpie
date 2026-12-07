@@ -15860,12 +15860,19 @@ async function providerAction(action, body, okMsg, base = "provider/") {
     const was = editing;
     providers = await api(base + action, body);
     dropSigningIn(was); // saved or removed, the editor takes its sign-in with it
-    editing = null;
+    // a save that cleared the key saved for the old address (keyCleared)
+    // keeps the editor open: its notice says why, and the field it emptied
+    // is where the key for the new address goes. A rename saves it under
+    // the new id, while the editor was opened on the old one.
+    const cleared = action === "save" && providers.keyCleared === true;
+    const keep = cleared && typeof was === "string" ? body.id || was : null;
+    editing = keep && providers.providers?.some((p) => p.id === keep) ? keep : null;
     draft = null;
     importing = null;
     adding = false;
     presetQuery = "";
     renderProviders();
+    if (editing && cleared) keyClearedNotice();
     state = await api("state");
     renderAgents();
     saidMoved(okMsg);
@@ -15887,6 +15894,23 @@ async function providerAction(action, body, okMsg, base = "provider/") {
     if (!editorError(e.message, "err")) statusErr(e);
     for (const b of document.querySelectorAll(".editor .busy")) doneSaving(b);
   }
+}
+
+// keyClearedNotice says, in the open provider editor, that saving another
+// address cleared the key saved for the old one, and that the field it
+// emptied is where the new address's key goes. It stays until dismissed;
+// the editor it was drawn in is the state it needs.
+function keyClearedNotice() {
+  const ed = document.querySelector(".editor");
+  if (!ed) return;
+  const box = el("div", "warnbox"), close = el("button", "text", t("Got it"));
+  box.setAttribute("role", "status");
+  close.type = "button";
+  close.style.marginLeft = "8px";
+  close.onclick = () => box.remove();
+  box.append(el("span", "", t("The address changed, so the old key was cleared; fill in a key for the new address.")), close);
+  const bar = ed.querySelector(":scope > .bar");
+  bar ? bar.before(box) : ed.append(box);
 }
 
 // saving shows a button's save under way, a spinner and what it is doing in

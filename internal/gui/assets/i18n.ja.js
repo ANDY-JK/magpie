@@ -2114,6 +2114,7 @@ I18N.ja = Object.assign(I18N.ja || {}, {
     "Cancel": "キャンセル",
     "Save": "保存",
     "{name} saved": "{name} を保存しました",
+    "The address changed, so the old key was cleared; fill in a key for the new address.": "アドレスが変わったため、以前のキーは消去されました。新しいアドレスのキーを入力してください。",
     "{masked} · paste a new key to replace it": "{masked} · 置き換えるには新しいキーを貼り付け",
     "optional for local servers": "ローカルサーバーでは任意",
     "optional: free models need no key": "任意：無料モデルにはキー不要",

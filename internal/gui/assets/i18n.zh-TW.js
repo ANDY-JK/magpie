@@ -2133,6 +2133,7 @@ I18N["zh-TW"] = Object.assign(I18N["zh-TW"] || {}, {
     "Cancel": "取消",
     "Save": "儲存",
     "{name} saved": "已儲存 {name}",
+    "The address changed, so the old key was cleared; fill in a key for the new address.": "已換位址，舊 key 已清空；請給新位址填 key",
     "{masked} · paste a new key to replace it": "{masked} · 貼上新金鑰以替換",
     "optional for local servers": "本地服務可不填",
     "optional: free models need no key": "可不填：免費模型無需金鑰",

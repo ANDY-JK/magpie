@@ -82,8 +82,20 @@ func balanced(src string) int {
 	return len(src)
 }
 
+// cliOnlyKeys are settings `magpie settings` sets that no page sends: the
+// gateway's own switches, each set on its own (settingsapi's list says so).
+// A page that takes one over sends it and drops it from here.
+var cliOnlyKeys = map[string]string{
+	"modelFidelity": "the gateway's fidelity: avoid, or off",
+	"autoGuardian":  "the gateway's groups' guardian",
+	"healthPersist": "the scores' keep across restarts",
+	"autoCapProbe":  "the background capability probes",
+	"refusalWords":  "a refusal read from the reply's own words",
+}
+
 // Every key the pages send POST /api/settings is one `magpie settings`
-// sets, and every one it sets is one the pages send.
+// sets, and every one it sets is one the pages send or one of the CLI's
+// own.
 func TestSettingsCLISetsWhatTheWindowSaves(t *testing.T) {
 	gui := guiSettingsKeys(t)
 	// spread into a save's body, not keys of it
@@ -94,8 +106,19 @@ func TestSettingsCLISetsWhatTheWindowSaves(t *testing.T) {
 		}
 	}
 	for _, k := range settingsapi.Keys {
+		if _, own := cliOnlyKeys[k]; own {
+			continue
+		}
 		if !slices.Contains(gui, k) {
 			t.Errorf("`magpie settings` sets %q, which no page sends", k)
+		}
+	}
+	for k := range cliOnlyKeys {
+		if !slices.Contains(settingsapi.Keys, k) {
+			t.Errorf("cliOnlyKeys names %q, which `magpie settings` doesn't set", k)
+		}
+		if slices.Contains(gui, k) {
+			t.Errorf("the window sends %q: take it out of cliOnlyKeys", k)
 		}
 	}
 }
@@ -245,6 +268,12 @@ var notYet = map[string]string{
 	"GET /api/archive/file":                      S2, // archive.go
 	"POST /api/archive/export":                   S2, // archive.go
 	"POST /api/settings/archive":                 S2, // archive.go
+	"GET /api/assets":                            W,  // assets.go: the Assets page's own ledger
+	"GET /api/assets/snapshots":                  W,  // assets.go
+	"POST /api/assets/archive":                   W,  // assets.go
+	"POST /api/assets/delete":                    W,  // assets.go
+	"POST /api/assets/save":                      W,  // assets.go
+	"POST /api/assets/snapshot":                  W,  // assets.go
 	"GET /api/web-page":                          W,  // apppage.go
 	"POST /api/web-page":                         W,  // apppage.go
 	"GET /api/plugins/builtin":                   P,  // builtins.go
@@ -258,6 +287,7 @@ var notYet = map[string]string{
 	"GET /api/context/text":                      W,  // context.go
 	"GET /api/dev/wait":                          W,  // dev_on.go
 	"POST /api/dev/import":                       W,  // dev_on.go
+	"GET /api/doctor/model-catalogs":             W,  // doctor_models.go: the Doctor page reads the local apps' lists
 	"GET /api/fonts":                             W,  // fonts.go
 	"POST /api/settings/gateway-mode":            S2, // gatewaymode.go
 	"POST /api/gateway/restart":                  A,  // gateway_takeover.go
@@ -367,6 +397,8 @@ var notYet = map[string]string{
 	"POST /api/sessions/terminal":                W,  // sessions.go
 	"GET /api/model-loads":                       U,  // speeds.go
 	"GET /api/model-speeds":                      U,  // speeds.go
+	"GET /api/model-stats":                       U,  // modelstats.go: the Doctor's model page, from usage
+	"GET /api/doctor/availability":               U,  // trace.go: the Doctor's fold of today's routes
 	"GET /api/gateway/held/{name}":               U,  // trace.go
 	"GET /api/gateway/history":                   U,  // trace.go
 	"GET /api/gateway/route":                     U,  // trace.go
@@ -383,7 +415,6 @@ var notYet = map[string]string{
 	"GET /api/usage/hourly":                      U,  // usage.go
 	"GET /api/usage/quotas/history/holds":        U,  // usage.go
 	"GET /api/usage/requests":                    U,  // usage.go
-	"GET /api/usage/rank":                        U,  // usage.go: the Ranking tab's period, providers and models
 	"GET /api/usage/requests/content":            U,  // usage.go
 	"POST /api/usage/checkin-account":            U,  // usage.go: one account now; `magpie accounts checkin` does every account
 	"POST /api/usage/clear":                      U,  // usage.go

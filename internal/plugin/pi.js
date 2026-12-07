@@ -534,10 +534,18 @@ export async function load(h, list) {
   }
   // piCaller is the pi package whose hook is running: every runtime call it
   // makes runs inside it (packageRuntime), so the credential store knows
-  // whose providers are being read. Outside a package's hook (pi's own
-  // runtime at create) there is no caller and the store reads what it knows,
-  // as pi's availability refresh does.
+  // whose providers are being read. Outside a package's hook — pi's own
+  // runtime at create — there is no caller, and the store then reads,
+  // lists and changes nothing: pi's availability refresh runs inside a
+  // package's models hook (packageRuntime), so a package that kept the
+  // store for use outside its hook gets no sibling's sign-in either.
   const piCaller = new AsyncLocalStorage()
+  // noPackage is the caller a runner's session event runs as when the
+  // package that registered it is unknown: it serves no provider, so a
+  // handler reached with it reads and changes nothing. Every runner this
+  // host binds has its package; this only guards the event from running
+  // with no caller, where the store used to answer for every package.
+  const noPackage = "\u0000no pi package"
   // packageRuntime is pi's runtime as one package's hooks call it: each call
   // runs with that package as the caller (across its awaits and timers), so
   // the credential store reads only the providers that package registered.
@@ -553,35 +561,36 @@ export async function load(h, list) {
   function credentialKey(id, what) {
     const spec = specOf.get(id)
     if (!spec) throw new Error(`${what}: ${id} is not a provider a pi plugin serves`)
-    // the caller, when a package's hook or session event is running, may
-    // change only the providers it registered: the target id's own spec
-    // alone let one package write a registered sibling's account
+    // only the package that registered the id may change its sign-in: a
+    // call with no caller (pi's own runtime outside a hook, or extension
+    // code that kept the store) changes nothing, and neither does one from
+    // another package — the target id's own spec alone let one package write
+    // a registered sibling's account
     const caller = piCaller.getStore()
-    if (caller !== undefined && caller !== spec) throw new Error(`${what}: ${id} is not a provider ${caller} serves`)
+    if (caller === undefined) throw new Error(`${what}: ${id} is not a provider a running pi package serves`)
+    if (caller !== spec) throw new Error(`${what}: ${id} is not a provider ${caller} serves`)
     return h.authKeyFor(id, spec, what)
   }
   const credentials = {
-    // a read is pi's runtime asking for a sign-in, not a plugin's write: a
-    // provider no pi package registered answers as unknown, and a package's
-    // hook reads only the providers that package registered — not a sibling
-    // package's account, nor another subscription's.
+    // a read is pi's runtime asking for a sign-in, in the scope of the
+    // package whose hook or session event is running: no caller reads
+    // nothing (pi's own runtime at create asks before any provider is
+    // registered), and a package's hook reads only the providers that
+    // package registered — not a sibling package's account, nor another
+    // subscription's.
     async read(id) {
       const caller = piCaller.getStore()
-      if (caller !== undefined) {
-        if (!served.get(caller)?.has(id)) return undefined
-      } else if (!specOf.has(id)) {
-        return undefined
-      }
+      if (caller === undefined || !served.get(caller)?.has(id)) return undefined
       return toPi(h.readAuth(h.keyFor(id)))
     },
-    // pi's list is the providers the caller registered (all of them outside
-    // a package's hook), each its own account's type: what other pi packages
-    // or other subscriptions have is not this one's to see.
+    // pi's list is the providers the caller registered, each its own
+    // account's type: what other pi packages or other subscriptions have is
+    // not this one's to see, and a caller outside a package sees none.
     async list() {
       const caller = piCaller.getStore()
-      const ids = caller === undefined ? specOf.keys() : served.get(caller) ?? []
+      if (caller === undefined) return []
       const out = []
-      for (const id of ids) {
+      for (const id of served.get(caller) ?? []) {
         const a = toPi(h.readAuth(id))
         if (a) out.push({ providerId: id, type: a.type })
       }
@@ -659,8 +668,10 @@ export async function load(h, list) {
       // or writing credentials is held to the providers that package
       // registered, as its hooks are
       const emit = () => runner.emit({ type: "session_start", reason })
-      const spec = packageSpec.get(runner)
-      const run = spec === undefined ? emit() : piCaller.run(spec, emit)
+      // every runner in fresh was given its package when it was bound; an
+      // unknown one runs in no package's scope rather than with no caller,
+      // where a session_start handler could reach every registered provider
+      const run = piCaller.run(packageSpec.get(runner) ?? noPackage, emit)
       run
         .catch(() => {})
         .then(() => {
@@ -686,10 +697,10 @@ export async function load(h, list) {
       // while the runtime registers them is this package's, not unknown
       for (const id of ids) specOf.set(id, p.spec)
       for (const id of ids) serve(p.spec, id)
-      const runner = bind(pi, r, mr, none, h, p.spec)
+      const runner = piCaller.run(p.spec, () => bind(pi, r, mr, none, h, p.spec))
       for (const id of ids) runners.set(id, runner)
       if (runner) packageSpec.set(runner, p.spec)
-      const hooks = [...new Set(ids)].map((id) => ({ spec: p.spec, target: p.target, hooks: hooksOf(hp, packageRuntime(mr, p.spec), ai, id) }))
+      const hooks = [...new Set(ids)].map((id) => ({ spec: p.spec, target: p.target, hooks: hooksOf(hp, packageRuntime(mr, p.spec), ai, id, (fn) => piCaller.run(p.spec, fn)) }))
       out.push({ spec: p.spec, hooks })
     } catch (e) {
       out.push({ spec: p.spec, error: String(e?.stack ?? e) })
@@ -706,7 +717,9 @@ export async function load(h, list) {
 // their events (session_start) are given pi's context, with no session
 // and no tools of its own, and a UI only for a sign-in's questions.
 // Without pi's runner the providers are registered as they were loaded,
-// and nothing later reaches them.
+// and nothing later reaches them. It runs as the package's own (load's
+// piCaller), so a registration that reads a sign-in reads only the
+// providers that package registered.
 function bind(pi, r, mr, cwd, h, spec) {
   const flush = () => {
     for (const x of r.runtime?.pendingProviderRegistrations ?? []) mr.registerProvider(x.name, x.config)
@@ -928,9 +941,9 @@ function loopbackRedirect(url) {
   }
 }
 
-// a sign-in under way: pi's login runs, and what it asks or shows comes
-// out as events, one at a time
-function startLogin(oauth) {
+// a sign-in under way: pi's login runs as its package's (scoped), and what
+// it asks or shows comes out as events, one at a time
+function startLogin(oauth, scoped) {
   const ctl = new AbortController()
   const timer = setTimeout(() => ctl.abort(new Error("the sign-in timed out")), LOGIN_WAIT)
   const run = { ctl, n: 0, asked: null, url: null, shown: [], waiters: [], result: null, done: false }
@@ -955,7 +968,7 @@ function startLogin(oauth) {
     },
   }
   run.promise = Promise.resolve()
-    .then(() => asking.run(interaction, () => oauth.login(interaction)))
+    .then(() => asking.run(interaction, () => scoped(() => oauth.login(interaction))))
     .then(
       (c) => (run.result = { ...c, type: "success" }),
       (e) => (run.result = { type: "failed", error: String(e?.message ?? e) }),
@@ -982,7 +995,10 @@ function promptOf(run) {
   }
 }
 
-function hooksOf(h, mr, ai, id) {
+// hooksOf builds one provider's hooks; scoped runs pi's own sign-in code
+// as the package's (piCaller), so a login or renewal that keeps or reads a
+// sign-in touches only that package's providers.
+function hooksOf(h, mr, ai, id, scoped) {
   const prov = () => mr.getProvider(id)
   const runs = new Map() // method index → its sign-in under way
 
@@ -1003,7 +1019,7 @@ function hooksOf(h, mr, ai, id) {
         // asked with nothing answered: a sign-in begun afresh
         if (!run || run.done || (!answered && !Object.keys(inputs).length)) {
           run?.ctl.abort(new Error("Login cancelled"))
-          run = startLogin(a.oauth)
+          run = startLogin(a.oauth, scoped)
           runs.set(index, run)
         }
         if (answered) {
@@ -1017,7 +1033,7 @@ function hooksOf(h, mr, ai, id) {
       m.authorize = async () => {
         let run = runs.get(index)
         if (!run || (run.done && run.result?.type !== "success" && !run.url)) {
-          run = startLogin(a.oauth)
+          run = startLogin(a.oauth, scoped)
           runs.set(index, run)
         }
         while (!run.url && !run.done) {
@@ -1073,7 +1089,7 @@ function hooksOf(h, mr, ai, id) {
     async refresh(stored) {
       const oauth = prov()?.auth?.oauth
       if (!oauth?.refresh) return undefined
-      const { type: _t, ...c } = await oauth.refresh({ ...stored, type: "oauth" })
+      const { type: _t, ...c } = await scoped(() => oauth.refresh({ ...stored, type: "oauth" }))
       return c
     },
   }

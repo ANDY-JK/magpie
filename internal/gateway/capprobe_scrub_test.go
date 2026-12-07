@@ -57,3 +57,76 @@ func TestOldCapsIdentityScrubbedOnRead(t *testing.T) {
 		t.Fatalf("caps.json wasn't written back washed: %s", onDisk)
 	}
 }
+
+// caps.json may hold the key a vendor echoed in the words a probe was kept
+// with, not only in the model's self-report: it is washed when the file is
+// read, and written back, so the key doesn't stay on the disk and the
+// pickers' "Probed …: said" line never shows it.
+func TestOldCapsSaidScrubbedOnRead(t *testing.T) {
+	fresh(t)
+	resetCapProbes()
+	t.Cleanup(resetCapProbes)
+	const key = "sk-proj-Hq3vX9tLm2Wc8RzK4nYp"
+	body := `{"records":{"p\u0000m":{"at":"2026-12-01T00:00:00Z","ok":false,"said":"it failed with ` + key + `"}}}`
+	if err := os.MkdirAll(filepath.Dir(capProbePath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(capProbePath(), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// a fresh process's first look at the file
+	capProbesLoaded.Lock()
+	capProbesLoaded.from = map[string]bool{}
+	capProbesLoaded.Unlock()
+	loadCapProbes()
+	at, ok := CapProbeOf("p").Models["m"]
+	if !ok {
+		t.Fatal("the record didn't read")
+	}
+	if strings.Contains(at.Said, key) {
+		t.Fatalf("the old said kept the key: %q", at.Said)
+	}
+	if !strings.Contains(at.Said, "[REDACTED") {
+		t.Fatalf("the old said isn't scrubbed: %q", at.Said)
+	}
+	// the washed record is written back, not only shown washed until the
+	// next probe happens to finish
+	onDisk, err := os.ReadFile(capProbePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(onDisk), key) {
+		t.Fatalf("the key is still in caps.json: %s", onDisk)
+	}
+	if !strings.Contains(string(onDisk), "REDACTED") {
+		t.Fatalf("caps.json wasn't written back washed: %s", onDisk)
+	}
+}
+
+// What a probe keeps is washed before it is recorded: a vendor's echo of
+// the key in the words it said or in the model's self-report never reaches
+// caps.json nor the pickers' probe line.
+func TestCapProbeDoneScrubsSaidAndIdentity(t *testing.T) {
+	fresh(t)
+	resetCapProbes()
+	t.Cleanup(resetCapProbes)
+	const key = "sk-proj-Hq3vX9tLm2Wc8RzK4nYp"
+	capProbesDone(capProbeKey{"p", "m"}, false, "it failed with "+key, "I am "+key)
+	at, ok := CapProbeOf("p").Models["m"]
+	if !ok {
+		t.Fatal("the record wasn't kept")
+	}
+	if strings.Contains(at.Said, key) || strings.Contains(at.Identity, key) {
+		t.Fatalf("the record kept the key: %+v", at)
+	}
+	if !strings.Contains(at.Said, "[REDACTED") || !strings.Contains(at.Identity, "[REDACTED") {
+		t.Fatalf("the record isn't scrubbed: %+v", at)
+	}
+	onDisk, err := os.ReadFile(capProbePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(onDisk), key) {
+		t.Fatalf("the key is in caps.json: %s", onDisk)
+	}
+}

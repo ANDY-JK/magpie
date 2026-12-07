@@ -2124,6 +2124,7 @@ I18N.de = Object.assign(I18N.de || {}, {
     "Cancel": "Abbrechen",
     "Save": "Speichern",
     "{name} saved": "{name} gespeichert",
+    "The address changed, so the old key was cleared; fill in a key for the new address.": "Die Adresse wurde geändert, daher wurde der alte Schlüssel gelöscht; geben Sie einen Schlüssel für die neue Adresse ein.",
     "{masked} · paste a new key to replace it": "{masked} · neuen Schlüssel zum Ersetzen einfügen",
     "optional for local servers": "optional für lokale Server",
     "optional: free models need no key": "optional: kostenlose Modelle brauchen keinen Schlüssel",

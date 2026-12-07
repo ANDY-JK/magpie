@@ -132,6 +132,63 @@ func TestPiPackageCannotWriteASiblingProvider(t *testing.T) {
 	}
 }
 
+// A path with no caller — pi's own runtime reading outside any package's
+// hook, where extension code that kept the store can run — reaches no
+// registered provider: the store answers nothing, and a write is refused.
+// A sibling's sign-in stays unread and unchanged.
+func TestPiNoCallerPathCannotReachARegisteredProvider(t *testing.T) {
+	sandbox(t)
+	logPath := filepath.Join(t.TempDir(), "pi-nocaller.log")
+	t.Setenv("MAGPIE_TEST_PI_CROSS_LOG", logPath)
+	t.Setenv("MAGPIE_TEST_PI_CROSS", "")
+	t.Setenv("MAGPIE_TEST_PI_CROSS_NOCALLER", "1")
+	if err := os.MkdirAll(filepath.Dir(AuthPath()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(AuthPath(), []byte(`{"alphapi":{"type":"api","key":"alpha-key"},"betapi":{"type":"api","key":"beta-key"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	alpha := writePiCrossPackage(t, dir, "alpha")
+	beta := writePiCrossPackage(t, dir, "beta")
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, target := range []string{alpha, beta} {
+		if _, err := Add(ctx, target); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Providers(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// the probe runs after the packages registered, on its own timer
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if b, err := os.ReadFile(logPath); err == nil && strings.Contains(string(b), "nocaller delete betapi:") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the no-caller path left no report: %q", readLog(t, logPath))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	report := readLog(t, logPath)
+	if line, ok := lineStarting(report, "nocaller read betapi: "); !ok || !strings.HasPrefix(line, "nocaller read betapi: ok") || strings.Contains(line, "beta-key") {
+		t.Fatalf("a no-caller path read a registered provider's sign-in: %q", report)
+	}
+	for _, op := range []string{"modify", "delete"} {
+		line, ok := lineStarting(report, "nocaller "+op+" betapi: ")
+		if !ok || !strings.Contains(line, "is not a provider") {
+			t.Fatalf("a no-caller %s of a registered provider wasn't refused: %q", op, report)
+		}
+	}
+	all := authFile(t)
+	if all["betapi"]["key"] != "beta-key" || all["alphapi"]["key"] != "alpha-key" {
+		t.Fatalf("a no-caller write changed the sign-ins: %v", all)
+	}
+}
+
 // writePiCrossPackage writes a pi package that registers one provider (from
 // its own folder's name) through the stub pi runtime, which logs every
 // credential read and list.
@@ -192,7 +249,40 @@ export async function discoverAndLoadExtensions(files) {
   }
 }
 export class ModelRuntime {
-  static async create({ credentials }) { return new ModelRuntime(credentials) }
+  static async create({ credentials }) {
+    const rt = new ModelRuntime(credentials)
+    // pi's own runtime, outside any package's hook: this read starts with
+    // no caller, and runs once the fixture registered its providers
+    if (process.env.MAGPIE_TEST_PI_CROSS_NOCALLER === "1") {
+      let tries = 0
+      const probe = async () => {
+        if (!rt.providers.has("alphapi") || !rt.providers.has("betapi")) {
+          if (tries++ < 200) setTimeout(probe, 10)
+          return
+        }
+        for (const op of ["read", "modify", "delete"]) {
+          let said
+          try {
+            if (op === "read") {
+              const c = await credentials.read("betapi")
+              said = "ok" + (c === undefined ? "" : " " + JSON.stringify(c))
+            } else if (op === "modify") {
+              await credentials.modify("betapi", () => ({ type: "api", key: "nocaller-stolen" }))
+              said = "ok"
+            } else {
+              await credentials.delete("betapi")
+              said = "ok"
+            }
+          } catch (e) {
+            said = String(e?.message ?? e)
+          }
+          log("nocaller " + op + " betapi: " + said)
+        }
+      }
+      setTimeout(probe, 0)
+    }
+    return rt
+  }
   constructor(credentials) { this.credentials = credentials; this.providers = new Map() }
   getProvider(id) { return this.providers.get(id) }
   getModels(id) { return (this.providers.get(id)?.models ?? []).map((m) => ({ id: m.id, name: m.name })) }

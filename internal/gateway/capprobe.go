@@ -204,12 +204,14 @@ func loadCapProbes() {
 		if k := (capProbeKey{id, model}); !capProbes.queued[k] {
 			if _, had := capProbes.recs[k]; !had {
 				// a file from before the probe's answer was scrubbed may
-				// hold a key the vendor echoed: it is washed before it is
-				// kept, compared or shown, and written back so it doesn't
-				// stay on the disk for good
-				was := r.Identity
+				// hold a key the vendor echoed in the model's self-report
+				// or in the words the probe was kept with: both are washed
+				// before they are kept or shown, and written back so they
+				// don't stay on the disk for good
+				wasID, wasSaid := r.Identity, r.Said
 				r.Identity = redact.Scrub(r.Identity)
-				washed = washed || r.Identity != was
+				r.Said = redact.Scrub(r.Said)
+				washed = washed || r.Identity != wasID || r.Said != wasSaid
 				capProbes.recs[k] = r
 			}
 		}
@@ -577,6 +579,11 @@ func capProbesDone(k capProbeKey, ok bool, said string, identity ...string) {
 	if len(identity) > 0 {
 		id = identity[0]
 	}
+	// a vendor may echo the key a probe was signed with in the words it
+	// said or in the model's self-report: both are washed before they are
+	// kept, logged or shown (provider.safeResults washes a test's answer
+	// already; this is the record's own guard)
+	said, id = redact.Scrub(said), redact.Scrub(id)
 	now := time.Now()
 	capProbes.Lock()
 	was := capProbes.recs[k]
