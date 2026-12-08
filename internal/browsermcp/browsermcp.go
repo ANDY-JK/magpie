@@ -112,7 +112,11 @@ func imageFrom(b []byte, wd string) []byte {
 	}
 	image = strings.TrimSpace(image)
 	low := strings.ToLower(image)
-	if image == "" || filepath.IsAbs(image) || strings.HasPrefix(image, "~") || strings.Contains(low[:min(len(low), 12)], ":") {
+	// a path that starts at a root (Windows' "\work\proj.png") is the
+	// root's, not the folder's: filepath.IsAbs is false for it there, and
+	// joining it doubled the root ("\work\proj\work\proj.png")
+	rooted := strings.HasPrefix(image, string(filepath.Separator)) || filepath.Separator != '/' && strings.HasPrefix(image, "/")
+	if image == "" || filepath.IsAbs(image) || rooted || strings.HasPrefix(image, "~") || strings.Contains(low[:min(len(low), 12)], ":") {
 		return b // absolute, the home's, or a URL (data:, http:, file:) or a drive (C:)
 	}
 	a["image"], _ = json.Marshal(filepath.Join(wd, image))
