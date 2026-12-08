@@ -155,5 +155,10 @@ magpie.strings({
     "S — streaming answered yes": "S — ストリーミング応答成功",
     "S — streaming answered no": "S — ストリーミング応答失敗",
     "On {app}'s list, not here: {ids}": "{app} の一覧にあり、ここにはありません：{ids}",
+    "Agents with only one provider": "プロバイダーが 1 つだけのエージェント",
+    "pinned agent: its provider is off": "プロバイダー 1 つだけ：そのプロバイダーはオフです",
+    "pinned agent: its provider rests ({why})": "プロバイダー 1 つだけ：そのプロバイダーは休止中です（{why}）",
+    "pinned agent: its model list was refused: {why}": "プロバイダー 1 つだけ：モデル一覧が拒否されました：{why}",
+    "pinned agent: its list was not read": "プロバイダー 1 つだけ：一覧を読めませんでした",
   },
 });

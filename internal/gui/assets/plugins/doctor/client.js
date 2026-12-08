@@ -83,6 +83,10 @@ magpie.plugin("doctor", (ctx) => {
     </div>
     <div class="dr-cards" id="drCards"></div>
     <p class="hint dr-health" id="drHealth" hidden></p>
+    <section class="dr-sec" id="drPinSec" hidden>
+      <div class="dr-sec-head"><span class="label" id="drPinHead"></span><span class="grow"></span><span class="dr-count" id="drPinCount"></span></div>
+      <div class="list" id="drPins"></div>
+    </section>
     <section class="dr-sec">
       <div class="dr-sec-head"><span class="label" id="drTopHead"></span></div>
       <div class="list" id="drTop"></div>
@@ -441,12 +445,14 @@ magpie.plugin("doctor", (ctx) => {
         drawPart(part);
         return;
       }
-      const [rank, rows, hourly, busy, availability] = await Promise.all([
+      const [rank, rows, hourly, busy, availability, state] = await Promise.all([
         api("usage/rank?period=" + encodeURIComponent(period)).catch(() => null),
         api("usage/requests?failed=1&limit=200&period=" + encodeURIComponent(period)).catch(() => null),
         api("usage/hourly?hours=24").catch(() => null),
         api("busy").catch(() => null),
         api("doctor/availability").catch(() => null),
+        // what each agent is set to, for the agents pinned to one provider
+        api("state").catch(() => null),
       ]);
       seen.rank = rank;
       seen.rows = rows?.rows || [];
@@ -454,6 +460,7 @@ magpie.plugin("doctor", (ctx) => {
       seen.hourly = hourly;
       seen.busy = busy;
       seen.availability = availability;
+      seen.state = state;
       statsPeriod = period;
       statsAt = Date.now();
     } else if (part === "security") {
@@ -610,6 +617,32 @@ magpie.plugin("doctor", (ctx) => {
     return [...by.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name) || a.who.localeCompare(b.who));
   };
 
+  // pinsOf: the agents set to one provider's model (a group is the fallback
+  // itself, so it isn't a pin), where that provider has nothing to answer
+  // with now. A pin names one provider: when it can't answer, the agent has
+  // no other to fall back on and its every task ends with that error.
+  const pinsOf = (state) => {
+    const out = [];
+    for (const a of state?.agents || []) {
+      const f = (a.fields || []).find((x) => x.key === "model");
+      const model = String(f?.value || "").trim();
+      const pid = model.split("/")[0];
+      if (!pid || pid === "group" || !model.includes("/")) continue;
+      const p = lastProviders.find((x) => x.id === pid);
+      if (!p) continue;
+      const rest = restLines(p)[0];
+      const why = p.off
+        ? t("pinned agent: its provider is off")
+        : rest
+          ? t("pinned agent: its provider rests ({why})", { why: restName(rest.rest) })
+          : p.fellBack
+            ? t("pinned agent: its model list was refused: {why}", { why: p.listError || t("pinned agent: its list was not read") })
+            : "";
+      if (why) out.push({ agent: a.name || a.id, model, p, why });
+    }
+    return out;
+  };
+
   // restBad: a rest a key or account doesn't come out of by waiting
   const restBad = (r) => r.why === "auth" || r.why === "credit" || r.by === "key";
 
@@ -663,6 +696,21 @@ magpie.plugin("doctor", (ctx) => {
       health.textContent = said.join(" · ");
       health.hidden = false;
     } else health.hidden = true;
+
+    // an agent set to one provider's model has nothing to fall back on: when
+    // that provider can't answer — switched off, resting, or its list refused
+    // — every task of that agent ends with its error. The page says so, in
+    // words, with nothing to click: the change is made on the agent's page.
+    const pins = pinsOf(seen.state);
+    const pinSec = page.querySelector("#drPinSec");
+    page.querySelector("#drPinHead").textContent = t("Agents with only one provider");
+    page.querySelector("#drPinCount").textContent = pins.length ? String(pins.length) : "";
+    const pinList = page.querySelector("#drPins");
+    pinList.replaceChildren();
+    for (const x of pins) {
+      pinList.append(row(x.agent, x.model + " · " + (x.p.name || x.p.id) + " · " + x.why, "", "dr-bad"));
+    }
+    pinSec.hidden = pins.length === 0;
 
     // what is worth doing first: the rests that don't lift by themselves,
     // then the failures that repeat, then what nobody serves

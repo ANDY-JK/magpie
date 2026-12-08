@@ -155,5 +155,10 @@ magpie.strings({
     "S — streaming answered yes": "S — 串流應答成功",
     "S — streaming answered no": "S — 串流應答失敗",
     "On {app}'s list, not here: {ids}": "{app} 的清單裡有、這裡沒有：{ids}",
+    "Agents with only one provider": "只用一個供應商的 agent",
+    "pinned agent: its provider is off": "只用一個供應商：它的供應商已停用",
+    "pinned agent: its provider rests ({why})": "只用一個供應商：它的供應商在休息（{why}）",
+    "pinned agent: its model list was refused: {why}": "只用一個供應商：它的模型清單被拒絕：{why}",
+    "pinned agent: its list was not read": "只用一個供應商：它的清單沒讀到",
   },
 });
