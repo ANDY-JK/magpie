@@ -198,6 +198,14 @@ type Group struct {
 	// waits as long as it takes. The last one left is always waited for,
 	// and the slow one doesn't rest.
 	FirstToken int `json:"firstToken,omitempty"`
+	// Rescue asks another model when every member of the group has failed:
+	// the first awake model of the user's other providers, one each, so an
+	// agent's task goes on instead of ending on the last member's error.
+	// Off unless the user turns it on for the group (the group whose whole
+	// point is that a turn never ends), since another model answers with
+	// other words, and a group whose failure the agent should see is owed
+	// its own error.
+	Rescue bool `json:"rescue,omitempty"`
 	// Patience is how many seconds more a request may be kept, once every
 	// member has failed and nothing of a reply has been sent, for the
 	// members that failed in a way that passes —

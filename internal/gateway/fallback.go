@@ -623,6 +623,44 @@ func (s *Server) planGroup(g provider.Group, ms []provider.Member, from provider
 	return restLast(out, pl)
 }
 
+// rescueMost is how many models planRescue asks at most: one per provider,
+// the providers not asked already first. Enough to outlast a group whose
+// own pool is dead, few enough that a request pays them once.
+const rescueMost = 8
+
+// planRescue is a group's last resort: when every one of its members has
+// failed, the first awake candidate of other models the user has, one per
+// provider (a provider already asked is skipped), so the task goes on
+// instead of ending on the last member's error. The agent named a group,
+// not a model, so another model is within what it asked for; a provider
+// of the user's own with no model ready is passed over, as is one the
+// agent already asked. Nothing is asked of a provider that isn't On.
+func (s *Server) planRescue(from provider.Protocol, nd need, tried func(pid, model string) bool) []candidate {
+	var out []candidate
+	seen := map[string]bool{}
+	asked := map[string]bool{}
+	for _, e := range provider.Catalog() {
+		if len(out) >= rescueMost {
+			break
+		}
+		p, model := e.Provider, e.Model
+		if p.ID == "" || model == "" || !p.On() || seen[p.ID] || asked[p.ID] || tried(p.ID, model) {
+			continue
+		}
+		seen[p.ID] = true
+		cs, _ := s.planPaused(p, model, from, nil, nd)
+		for _, c := range cs {
+			if _, resting := restOfAny(c); resting {
+				continue
+			}
+			out = append(out, c)
+			asked[p.ID] = true
+			break
+		}
+	}
+	return out
+}
+
 // placed sets each of cs's place: where its member is in ms, the group's
 // models in the order its list has them, a group in the group by its first.
 func placed(ms []provider.Member, cs []candidate) {

@@ -3144,6 +3144,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 	// every one of them was such a failure, for the all-down notice (F-9).
 	transport := transportRun{all: true}
 	askedTries := 0
+	// rescued: a group whose every member failed has already been given
+	// the catalog's other models once (planRescue). One round, never more.
+	rescued := false
 	for i := 0; i < len(cands); i++ {
 		if failedRow != nil {
 			failedRow()
@@ -4681,6 +4684,31 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 				try.Gone = true
 				s.trace.update(tr, func(t *Route) { t.Tries[len(t.Tries)-1] = try })
 				break
+			}
+		}
+		if last && isGroup && !rescued && !hw.passing && !hw.turnedAway && !hw.refused && !outgrew &&
+			!sealedTask && pin == "" && handedOnOf(r) == nil && g.Rescue {
+			// (a sealed subagent task stays with a ChatGPT account: its
+			// reasoning is that vendor's, and no other may be handed it; an
+			// account the caller pinned is asked alone; Codex's own sign-in
+			// is its fallbacks' alone)
+			// every member of the group failed, in whatever way: a model the
+			// agent never named may still answer, so the task goes on rather
+			// than ending on the last member's error. The catalog's other
+			// models are asked once each, providers not asked already first.
+			tried := func(pid, m string) bool {
+				for _, c := range cands {
+					if c.p.ID == pid && c.model == m {
+						return true
+					}
+				}
+				return false
+			}
+			if next := s.planRescue(from, nd, tried); len(next) > 0 {
+				rescued = true
+				skipped = append(skipped, "the group's every member failed: asking other models")
+				cands = append(cands[:i+1:i+1], next...)
+				continue
 			}
 		}
 		if wait, ok := passingWhy(hw.code(), hw.header, hw.errBody(), again, transport.why, hw.readError()); ok && !protected && !hw.turnedAway && hw.failed() && waitFrom.IsZero() && !kept.tooQuiet(wait) {

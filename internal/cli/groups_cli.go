@@ -39,7 +39,10 @@ const groupUsage = `usage:
                                           weight=<m1>=<n>[,m2=<n>…] (each model's share under routing=weight,
                                           1 to 1000; a model not named keeps its own, 1 by default; empty for all 1),
                                           listed=no (its models leave the lists agents see, offered through the
-                                          group alone; listed=yes lists them too again)
+                                          group alone; listed=yes lists them too again),
+                                          rescue=yes (when every member failed, another model of yours
+                                          answers, so an agent's task goes on; rescue=no for the group's
+                                          own error)
   magpie group pick <id> <model>          route the group manually, every request to that one of its models
                                           (as clicking it on the group's card in the Routing view does)
   magpie group copy <id> [name]           duplicate a group with its models, routing and rules, listed after it
@@ -515,6 +518,17 @@ func applyGroupPairs(g *provider.Group, pairs []string, resolve func(string) (st
 				g.Unlists = false
 			default:
 				err = fmt.Errorf("listed=no (its models offered through the group alone) or listed=yes, not %q", v)
+			}
+		case "rescue":
+			// yes: every member failed, so another model the user has
+			// answers, and the agent's task goes on
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "yes", "on", "true":
+				g.Rescue = true
+			case "no", "off", "false":
+				g.Rescue = false
+			default:
+				err = fmt.Errorf("rescue=yes (another model answers when every member failed) or rescue=no, not %q", v)
 			}
 		case "effort", "reasoning":
 			switch strings.ToLower(strings.TrimSpace(v)) {
