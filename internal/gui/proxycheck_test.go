@@ -20,6 +20,15 @@ import (
 // leaves the machine: the name is .invalid and both servers are loopback.
 func proxyCheckRig(t *testing.T, exit ...string) (client *http.Client, proxyURL string, asked *int) {
 	t.Helper()
+	// magpie's own settings are isolated: the machine's global proxy (a
+	// Settings value) would answer for the environment this rig sets, and
+	// the test would judge that proxy, not the environment's (the machine
+	// here has 127.0.0.1:7890, so the passed-by case went through it)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	// and the machine's system proxy: this machine has 127.0.0.1:7890 set
+	// there, which would answer for the environment these tests set
+	t.Cleanup(netproxy.SetSystemForTest(func() (netproxy.Proxy, bool) { return netproxy.Proxy{}, true }))
 	answer := "fl=1\nip=203.0.113.9\nloc=US\n"
 	if len(exit) > 0 {
 		answer = exit[0]

@@ -538,6 +538,24 @@ var (
 	readSystem = system
 )
 
+// SetSystemForTest makes System read read, and forgets what it read
+// before: a test of what a request does without the machine's own proxy
+// (this machine's 127.0.0.1:7890 answered for the environment a test set)
+// must not judge that proxy. The returned func puts the read back.
+func SetSystemForTest(read func() (Proxy, bool)) func() {
+	sysCache.Lock()
+	was := readSystem
+	readSystem = read
+	sysCache.p, sysCache.at, sysCache.failed = Proxy{}, time.Time{}, false
+	sysCache.Unlock()
+	return func() {
+		sysCache.Lock()
+		readSystem = was
+		sysCache.p, sysCache.at, sysCache.failed = Proxy{}, time.Time{}, false
+		sysCache.Unlock()
+	}
+}
+
 // System reads the system proxy, at most every 15 seconds while one is
 // set and every 2 while none is. One read runs at a time, outside the
 // lock. A read that fails keeps what was read before, and the one after
