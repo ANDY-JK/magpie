@@ -4642,5 +4642,6 @@ I18N.de = Object.assign(I18N.de || {}, {
     "Protocols": "Protokolle",
     "Plugin IDs": "Plugin-IDs",
     "Vendor updating": "Anbieter aktualisiert",
+    "Safety, performance and load of the gateway, this machine and the models": "Sicherheit, Leistung und Last des Gateways, dieses Rechners und der Modelle",
 });
 localeWordsHere.add("de");

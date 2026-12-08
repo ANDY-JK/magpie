@@ -4642,5 +4642,6 @@ I18N.ja = Object.assign(I18N.ja || {}, {
     "Protocols": "プロトコル",
     "Plugin IDs": "プラグイン ID",
     "Vendor updating": "提供元がメンテナンス中",
+    "Safety, performance and load of the gateway, this machine and the models": "ゲートウェイ、このマシン、モデルの安全性・パフォーマンス・負荷",
 });
 localeWordsHere.add("ja");

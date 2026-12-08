@@ -4655,5 +4655,6 @@ I18N.zh = Object.assign(I18N.zh || {}, {
     "Protocols": "协议",
     "Plugin IDs": "插件 ID",
     "Vendor updating": "厂商维护中",
+    "Safety, performance and load of the gateway, this machine and the models": "网关、本机与模型的安全、性能与负载",
 });
 localeWordsHere.add("zh");
