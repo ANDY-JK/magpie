@@ -354,6 +354,31 @@ const loaders = new Map() // account → options the auth loader returned
 const infos = new Map() // account → {gen, md, info}
 let infoGen = 0
 
+// listRefusals are the providers whose models hook refused its list for
+// good — no subscription, a revoked sign-in, a key the vendor doesn't allow
+// — and until when it is not asked again. A vendor that will say the same
+// thing for the next hour was asked on every listing: 1,609 identical "User
+// does not have an active subscription (402)" lines in about two days,
+// while the provider's row kept the list it had. A refusal that may pass
+// (a rate limit, a 5xx) is asked as before, and a sign-in the vendor
+// refused still goes along as it did, so its renewal can be told.
+const listRefusals = new Map() // provider id → {until, said}
+const listRefusalHold = 10 * 60 * 1000
+
+// listRefusalHeld says whether provider id's list was refused for good
+// within the hold: the listing then says the same refusal without asking.
+function listRefusalHeld(id) {
+  const r = listRefusals.get(id)
+  return r && Date.now() < r.until ? r : null
+}
+
+// listRefusalSaid says whether what a models hook failed with is a refusal
+// the vendor repeats until something changes (a plan, a sign-in, a key),
+// as opposed to the rate limits, timeouts and vendor failures that pass.
+function listRefusalSaid(said) {
+  return /\b(401|402|403)\b|no active subscription|not have an active subscription|invalid_grant|revoked|banned|not allowed for this API key/i.test(String(said ?? ""))
+}
+
 // forgetAccount drops what was made of the sign-in at key: its loader's
 // options and its info, which the next request makes again.
 function forgetAccount(key) {
@@ -2011,7 +2036,14 @@ async function info(id, key, strict, limit, quiet) {
   }
   const server = auths().get(id)?.spec
   if (quiet) out.fellBack = true
-  for (const h of quiet ? [] : hooks) {
+  // a list refused for good a moment ago is not asked again: the listing
+  // says the same refusal, as a quiet one does, until the hold is over
+  const held = !quiet && !strict ? listRefusalHeld(id) : null
+  if (held) {
+    out.fellBack = true
+    out.listError = held.said
+  }
+  for (const h of quiet || held ? [] : hooks) {
     const ph = h.hooks.provider
     if (ph?.id !== id || typeof ph.models !== "function") continue
     // only the plugin serving id lists its models: another one's hook
@@ -2062,7 +2094,18 @@ async function info(id, key, strict, limit, quiet) {
       // magpie keeps the one it had, as for one that gave its defaults back
       out.fellBack = true
       out.listError = e?.message ?? String(e)
-      send({ event: "log", level: "error", message: `${h.spec}: provider.models: ${e?.message ?? e}` })
+      // a refusal the vendor will repeat (no subscription, a revoked
+      // sign-in, a key it doesn't allow) is kept for a while instead of
+      // being asked on every listing: one line, once per refusal, not one a
+      // second. A rate limit, a timeout or a vendor failure is asked again
+      // as before.
+      if (listRefusalSaid(out.listError)) {
+        const was = listRefusals.get(id)
+        listRefusals.set(id, { until: Date.now() + listRefusalHold, said: out.listError })
+        if (!was || was.said !== out.listError) send({ event: "log", level: "error", message: `${h.spec}: provider.models: ${out.listError} (not asked again for ${Math.round(listRefusalHold / 60000)} minutes)` })
+      } else {
+        send({ event: "log", level: "error", message: `${h.spec}: provider.models: ${out.listError}` })
+      }
     }
   }
   for (const [k, m] of Object.entries(cfg?.models ?? {})) if (m?.disabled) delete out.models[k]

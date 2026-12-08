@@ -598,10 +598,11 @@ magpie.plugin("doctor", (ctx) => {
     const by = new Map();
     for (const r of rows) {
       const name = r.providerName || r.provider || "?";
+      const id = r.provider || "";
       const why = r.err_type ? drCause(r.err_type) : (r.status ? String(r.status) : t("Failed"));
       const who = r.providerKeyName || r.providerAccount || "";
       const at = name + "\u0000" + why + "\u0000" + who;
-      const g = by.get(at) || { name, why, who, n: 0, last: null, said: "" };
+      const g = by.get(at) || { name, id, why, who, n: 0, last: null, said: "" };
       g.n++;
       if (!g.last || new Date(r.t) > new Date(g.last.t)) { g.last = r; g.said = r.err || ""; }
       by.set(at, g);
@@ -687,8 +688,10 @@ magpie.plugin("doctor", (ctx) => {
         name: f.name,
         sub: [f.why, f.who].filter(Boolean).join(" · "),
         right: f.n + "×",
-        label: t("Open performance"),
-        go: () => jump("performance", "#drFailHead"),
+        // the provider that failed is the one to fix or switch off: open it,
+        // not the performance tab (its row there is a cause, not an action)
+        label: f.id ? t("Open provider") : t("Open performance"),
+        go: f.id ? () => openProvider(f.id) : () => jump("performance", "#drFailHead"),
       });
       failShown++;
     }
