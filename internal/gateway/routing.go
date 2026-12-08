@@ -351,7 +351,7 @@ var (
 	// group's remaining members never asked. It is like WorkBuddy's 11140
 	// or ZCode's 3012: the key is out until someone lifts it, so it rests
 	// as restricted and the next member answers.
-	accountSuspendedWords = regexp.MustCompile(`(?i)\baccount suspension\b|\baccount suspended\b`)
+	accountSuspendedWords = regexp.MustCompile(`(?i)\baccount suspension\b|\baccount suspended\b|\b(user|account)\b.{0,24}\bbanned\b|\bbanned\b.{0,24}\b(user|account)\b|封禁|封号`)
 	// brokeWords: a 429 that says the balance itself is spent, as Zhipu
 	// answers a GLM Coding Plan's key at the pay-as-you-go endpoint (1113
 	// "余额不足或无可用资源包，请充值") — out of credit, not a rate limit;
@@ -589,6 +589,15 @@ func failure(status int, body []byte, errs ...error) string {
 	}
 	if _, ok := provider.Verification(body); ok && (status == 401 || status == 403) {
 		return failVerify
+	}
+	if status == http.StatusUnprocessableEntity {
+		// NVIDIA NIM says its content-safety screening refused the request
+		// at 422. It is the request the filter turns away, not the account:
+		// the next candidate is asked and none rests. As the account's
+		// failure it rested the provider after every long try.
+		if _, ok := policyRefusal(body); ok {
+			return failRefused
+		}
 	}
 	// the words are matched decoded, too
 	body = wordsOf(body)
@@ -1519,10 +1528,13 @@ func (s *Server) restAfterFailure(c candidate, status int, header http.Header, b
 		// none is set aside and the failure counts nowhere
 		return Rest{Why: why, Status: status, By: "off", Until: now}
 	}
-	if status == http.StatusBadRequest || status == http.StatusForbidden {
+	if status == http.StatusBadRequest || status == http.StatusForbidden || status == http.StatusUnprocessableEntity {
 		// a 403 too: Factory's usage policy check refuses at 403
 		// (content_policy_rejected), which failureOf alone reads as the
-		// account's
+		// account's. A 422 too: NVIDIA NIM's content-safety screening says
+		// it there, and read as the account's it rested the provider for a
+		// backoff after every long try, though any account is refused the
+		// request alike
 		if _, ok := policyRefusal(body); ok {
 			// the safety filter refused the request's content (#3274:
 			// Codex's 400 cyber_policy), read from the vendor's error

@@ -1183,14 +1183,6 @@ func Save(p Provider) error {
 	if p.Name == "" {
 		p.Name = p.ID
 	}
-	// a key made for one address is not sent to another: a save that moves
-	// the provider to another scheme or host clears the secrets the old
-	// address had, unless the save gives its own for the new one (the GUI
-	// clears and says so before its Save; this is the same guard for the
-	// CLI and every other caller). A path or query changed alone keeps them.
-	if old, ok := find(storedFile().Providers, p.ID); ok {
-		p = clearMovedSecrets(p, old)
-	}
 	if _, ok := find(Accounts(), p.ID); ok || p.ID == "kiro" && (p.Key != "" || stored(p.ID)) {
 		// an account keeps only the user's model picks; the rest is the
 		// agent's own sign-in. One the user removed stays removed: only
@@ -1468,11 +1460,11 @@ func AddCopy(p Provider, from string) (string, error) {
 	// key, the other keys, the balance token and the access key are made
 	// for the source's, and are not copied there. A copy at the same host
 	// (another model list, another path) is the same account, and keeps them.
-	moved := keyHostMoved(*src, p)
+	moved := KeyHostMoved(*src, p)
 	if moved {
 		// the form may carry the source's saved headers (or key) into the
 		// copy; they were made for the source's host and don't go there
-		p = clearMovedSecrets(p, *src)
+		p = ClearMovedSecrets(p, *src)
 	}
 	if p.Key == "" {
 		if !moved {

@@ -107,7 +107,7 @@ func presetEndpointsOwned(p Provider) bool {
 // endpoint the save gives for the first time (a models list on another
 // host, a balance URL, a decision API) keeps it too: the user typed that
 // address in the same save, so it is not the old one the key was made for.
-func keyHostMoved(old, next Provider) bool {
+func KeyHostMoved(old, next Provider) bool {
 	// a provider saved before its preset's vendor moved an endpoint is at
 	// the one it is at now (moveEndpoints): read both through the same
 	// normalize a load gives them, or an untouched provider's next save
@@ -146,8 +146,8 @@ func keyHostMoved(old, next Provider) bool {
 // the new address in the same save — stays; only the values carried from
 // old go — a secret header (X-Api-Key, Authorization) among them. A path
 // or query changed alone is the same host, and keeps them.
-func clearMovedSecrets(p, old Provider) Provider {
-	if !keyHostMoved(old, p) {
+func ClearMovedSecrets(p, old Provider) Provider {
+	if !KeyHostMoved(old, p) {
 		return p
 	}
 	was := make(map[string]bool, len(old.Keys)+1)
@@ -203,8 +203,8 @@ func clearMovedSecrets(p, old Provider) Provider {
 // carried from here: a key made for one address is not sent to another,
 // and the provider is keyless until the new host's key is given.
 func KeepSecrets(in, here Provider, keyless bool) Provider {
-	if keyHostMoved(here, in) {
-		return clearMovedSecrets(in, here)
+	if KeyHostMoved(here, in) {
+		return ClearMovedSecrets(in, here)
 	}
 	if keyless {
 		in.Key, in.KeyName, in.Keys, in.KeyProtocol, in.KeyWeight, in.KeyPlan = here.Key, here.KeyName, here.Keys, here.KeyProtocol, here.KeyWeight, here.KeyPlan

@@ -75,7 +75,7 @@ func TestOpenAIAPITierKept(t *testing.T) {
 	f := &fake{t: t}
 	up := setup(t, provider.Responses, f)
 	f.reply = "" // set per request below
-	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Models: []string{"m1"}, Responses: "https://api.openai.com/v1"}); err != nil {
+	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k-moved", Models: []string{"m1"}, Responses: "https://api.openai.com/v1"}); err != nil {
 		t.Fatal(err)
 	}
 	to, _ := url.Parse(up.URL)

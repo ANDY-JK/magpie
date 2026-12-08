@@ -42,7 +42,7 @@ const xaiSecondTurn = `{"model":"fake/grok-4.7","stream":true,"store":false,"inc
 // as xAI's own API is gated on the host.
 func atXAI(t *testing.T, up *httptest.Server) *Server {
 	t.Helper()
-	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Models: []string{"grok-4.7"}, Responses: "http://api.x.ai/v1"}); err != nil {
+	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k-moved", Models: []string{"grok-4.7"}, Responses: "http://api.x.ai/v1"}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -173,7 +173,7 @@ func TestXAIFoldsClaudesSystemTurn(t *testing.T) {
 		return 0, ""
 	}
 	up := setup(t, provider.Anthropic, f)
-	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Models: []string{"grok-4.7"}, Anthropic: "http://api.x.ai"}); err != nil {
+	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k-moved", Models: []string{"grok-4.7"}, Anthropic: "http://api.x.ai"}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()
@@ -224,7 +224,7 @@ func TestXAITakesANullRequiredToolSchema(t *testing.T) {
 		return 0, ""
 	}
 	up := setup(t, provider.Anthropic, f)
-	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Models: []string{"grok-4.7"}, Anthropic: "http://api.x.ai"}); err != nil {
+	if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k-moved", Models: []string{"grok-4.7"}, Anthropic: "http://api.x.ai"}); err != nil {
 		t.Fatal(err)
 	}
 	s := New()

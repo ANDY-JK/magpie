@@ -11,10 +11,20 @@ import (
 // when the scheme or host does; a key given for the new address in the same
 // save stays. The other places it is carried — the other keys, the balance
 // token and a Volcengine access key — go with it.
+// saveMoved is the CLI's path: an address moved to another host clears the
+// secrets the old one had, then Save stores what is left (Save itself stores
+// what it is given; the window clears and says so itself).
+func saveMoved(p Provider) error {
+	if old, err := Find(p.ID); err == nil {
+		p = ClearMovedSecrets(p, *old)
+	}
+	return Save(p)
+}
+
 func TestSaveDropsSecretsMadeForTheOldHost(t *testing.T) {
 	keepSecretsHome(t)
 	const key, spare, newKey = "sk-main-0123456789", "sk-spare-0123456789", "sk-new-0123456789"
-	if err := Save(Provider{ID: "relay", Name: "Relay", Chat: "http://127.0.0.1:1234/v1", Key: key,
+	if err := saveMoved(Provider{ID: "relay", Name: "Relay", Chat: "http://127.0.0.1:1234/v1", Key: key,
 		KeyName: key[:6], KeyProtocol: Chat, KeyWeight: 2, Keys: []KeyAccount{{Name: "spare", Key: spare}},
 		BalanceToken: "balance-0123456789", AccessKeyID: "AK-old", SecretAccessKey: "SK-old-0123456789",
 		Headers: map[string]string{"X-Api-Key": "header-secret-0123456789", "X-Team": "plain"},
@@ -40,7 +50,7 @@ func TestSaveDropsSecretsMadeForTheOldHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Chat = "http://127.0.0.1:1234/v2?x=1"
-	if err := Save(*p); err != nil {
+	if err := saveMoved(*p); err != nil {
 		t.Fatal(err)
 	}
 	secretsKept(t)
@@ -51,7 +61,7 @@ func TestSaveDropsSecretsMadeForTheOldHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Chat = "http://127.0.0.1:4321/v1"
-	if err := Save(*p); err != nil {
+	if err := saveMoved(*p); err != nil {
 		t.Fatal(err)
 	}
 	p, err = Find("relay")
@@ -75,7 +85,7 @@ func TestSaveDropsSecretsMadeForTheOldHost(t *testing.T) {
 	p.Keys = []KeyAccount{{Name: "spare", Key: spare}}
 	p.BalanceToken, p.AccessKeyID, p.SecretAccessKey = "balance-0123456789", "AK-old", "SK-old-0123456789"
 	p.Headers = map[string]string{"X-Api-Key": "header-secret-0123456789", "X-Team": "plain"}
-	if err := Save(*p); err != nil {
+	if err := saveMoved(*p); err != nil {
 		t.Fatal(err)
 	}
 	p, err = Find("relay")
@@ -86,7 +96,7 @@ func TestSaveDropsSecretsMadeForTheOldHost(t *testing.T) {
 	p.Key, p.KeyName, p.KeyProtocol, p.KeyWeight = newKey, "new", Chat, 1
 	// a header typed for the new address stays; the saved one doesn't
 	p.Headers = map[string]string{"X-Api-Key": "header-secret-0123456789", "X-New-Key": "new-header-secret-0123456789", "X-Team": "plain"}
-	if err := Save(*p); err != nil {
+	if err := saveMoved(*p); err != nil {
 		t.Fatal(err)
 	}
 	p, err = Find("relay")
@@ -106,7 +116,7 @@ func TestSaveDropsSecretsMadeForTheOldHost(t *testing.T) {
 	// a scheme change is another place too: http and https are not the same
 	// address to send a key to
 	p.Chat = "https://127.0.0.1:4321/v1"
-	if err := Save(*p); err != nil {
+	if err := saveMoved(*p); err != nil {
 		t.Fatal(err)
 	}
 	if p, err = Find("relay"); err != nil || p.Key != "" || p.Headers["X-New-Key"] != "" || p.Headers["X-Team"] != "plain" {
@@ -277,7 +287,7 @@ func TestSaveKeepsTheKeyAcrossAPresetWorkspace(t *testing.T) {
 	decide := func(raw, workspace string) string {
 		return strings.ReplaceAll(raw, WorkspaceID, workspace)
 	}
-	if err := Save(Provider{ID: "bailian", Name: "Bailian", Preset: "bailian-decision",
+	if err := saveMoved(Provider{ID: "bailian", Name: "Bailian", Preset: "bailian-decision",
 		Decide: decide(pr.Regions[0].Decide, "ws-one"), Key: key, Models: []string{"m"}}); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +297,7 @@ func TestSaveKeepsTheKeyAcrossAPresetWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Decide = decide(pr.Regions[0].Decide, "ws-two")
-	if err := Save(*p); err != nil {
+	if err := saveMoved(*p); err != nil {
 		t.Fatalf("a workspace move within the preset: %v", err)
 	}
 	p, err = Find("bailian")
@@ -295,7 +305,7 @@ func TestSaveKeepsTheKeyAcrossAPresetWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Decide = decide(pr.Regions[1].Decide, "ws-two")
-	if err := Save(*p); err != nil {
+	if err := saveMoved(*p); err != nil {
 		t.Fatalf("a region move within the preset: %v", err)
 	}
 	if p, err = Find("bailian"); err != nil || p.Key != key {
@@ -304,7 +314,7 @@ func TestSaveKeepsTheKeyAcrossAPresetWorkspace(t *testing.T) {
 	// a host that is not the preset's is another address: the key does not
 	// follow it, and a public one without a new key is refused
 	p.Decide = "https://relay.example/v1"
-	if err := Save(*p); err == nil {
+	if err := saveMoved(*p); err == nil {
 		t.Fatal("the key moved to a relay host")
 	}
 }

@@ -475,6 +475,14 @@ func providerCmd(args []string) error {
 		if err := applyPairs(p, rest[1:]); err != nil {
 			return err
 		}
+		// a key made for one address is not sent to another: an address
+		// that moved to another scheme or host clears the old secrets here,
+		// the entry that changed the address (the window does the same and
+		// says so; Save stores what it is given)
+		if provider.KeyHostMoved(before, *p) {
+			*p = provider.ClearMovedSecrets(*p, before)
+			fmt.Println(muted.Render("the key was cleared for the new address: give it again with key=…"))
+		}
 		to := strings.ToLower(strings.TrimSpace(p.ID))
 		p.ID = from
 		if err := provider.Save(*p); err != nil {

@@ -1819,6 +1819,12 @@ func retryable(status int, body []byte) bool {
 		// the vendor suspended this account: another key or member may
 		// still serve the request, and this one rests as restricted
 		return true
+	case status >= 400 && status < 500 && failure(status, raw) == failRefused:
+		// the vendor's content filter refused the request (NIM's 422, a
+		// 400 bio_policy): any account is refused it alike, and another
+		// member may answer it — a path that asks retryable alone (the
+		// decision model, a drawing, a video) must go on as the chat does
+		return true
 	case status >= 400 && status < 500 && failure(status, raw) == failCredit:
 		// out of credit, as failure reads it, whatever the status: another
 		// account may have a balance. SuperMagic's 400 "您的可用积分已不足…
@@ -5012,6 +5018,13 @@ func policyRefusal(raw []byte) (string, bool) {
 		} `json:"error"`
 	}
 	if json.Unmarshal(raw, &e) != nil {
+		// a body that isn't an error object at all: a vendor (or a relay)
+		// whose 4xx says the refusal in plain words. The phrase is the
+		// vendor's own, not a request's echo: it names its screening, which
+		// no prompt says of itself.
+		if nimSafetySaid(string(raw)) {
+			return refusedNote("content safety") + " — " + strings.TrimSpace(string(raw)), true
+		}
 		return "", false
 	}
 	code, typ, msg := e.Code, e.Type, e.Message
@@ -5044,10 +5057,40 @@ func policyRefusal(raw []byte) (string, bool) {
 		return note("sensitive")
 	case c == "invalid_prompt" && flaggedWords.MatchString(msg):
 		return note(c)
+	case nimSafetySaid(msg):
+		// NVIDIA NIM's 422: "NVIDIA NIM: input rejected by content safety
+		// screening" — the filter refusing the request's content, which any
+		// account is refused alike, so the next candidate is asked and none
+		// rests (the agent's task went on another provider)
+		return note("content safety")
 	case strings.TrimSpace(msg) == highRiskRefusal:
 		return note("high risk")
 	}
+	// a body that isn't an error object at all: a vendor (or a relay) whose
+	// 4xx says the refusal in plain words. The phrase is the vendor's own,
+	// not a request's echo: it names its screening, which no prompt says of
+	// itself.
+	if nimSafetySaid(string(raw)) {
+		return note("content safety")
+	}
 	return "", false
+}
+
+// nimSafetySaid says msg is NVIDIA NIM's content-safety refusal, in the
+// words it answers with: "input rejected by content safety screening",
+// prefixed by its name on the error magpie hands on. The words end the
+// message (the vendor may add its request id), and a long body is not one:
+// an answer quoting the words goes on past them, and is an answer.
+const nimSafetyPhrase = "input rejected by content safety screening"
+
+func nimSafetySaid(msg string) bool {
+	s := strings.ToLower(strings.TrimSpace(msg))
+	i := strings.Index(s, nimSafetyPhrase)
+	if i < 0 || len(s) > 300 {
+		return false
+	}
+	rest := strings.TrimSpace(s[i+len(nimSafetyPhrase):])
+	return rest == "" || strings.HasPrefix(rest, "(request id")
 }
 
 // highRiskRefusal is an error's whole message that is a refusal with no

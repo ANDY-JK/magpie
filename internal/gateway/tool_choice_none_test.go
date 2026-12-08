@@ -132,7 +132,7 @@ func TestToolsOffWithoutToolsLeftOutForXAI(t *testing.T) {
 				return 0, ""
 			}
 			setup(t, provider.Responses, f)
-			if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k", Models: []string{"m1"}, Responses: "http://api.x.ai/v1"}); err != nil {
+			if err := provider.Save(provider.Provider{ID: "fake", Name: "Fake", Key: "k-moved", Models: []string{"m1"}, Responses: "http://api.x.ai/v1"}); err != nil {
 				t.Fatal(err)
 			}
 			up := httptest.NewServer(f)

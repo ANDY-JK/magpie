@@ -358,6 +358,7 @@ func TestLANNameUnredactedProvider(t *testing.T) {
 		}
 		p.Unredacted = on
 		p.Anthropic = "http://llm.corp.lan:8000"
+		p.Key = "sk-test-address-key"
 		if err := provider.Save(*p); err != nil {
 			t.Fatal(err)
 		}
