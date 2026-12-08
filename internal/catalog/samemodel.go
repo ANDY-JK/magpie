@@ -30,6 +30,14 @@ func SameModel(id string) string {
 	if i := strings.LastIndex(k, "/"); i >= 0 {
 		k = k[i+1:]
 	}
+	// a free tier is a price of the model, not another model: a relay's
+	// "deepseek-v4.1-flash:free" is served by the same provider's paid
+	// entry too, and one group holds both (the free one answers first
+	// under a routing by health). A variant after ":" (:batch, :thinking)
+	// stays, as it is another model.
+	if r, ok := strings.CutSuffix(k, ":free"); ok && r != "" {
+		k = r
+	}
 	// most ids have no gap but single dashes and no version dot: the
 	// Providers page asks this of every model of every list, and each was
 	// copied twice and matched against modelGaps all the same
@@ -62,6 +70,14 @@ func snapshotDate(s string) bool {
 	switch {
 	case len(s) == 8 && strings.HasPrefix(s, "20"):
 		return true
+	case len(s) == 4:
+		// a month and a day alone: a relay's "deepseek-v4.1-flash-1017"
+		// is the October 17 snapshot of deepseek-v4.1-flash. qwen's
+		// -2507 and kimi's -0905 read as dates too: the first is no month
+		// (25), the second is a dated release of its family, which one
+		// group of that family holds
+		mm, dd := atoi2(s[0:2]), atoi2(s[2:4])
+		return mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31
 	case len(s) == 6:
 		yy, mm, dd := atoi2(s[0:2]), atoi2(s[2:4]), atoi2(s[4:6])
 		return yy >= 23 && yy <= 39 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31

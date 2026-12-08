@@ -27,6 +27,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -413,6 +414,59 @@ func Groups() []Group {
 // caller gets a copy of its own to change.
 func groupsIn(entries []Entry) []Group {
 	return cloneGroups(heldFrom("groups", entries, buildGroupsIn))
+}
+
+// ListedGroups is Groups as the Routing page and `magpie groups` show
+// them: at most groupsListedMost in all (see limitAuto). Everything that
+// routes, copies or looks a group up reads Groups, which keeps every one.
+func ListedGroups() []Group { return limitAuto(Groups(), groupsListedMost) }
+
+// groupsListedMost is how many routing groups the lists show in all: the
+// user's own first, then the largest families magpie found, up to it. 20
+// two-member groups for 20 models buried the user's own, and a user with
+// five groups of their own needs none of them listed. The others still
+// route — a group's id an agent names resolves, FindGroup reading every
+// family — they are only kept out of the lists.
+const groupsListedMost = 5
+
+// limitAuto is gs with at most most groups in all: every group of the
+// user's, then the found ones with the most members (a family more
+// providers serve is the one worth listing), the rest left out of the
+// list alone. A user's group is always kept, wherever it stands.
+func limitAuto(gs []Group, most int) []Group {
+	if len(gs) <= 8 {
+		// a short list is no clutter: nothing is hidden or reordered
+		return gs
+	}
+	var auto, user []Group
+	for _, g := range gs {
+		if g.Auto {
+			auto = append(auto, g)
+		} else {
+			user = append(user, g)
+		}
+	}
+	room := max(most-len(user), 0)
+	if len(auto) <= room {
+		return gs
+	}
+	sort.SliceStable(auto, func(i, j int) bool {
+		if len(auto[i].Members) != len(auto[j].Members) {
+			return len(auto[i].Members) > len(auto[j].Members)
+		}
+		return auto[i].ID < auto[j].ID
+	})
+	keep := map[string]bool{}
+	for _, g := range auto[:room] {
+		keep[g.ID] = true
+	}
+	out := make([]Group, 0, len(user)+room)
+	for _, g := range gs {
+		if !g.Auto || keep[g.ID] {
+			out = append(out, g)
+		}
+	}
+	return out
 }
 
 // sharedGroups is Groups for a caller that only reads them: no copy, so
@@ -825,7 +879,127 @@ func autoGroups(entries []Entry, same map[string]string) []Group {
 		}
 		out = append(out, g)
 	}
+	// one model under another spelling is one group: models.dev gives a
+	// vendor's alias and its canonical id the same name ("deepseek-flash"
+	// and "deepseek-v4.1-flash" are "DeepSeek V4.1 Flash"; a relay's
+	// "-1017" is that name with its snapshot's date), and four groups for
+	// one model split a group's fallbacks across four ids. Entries whose
+	// name no catalog entry gives stay by their spelling: nothing says two
+	// names are one model then.
+	return mergeByName(out)
+}
+
+// autoNameFamily is the name models.dev gives a spelling, with the entry's
+// snapshot date (a trailing 4 digits, month and day) taken off: "DeepSeek
+// V4.1 Flash 1017" and "DeepSeek V4.1 Flash" are one family. "" when the
+// catalog doesn't name the spelling, or names it with nothing left.
+func autoNameFamily(spelled string) string {
+	n := strings.ToLower(strings.TrimSpace(catalog.NameOf(sameModel(spelled))))
+	if n == "" {
+		return ""
+	}
+	if i := strings.LastIndexAny(n, " -@"); i > 0 && autoSnapshotDate(n[i+1:]) {
+		n = n[:i]
+	}
+	return strings.Join(strings.Fields(n), " ")
+}
+
+// groupFamily is a group's family: its spelled id's family, else its
+// name's — a group the user made of a family (its members' spellings
+// differ, so it has no one Spelled) is that family's all the same.
+func groupFamily(g Group) string {
+	if fam := autoNameFamily(g.Spelled); fam != "" {
+		return fam
+	}
+	return familyOfName(g.Name)
+}
+
+// familyOfName is name as a family: lowercase, its snapshot date and a
+// "free" tag taken off, spaces one.
+func familyOfName(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	if n == "" {
+		return ""
+	}
+	for {
+		i := strings.LastIndexAny(n, " -@")
+		if i <= 0 {
+			break
+		}
+		t := n[i+1:]
+		if t == "free" || autoSnapshotDate(t) {
+			n = n[:i]
+			continue
+		}
+		break
+	}
+	return strings.Join(strings.Fields(n), " ")
+}
+
+// autoSnapshotDate is a month and a day alone, as a relay dates a model's
+// snapshot by: 1017 is October 17. qwen's 2507 is no month.
+func autoSnapshotDate(s string) bool {
+	if len(s) != 4 || strings.Trim(s, "0123456789") != "" {
+		return false
+	}
+	mm, dd := int(s[0]-'0')*10+int(s[1]-'0'), int(s[2]-'0')*10+int(s[3]-'0')
+	return mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31
+}
+
+// autoDated says a group's spelling carries its snapshot's date.
+func autoDated(g Group) bool {
+	i := strings.LastIndexAny(g.ID, "-@")
+	return i > 0 && autoSnapshotDate(g.ID[i+1:])
+}
+
+// mergeByName merges the groups autoNameFamily says are one family: their
+// members become one group's, and that group keeps the id of the spelling
+// that is the family's own — the longest one with no snapshot date (a
+// base id an agent or a saved group already names), else the longest. The
+// name is the catalog's, as autoGroups made it.
+func mergeByName(gs []Group) []Group {
+	at := map[string]int{}
+	var out []Group
+	for _, g := range gs {
+		key := autoNameFamily(g.Spelled)
+		if key == "" {
+			out = append(out, g)
+			continue
+		}
+		if i, ok := at[key]; ok {
+			kept, add := out[i], g
+			if betterName(kept, add) {
+				kept, add = add, kept
+			}
+			for _, m := range add.Members {
+				pid, _, _ := strings.Cut(m, "/")
+				if !slices.ContainsFunc(kept.Members, func(x string) bool {
+					p, _, _ := strings.Cut(x, "/")
+					return p == pid
+				}) {
+					kept.Members = append(kept.Members, m)
+				}
+			}
+			out[i] = kept
+			continue
+		}
+		at[key] = len(out)
+		out = append(out, g)
+	}
 	return out
+}
+
+// betterName says next is the spelling a family's group should keep over
+// kept: the longer of the two without a snapshot date, else the longer.
+func betterName(kept, next Group) bool {
+	kd, nd := autoDated(kept), autoDated(next)
+	switch {
+	case kd != nd:
+		return !nd
+	case len(next.ID) != len(kept.ID):
+		return len(next.ID) > len(kept.ID)
+	}
+	return next.ID < kept.ID
 }
 
 // sameModel is a model's name as vendors agree on it: catalog.SameModel,
@@ -898,8 +1072,26 @@ func GroupFor(id string) (string, bool) {
 // groupForIn is GroupFor over the groups all, read once for many ids.
 func groupForIn(all []Group, id string) (string, bool) {
 	k := Slug(sameModel(id))
-	for _, gid := range []string{strings.ToLower(id), k, "auto-" + k} {
+	gids := []string{strings.ToLower(id), k, "auto-" + k}
+	// a family's group is the one its every spelling names: models.dev's
+	// name for the id, without its snapshot date, is the merged group's id
+	// (deepseek-flash and deepseek-v4.1-flash-1017 both find the one group)
+	if fam := autoNameFamily(id); fam != "" {
+		gids = append(gids, "auto-"+Slug(fam))
+	}
+	for _, gid := range gids {
 		if g, ok := groupOf(all, gid); ok {
+			return GroupPrefix + g.ID, true
+		}
+	}
+	// the family's group under any spelling: a group the user made of the
+	// family (its id theirs) answers every spelling of it, and a found one
+	// the user removed doesn't (Hidden)
+	if fam := autoNameFamily(id); fam != "" {
+		for _, g := range all {
+			if g.Hidden || groupFamily(g) != fam {
+				continue
+			}
 			return GroupPrefix + g.ID, true
 		}
 	}

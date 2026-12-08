@@ -1062,7 +1062,7 @@ func autoGroupSkipCmd(args []string) error {
 }
 
 func groups() error {
-	all := provider.Groups()
+	all := provider.ListedGroups()
 	var shown, hidden []provider.Group
 	for _, g := range all {
 		if g.Hidden {

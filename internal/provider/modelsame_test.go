@@ -33,10 +33,13 @@ func TestSameModelVendorSpellings(t *testing.T) {
 		"m-261301":                   "m-261301",
 		"m-260100":                   "m-260100",
 		"qwen3-235b-a22b-2507":       "qwen3-235b-a22b-2507",
-		"kimi-k2-0905":               "kimi-k2-0905",
-		"gpt-4o":                     "gpt-4o",
-		"o3-pro":                     "o3-pro",
-		"llama-3p":                   "llama-3p",
+		// a dated release of a family is that family's: the same group
+		// holds it and the alias that moves (2026-12-08: the model names
+		// were too many to keep apart by a date alone)
+		"kimi-k2-0905": "kimi-k2",
+		"gpt-4o":       "gpt-4o",
+		"o3-pro":       "o3-pro",
+		"llama-3p":     "llama-3p",
 	} {
 		if got := sameModel(in); got != want {
 			t.Errorf("sameModel(%q) = %q, want %q", in, got, want)

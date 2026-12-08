@@ -341,7 +341,7 @@ func groupsState() groupsJSON {
 	// every provider's models read once for the groups, not once a group
 	// (#1762)
 	find := provider.GroupFinder()
-	for _, g := range all {
+	for _, g := range provider.ListedGroups() {
 		gj := groupJSON{Group: g, Info: []memberJSON{}, Holds: []string{}, Offers: []string{}, Shared: []string{}, Patterns: []provider.PatternHit{}}
 		if gj.Members == nil {
 			// a group of patterns that match nothing now — a plugin's
