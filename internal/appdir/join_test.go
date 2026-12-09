@@ -1,6 +1,7 @@
 package appdir
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -15,15 +16,24 @@ func TestFoldersJoinedOnce(t *testing.T) {
 	t.Cleanup(func() { UseExecutable("") })
 	UseExecutable("")
 
-	for name, f := range map[string]func(){
-		"Config":   func() { Config() },
-		"Cache":    func() { Cache() },
-		"JoinFile": func() { JoinFile(Cache(), "openai", ".json") },
+	// A folder read costs the environment look anyway; joining it again
+	// costs more, as filepath.Join allocates. Each is held to the cost of
+	// the environment read alone: how much that is moves with the Go
+	// runtime, the comparison doesn't.
+	for name, f := range map[string]struct{ call, env func() }{
+		"Config": {func() { Config() }, func() { os.Getenv("XDG_CONFIG_HOME") }},
+		"Cache":  {func() { Cache() }, func() { os.Getenv("XDG_CACHE_HOME") }},
 	} {
-		f()
-		if n := testing.AllocsPerRun(20, f); n > 0 {
-			t.Errorf("%s with the folders unchanged: %.0f allocations", name, n)
+		f.call()
+		if n, env := testing.AllocsPerRun(20, f.call), testing.AllocsPerRun(20, f.env); n > env {
+			t.Errorf("%s with the folders unchanged: %.0f allocations, the environment read alone is %.0f: the folder is joined on every read", name, n, env)
 		}
+	}
+	// A name the cache holds is given back without allocating.
+	dir := Cache()
+	JoinFile(dir, "openai", ".json")
+	if n := testing.AllocsPerRun(20, func() { JoinFile(dir, "openai", ".json") }); n > 0 {
+		t.Errorf("JoinFile with the folders unchanged: %.0f allocations", n)
 	}
 	if got, want := JoinFile(Join(Cache(), "models"), "openai", ".json"), filepath.Join(r, "cache", "magpie", "models", "openai.json"); got != want {
 		t.Errorf("JoinFile = %q, want %q", got, want)
