@@ -170,7 +170,10 @@ func (f *fakeCodexApp) start() {
 func TestRestartSwitchedCodexAppReal(t *testing.T) {
 	stubCodexApp(t)
 	oldGone, oldBack := codexAppGoneWait, codexAppBackWait
-	codexAppGoneWait, codexAppBackWait = 5*time.Second, 2*time.Second
+	// the app started next is a test binary of its own, making its home
+	// and starting its harness: 2s was missed beside the whole suite's load,
+	// and the app was said not to have come back
+	codexAppGoneWait, codexAppBackWait = 15*time.Second, 10*time.Second
 	t.Cleanup(func() { codexAppGoneWait, codexAppBackWait = oldGone, oldBack })
 	f := &fakeCodexApp{t: t, back: true}
 	codexAppServersOn = func(context.Context, string) ([]int, error) {
