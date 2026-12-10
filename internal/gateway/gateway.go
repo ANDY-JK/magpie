@@ -3952,6 +3952,11 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, from provider.Pro
 			switch {
 			case failure(hw.code(), hw.errBody()) == failProxy:
 				why = failProxy
+			case proxyClosedBeforeAnswer(c, hw.code(), hw.errBody(), from):
+				// the connection ended before any answer and the proxy
+				// that carried it is gone: as a vendor's failure it was
+				// retried through a dead proxy seven times (each ~70s)
+				why = failProxy
 			case offlineFailure(c, hw.code(), hw.errBody()):
 				why = failOffline
 			}

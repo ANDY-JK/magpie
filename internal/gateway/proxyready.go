@@ -1,7 +1,9 @@
 package gateway
 
 import (
+	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/yetone/magpie/internal/netproxy"
 	"github.com/yetone/magpie/internal/provider"
@@ -47,6 +49,32 @@ func proxyReadyFilter(cands []candidate, pl planned, from provider.Protocol) ([]
 	pl.order = kept
 	pl.left = append(pl.left, left...)
 	return ready, pl
+}
+
+// proxyClosedBeforeAnswer says a try that failed with the connection
+// closed before any answer (Go's EOF after the request went out) was the
+// proxy's, not the vendor's: the candidate goes through a proxy, and that
+// proxy can't be reached now. A vendor's own EOF leaves the proxy
+// reachable, or there is none. A proxy that took the connection and then
+// died with its own upstream is not told apart here — its port still
+// answers — but one that died outright is, and the chain stops instead of
+// asking every member through it.
+func proxyClosedBeforeAnswer(c candidate, status int, body []byte, from provider.Protocol) bool {
+	if status != http.StatusBadGateway || !closedBeforeAnswer(body) {
+		return false
+	}
+	u := proxyOf(c, from)
+	if u == nil {
+		return false
+	}
+	return netproxy.ProxyReachable(u) != nil
+}
+
+// closedBeforeAnswer is Go's word that the connection ended before the
+// response began: `Post "…": EOF`, or `unexpected EOF` in a body read.
+func closedBeforeAnswer(body []byte) bool {
+	s := strings.TrimSpace(string(body))
+	return strings.HasSuffix(s, ": EOF") || strings.HasSuffix(s, ": unexpected EOF")
 }
 
 // proxyOf is the proxy a candidate's request would go through. A
