@@ -1848,7 +1848,26 @@ func loadChecked() (Settings, error) {
 		}
 		return s.settleDock().normal(), fmt.Errorf("could not read settings at %s: %w", Path(), err)
 	}
-	return parse(b)
+	s, perr := parse(b)
+	if perr == nil || !seal.Sealed(b) {
+		return s, perr
+	}
+	// settings.json is written in place (writeOver, so a hard link keeps
+	// every name): a reader in another process can catch a generation
+	// half written, whose sealed bytes don't open. Read it again a few
+	// times before saying it is broken. A plain file that doesn't parse
+	// is not retried: nothing is writing it as a sealed one.
+	for i := 0; i < 5; i++ {
+		time.Sleep(20 * time.Millisecond)
+		b2, err2 := filememo.ReadNow[[]byte]("settings", Path(), func(b []byte) ([]byte, error) { return unsealed(b), nil })
+		if err2 != nil {
+			continue
+		}
+		if s2, perr2 := parse(b2); perr2 == nil {
+			return s2, nil
+		}
+	}
+	return s, perr
 }
 
 // Defaults are the settings of a new install, with no settings.json:
