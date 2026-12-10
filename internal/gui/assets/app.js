@@ -10424,8 +10424,11 @@ function drawEditor(p, presetID) {
   };
   saveBtn.onclick = save;
   bar.append(cancel, saveBtn);
-  // a plugin's panels for a provider (magpie.panels' provider), told which
-  if (p) { const slot = magpie.slot?.("provider", { provider: { id: p.id, name: p.name || p.id } }); if (slot) ed.append(slot); }
+  // a plugin's panels for a provider (magpie.panels' provider), told which;
+  // folded under Advanced with the settings few need: a plugin's own
+  // control is not what the editor is for, and one every provider shows
+  // (the Marvis first-line panel) sat at the bottom of each as a card
+  if (p) { const slot = magpie.slot?.("provider", { provider: { id: p.id, name: p.name || p.id } }); if (slot) advIn.append(slot); }
   finishEditor();
   ed.append(bar);
   setTimeout(() => (isNew ? (custom || another ? name : endpoint || vertexProject || key) : null)?.focus(), 0);

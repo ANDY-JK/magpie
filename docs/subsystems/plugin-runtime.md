@@ -374,7 +374,9 @@ starts a Bun host.
   of the Agents page), `usage` (the end of Usage's Overview), `settings` (a
   Plugins tab in Settings, shown only while a panel is in it, in the tab
   strip and in the sidebar of a wide window) and `provider` (each saved
-  provider's editor, told `{provider: {id, name}}`). `file` is an .html in
+  provider's editor, told `{provider: {id, name}}`, at the end of its
+  *Advanced* fold: a plugin's own control is not what the editor is for,
+  and one every provider shows sat at the bottom of each as a card). `file` is an .html in
   the plugin's folder (`plugin.FileIn`). `GET /api/plugin-panels` lists an
   on plugin's panels in plugins.json order, each with a token of its own
   (`pageToken(spec + "\x00panel\x00" + i)`), served under the same policy

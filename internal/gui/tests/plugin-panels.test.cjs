@@ -178,6 +178,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.evaluate(() => show("providers"));
         await page.waitForFunction(() => providers?.providers?.length === 1);
         await page.evaluate(() => openModal(renderEditor(providers.providers[0])));
+        // the panel is folded under Advanced with the settings few need
+        await page.evaluate(() => { const d = document.querySelector("#modal details.more"); if (d) d.open = true; });
         const notes = await frameReady(page, NOTES);
         assert.equal(await page.locator('#modal .plugin-slot[data-slot="provider"] iframe').getAttribute("sandbox"), "allow-scripts", where);
         await notes.waitForFunction(() => window.magpie.context?.provider?.id === "openai");
