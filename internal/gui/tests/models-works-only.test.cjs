@@ -1,5 +1,6 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// After Test models, the picks that didn't answer are unpicked at one click
+// After the failing picks are asked one at a time from their chips, the
+// picks that didn't answer are unpicked at one click
 // (H20 on Discord: 测试完很多不可用，只能一个个取消，希望有"只选可用").
 // Working only isn't in the row until a test has answered. Then it sits by
 // Select all and Select none, looking as they do; a click unpicks every
@@ -57,8 +58,8 @@ function serve(lang, posts) {
 }
 
 const words = {
-  en: { works: "Working only", all: "Select all", none: "Select none", test: "Test models", save: "Save", done: "Unpicked 2 models that didn't answer" },
-  zh: { works: "只选可用", all: "全选", none: "全不选", test: "测试模型", save: "保存", done: "已取消选中 2 个没有响应的模型" },
+  en: { works: "Working only", all: "Select all", none: "Select none", test: "Test this model", save: "Save", done: "Unpicked 2 models that didn't answer" },
+  zh: { works: "只选可用", all: "全选", none: "全不选", test: "测试此模型", save: "保存", done: "已取消选中 2 个没有响应的模型" },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -98,8 +99,19 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await bulk(w.all).waitFor();
         assert.equal(await editor.locator(".mbulk .works-only").count(), 0, "offered before any test");
 
-        await editor.getByRole("button", { name: w.test, exact: true }).click();
-         await works.waitFor();
+        // the picks that fail, asked one at a time from their chips
+        for (const id of ["kimi-k3", "deepseek-v4"]) {
+          const c = editor.locator(".mchips .mchip", { hasText: id });
+          await c.scrollIntoViewIfNeeded();
+          await page.waitForTimeout(150);
+          await c.click({ button: "right" });
+          const menu = page.locator(".pop.row-menu");
+          await menu.waitFor();
+          await menu.getByRole("menuitem", { name: w.test }).click();
+          await editor.locator(".mchips .mchip", { hasText: id }).locator(".tdot").waitFor();
+          await page.waitForTimeout(150);
+        }
+        await works.waitFor();
         assert.equal(await editor.locator(".mchips .tdot.bad").count(), 2);
         const look = (b) => b.evaluate((e) => { const s = getComputedStyle(e); return [e.className.replace(" works-only", ""), s.fontSize, s.color, s.backgroundColor, s.borderLeftWidth].join("|"); });
         assert.equal(await look(works), await look(bulk(w.all)), "styled as Select all");

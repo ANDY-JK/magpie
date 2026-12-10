@@ -12,6 +12,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { openNames } = require("./names-menu.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const base = { icon: "generic", catalog: "", agents: [], fallback: [], headers: {}, keyList: [], balanceToken: { takes: false, set: false }, proxy: "" };
@@ -93,7 +94,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(posts.length, 0, "staged, not saved");
 
         // Names & levels' API row shows it, and has Gemini for the other model
-        await page.evaluate(() => [...document.querySelectorAll(".editor button.text.action")].find((b) => b.closest(".editor") && /Names|名称|名稱|名前|Namen/.test(b.textContent)).click());
+        await openNames(page, lang);
         const row = (id) => page.locator(".editor .mnames .mname", { has: page.locator(`input[placeholder="${id}"]`) });
         await row("glm-5").locator(".mapi").waitFor();
         assert.deepEqual(await row("glm-5").locator(".mapi .opt").evaluateAll((os) => os.map((o) => o.dataset.api)), ["", "chat", "anthropic", "gemini"]);

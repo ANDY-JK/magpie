@@ -47,10 +47,10 @@ function serve(lang, calls) {
 }
 
 const words = {
-  en: { label: "Extra body", save: "Save", test: "Test models", model: "magpie sets model itself", object: "write a JSON object", json: "not valid JSON" },
-  zh: { label: "额外请求体", save: "保存", test: "测试模型", model: "model 由 magpie 自己设置", object: "请写一个 JSON 对象", json: "不是有效的 JSON" },
-  ja: { label: "追加ボディ", save: "保存", test: "モデルをテスト", model: "model は magpie が自分で設定", object: "JSON オブジェクトを書いてください", json: "有効な JSON ではありません" },
-  de: { label: "Zusätzlicher Body", save: "Speichern", test: "Modelle testen", model: "model setzt magpie selbst", object: "schreib ein JSON-Objekt", json: "kein gültiges JSON" },
+  en: { label: "Extra body", save: "Save", test: "Test this model", model: "magpie sets model itself", object: "write a JSON object", json: "not valid JSON" },
+  zh: { label: "额外请求体", save: "保存", test: "测试此模型", model: "model 由 magpie 自己设置", object: "请写一个 JSON 对象", json: "不是有效的 JSON" },
+  ja: { label: "追加ボディ", save: "保存", test: "このモデルをテスト", model: "model は magpie が自分で設定", object: "JSON オブジェクトを書いてください", json: "有効な JSON ではありません" },
+  de: { label: "Zusätzlicher Body", save: "Speichern", test: "Dieses Modell testen", model: "model setzt magpie selbst", object: "schreib ein JSON-Objekt", json: "kein gültiges JSON" },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -107,7 +107,13 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.ok(!(await box.evaluate((e) => e.classList.contains("bad"))));
       assert.equal(await box.getAttribute("aria-invalid"), "false");
       assert.ok(!(await why.isVisible()));
-      await ed.locator(".mfoot").getByRole("button", { name: w.test, exact: true }).click();
+      const c = ed.locator(".mchips .mchip").first();
+      await c.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+      await c.click({ button: "right" });
+      const menu = page.locator(".pop.row-menu");
+      await menu.waitFor();
+      await menu.getByRole("menuitem", { name: w.test }).click();
       for (let i = 0; i < 60 && !calls.length; i++) await page.waitForTimeout(50);
       assert.equal(calls[0][0], "test");
       assert.deepEqual(calls[0][1].extraBody, good, "Test asks with the extra body typed");

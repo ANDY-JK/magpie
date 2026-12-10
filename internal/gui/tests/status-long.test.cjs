@@ -1,7 +1,7 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
-// The status pill says a long outcome whole (littleHong on Discord): Test
-// models in OfficeAce's editor failed on every model, and the red pill was
-// one line ending in "…", so the part saying what to do was lost. A line
+// The status pill says a long outcome whole (littleHong on Discord): a
+// model's test in OfficeAce's editor failed, and the red pill was one line
+// ending in "…", so the part saying what to do was lost. A line
 // longer than its place floats over the window wrapped, up to ten lines,
 // the rest scrolled to; it stays while the pointer is on it and as long as
 // it takes to read; its text can be selected; a short one stays in the
@@ -85,10 +85,15 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         const { page, errors } = await open(t, lang, theme, width, "editor");
         await page.locator(".row.provider", { hasText: "OfficeAce" }).first().click();
         await page.locator(".editor .mchips .mchip").first().waitFor();
-        const name = await page.evaluate(() => t("Test models"));
-        await page.locator(".editor .mfoot").getByRole("button", { name, exact: true }).click();
+        const chip = page.locator(".editor .mchips .mchip").first();
+        await chip.scrollIntoViewIfNeeded();
+        await page.waitForTimeout(150);
+        await chip.click({ button: "right" });
+        const menu = page.locator(".pop.row-menu");
+        await menu.waitFor();
+        await menu.getByRole("menuitem", { name: await page.evaluate(() => t("Test this model")) }).click();
         await page.waitForFunction((s) => document.querySelector("#status").textContent.includes(s), said);
-        const want = await page.evaluate(([s, m]) => t("{n} of {all} models didn't answer; {model}: {error}", { n: 10, all: 10, model: m, error: "400 · " + s }), [said, models[0]]);
+        const want = await page.evaluate(([s, m]) => t("{model} didn't answer: {error}", { model: m, error: "400 · " + s }), [said, models[0]]);
         const got = await look(page);
         assert.equal(got.text, want);
         assert(got.lift, "the pill floats over the dialog");
@@ -182,10 +187,10 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await text(), long, "still there before 15s");
         await page.clock.fastForward(700);
         assert.equal(await text(), "", "gone at 15s, not after its 80ms a character");
-        // Test models' failure, as littleHong read it: all of its reading time
-        const one = await page.evaluate(([s, m]) => t("{n} of {all} models didn't answer; {model}: {error}", { n: 10, all: 10, model: m, error: "400 · " + s }), [said, models[0]]);
+        // a model test's failure, as littleHong read it: all of its reading time
+        const one = await page.evaluate(([s, m]) => t("{model} didn't answer: {error}", { model: m, error: "400 · " + s }), [said, models[0]]);
         const read = one.length * 80;
-        assert.ok(read > 10000 && read < 15000, `the reporter's line takes ${read}ms to read`);
+        assert.ok(read > 5000 && read < 15000, `the reporter's line takes ${read}ms to read`);
         await page.evaluate((s) => status(s, "err"), one);
         await page.clock.fastForward(read - 300);
         assert.equal(await text(), one, "kept for all of its reading time");

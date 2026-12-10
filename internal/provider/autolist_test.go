@@ -230,12 +230,16 @@ func TestKeepListsFreshFetchesWhatIsDue(t *testing.T) {
 		clear(listsTried.m)
 		listsTried.Unlock()
 	})
-	now := time.Now()
-	// never fetched: due at once; the provider with no schedule isn't
-	if got := refreshDueLists(context.Background(), now); !slices.Equal(got, []string{"relay"}) {
-		t.Fatalf("asked %v, want [relay]", got)
+	// a provider with no schedule set is the default one: fetched daily
+	if p, _ := Find("plain"); p.RefreshEvery != "" || p.RefreshSchedule() != DefaultRefreshEvery || p.RefreshInterval() != 24*time.Hour {
+		t.Fatalf("plain: every %q, schedule %q, interval %s", p.RefreshEvery, p.RefreshSchedule(), p.RefreshInterval())
 	}
-	if r.asked.Load() != 1 || other.asked.Load() != 0 {
+	now := time.Now()
+	// never fetched: both due at once, the one with no schedule too
+	if got := refreshDueLists(context.Background(), now); !slices.Equal(got, []string{"relay", "plain"}) {
+		t.Fatalf("asked %v, want [relay plain]", got)
+	}
+	if r.asked.Load() != 1 || other.asked.Load() != 1 {
 		t.Fatalf("lists asked: relay %d, plain %d", r.asked.Load(), other.asked.Load())
 	}
 	// fetched just now: not due for 6 hours
@@ -310,7 +314,7 @@ func TestSaveKeepsTheListsScheduleAndRules(t *testing.T) {
 	if err := SetRefreshEvery("relay", "off"); err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := Find("relay"); p.RefreshEvery != "" || p.RefreshInterval() != 0 {
+	if p, _ := Find("relay"); p.RefreshEvery != "off" || p.RefreshInterval() != 0 {
 		t.Fatalf("off left %q", p.RefreshEvery)
 	}
 }
@@ -319,8 +323,8 @@ func TestSaveKeepsTheListsScheduleAndRules(t *testing.T) {
 // (6igsteven on Discord, 10-24): a model listed there later, ZCode's
 // GLM-5.3-Trial once its plugin read the gift, is served here after
 // RemoteMagpieEvery, not only after Fetch models in the editor. A relay
-// with no schedule is still asked only when told, and a Remote magpie its
-// user set off is too.
+// with no schedule set follows the default one, and a Remote magpie its
+// user set off is asked only when told.
 func TestRemoteMagpieListFollowsTheOtherMagpie(t *testing.T) {
 	autolistHome(t)
 	r := newRelayList(t, "zcode/GLM-5.2")
@@ -337,8 +341,8 @@ func TestRemoteMagpieListFollowsTheOtherMagpie(t *testing.T) {
 		listsTried.Unlock()
 	})
 	now := time.Now()
-	if got := refreshDueLists(context.Background(), now); !slices.Equal(got, []string{"office"}) {
-		t.Fatalf("asked %v, want [office]", got)
+	if got := refreshDueLists(context.Background(), now); !slices.Equal(got, []string{"office", "plain"}) {
+		t.Fatalf("asked %v, want [office plain]", got)
 	}
 	r.set("zcode/GLM-5.2", "zcode/GLM-5.3-Trial", "zcode/GLM-5.3-Flash-Trial")
 	if got := refreshDueLists(context.Background(), now.Add(5*time.Minute)); len(got) != 0 {
@@ -350,8 +354,8 @@ func TestRemoteMagpieListFollowsTheOtherMagpie(t *testing.T) {
 	if ids := servedIDs(t, "office"); !slices.Contains(ids, "zcode/GLM-5.3-Trial") || !slices.Contains(ids, "zcode/GLM-5.3-Flash-Trial") {
 		t.Fatalf("served after the other magpie listed its trial models: %v", ids)
 	}
-	if other.asked.Load() != 0 {
-		t.Fatalf("a relay with no schedule was asked %d times", other.asked.Load())
+	if other.asked.Load() != 1 {
+		t.Fatalf("a relay with no schedule was asked %d times, want once", other.asked.Load())
 	}
 	// as `magpie provider show` and refresh-every say it
 	if p, _ := Find("office"); p.RefreshSchedule() != RemoteMagpieEvery {

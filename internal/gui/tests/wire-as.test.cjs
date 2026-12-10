@@ -11,6 +11,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { openNames } = require("./names-menu.cjs");
 const { strings } = require("./strings.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
@@ -75,7 +76,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
           await row(provider).locator(".name").click();
           const ed = page.locator("#modal .editor");
           await ed.waitFor();
-          await ed.getByRole("button", { name: w("Names & levels"), exact: true }).click();
+          await openNames(page, lang);
           return ed;
         };
         // the saved wire is what the box shows

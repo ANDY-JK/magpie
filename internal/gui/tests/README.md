@@ -1483,8 +1483,8 @@ editor, in Chromium and WebKit, English and Chinese: a model chip's
 right-click opens "Test this model", which posts provider/test with that
 model alone; its dot and title show the answer, a second model's test keeps
 the first's, and the footer names the model. The right-click neither picks
-the chip nor moves the page, Esc closes the menu only, and Test models still
-asks every model. The API is faked.
+the chip nor moves the page, and Esc closes the menu only. The API is
+faked.
 
 `model-rate.test.cjs` shows a model's credit rate by it (01huadalang on
 Discord: pick the cheap Qoder or WorkBuddy models without opening their
@@ -1884,8 +1884,8 @@ the Library folder waits. When the library comes the outline goes, the tabs
 get their counts and don't move.
 
 `provider-typed.test.cjs` tries a key pasted over a provider's saved one
-before a Save: Refresh, Test models, a model's own test and the endpoints'
-Test send the editor's form with `typed: true`, the editor stays open with
+before a Save: Refresh, a model's own test and the endpoints' Test send the
+editor's form with `typed: true`, the editor stays open with
 the key still typed, nothing is saved; a new key's box focuses the key and
 its name says it is optional. In English and Chinese, Chromium and WebKit.
 
@@ -2252,7 +2252,7 @@ node --test internal/gui/tests/account-models.test.cjs
 `key-row-test.test.cjs` checks a key row's Test beside Switch on and Remove:
 the request carries that key's `ref` and the models agents see, the answer
 said in the status line with the key's name (the masked one when unnamed),
-the models field's Test models sending no `ref`, as ever. No click moves
+a model's own test sending no `ref`, as ever. No click moves
 the page, no native select, no border stripes, every string has its four
 languages. Chromium and WebKit, every language:
 node --test internal/gui/tests/key-row-test.test.cjs
@@ -2330,15 +2330,17 @@ Chromium and WebKit, with `/api/settings` faked:
 node --test internal/gui/tests/lightweight.test.cjs
 ```
 
-`provider-caps.test.cjs` checks a provider's Test capabilities beside Test
-models: each answering model is asked to call a tool, to take a picture and
-to stream, and its chip says T, V and S — green for the endpoint's yes, red
-for its no, nothing where it said nothing — with the words on hover, the
-footer counts them, and a chip's right-click tests that model alone. What a
-run settled is posted to the provider's caps action (`capsResults`), so the
+`provider-caps.test.cjs` checks a model's capabilities asked from its
+chip's right-click (Test its capabilities; the background probes ask the
+rest on their own): each answering model is asked to call a tool, to take a
+picture and to stream, and its chip says T, V and S — green for the
+endpoint's yes, red for its no, nothing where it said nothing — with the
+words on hover and the status line saying what the run settled. What a run
+settled is posted to the provider's caps action (`capsResults`), so the
 letters are kept in providers.json and the pickers' rows and the Routing
 page's members say them after a restart; a run of one model posts its word
-alone, and Test models posts nothing. English and Chinese, both engines.
+alone and keeps what was kept of the others. English and Chinese, both
+engines.
 
 `agent-models-caps.test.cjs` checks what was kept shows on the Agents page's
 model list: a tested model's row says the letters (the editor chip's), a

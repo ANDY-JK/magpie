@@ -11423,12 +11423,11 @@ function renderModels(p) {
     // or it did not say (the owner, 11-11)
     if (x?.caps && !capLine(x.caps)) c.title = (c.title ? c.title + "\n" : "") + t("Not asked, or it didn't say");
   };
-  // a chip's right-click (or the menu key) tests that model alone: Test models
-  // asks every one, and a list of many takes a while (yonghe, Discord). A
-  // signed-in account is tested as a key is; where no test request can be
-  // sent the menu still opens, its item off and saying why (ARNO, Discord:
-  // 有些provider里的模型可以右击检测，有些却不可以)
-  const noTest = modelTestWhy(p);
+  // a chip's right-click (or the menu key) tests that model alone; the
+  // background probes ask the rest on their own. A signed-in account is
+  // tested as a key is; where no test request can be sent the menu still
+  // opens, its item off and saying why (ARNO, Discord: 有些provider里的模型
+  // 可以右击检测，有些却不可以)
   // the API a model is asked on, set beside its test (01huadalang: a
   // preset's or a subscription's model, not only a custom provider's):
   // staged as Names & levels stages it, and made with the Save
@@ -11511,6 +11510,9 @@ function renderModels(p) {
           acts.push({ name, icon: "M5.5 3.75v8.5L12.25 8z", off: !!why, why, tip: t("Asked as {agent} asks, for a relay that serves only {agent}", { agent }), run: () => testOne(id, as) });
         }
       }
+      // the names and reasoning levels of the models agents see, opened
+      // here rather than by a button under the list
+      acts.push({ name: t("Names & levels") + "…", icon: "M2.5 3.5h11M2.5 8h11M2.5 12.5h7", run: () => { naming = p.id; drawNames(); } });
       // its id as agents and the gateway name it, to paste where a model is
       // typed (ARNO, Discord: 右击菜单除了测试模型外，还能添加拷贝模型id的功能)
       acts.push({ name: "Copy model ID", icon: COPY_ICON, tip: id, run: () => copy(id, id, null, t("Model ID {model} copied", { model: id })) });
@@ -11725,9 +11727,7 @@ function renderModels(p) {
     fold.onclick = (e) => {
       e.stopPropagation();
       naming = null;
-      rename.classList.remove("on");
       drawNames();
-      rename.focus(NO_SCROLL);
     };
     head.append(el("b", "", t("Names & levels")), fold);
     names.append(head);
@@ -12270,47 +12270,6 @@ function renderModels(p) {
       await loadProviders(true);
     } catch (e) { statusErr(e); refresh.classList.remove("busy"); }
   };
-  // a tiny request to each model agents see (a vendor that answers can have one that doesn't),
-  // with the first ticked key that serves it (keySeeing, water5433)
-  const byKey = p.keyList?.filter((k) => k.on)[1] ? "\n" + t("Each model is tested with the first ticked key that can serve it") : "";
-  const testAll = testButton(p, t("Test models"), t("Send a tiny request to each model agents see, to find the ones that don't answer") + "\n" + t("Each one is a real, billable call on a metered provider: the smallest this model takes") + byKey + "\n" + t("Right-click a model to test just it"), async () => {
-    const ids = servedIds(p).filter((id) => p.decideTest || !decidesModel(p, id));
-    if (!ids.length) { status(t("Pick a model first."), "err"); return; }
-    // merge, not reset: the caps letters a Test capabilities run earned
-    // stay once the connectivity answers come in (the owner, 11-11)
-    const got = modelTests[p.id] = modelTests[p.id] || {};
-    const capsOf = ids.map((id) => got[id]?.caps);
-    for (const id of ids) got[id] = null;
-    draw();
-    try {
-      const r = await provTest(p.id, { ...asTyped(), test: ids });
-      r.results.forEach((x, i) => { got[ids[i]] = capsOf[i] && !x.caps ? { ...x, caps: capsOf[i] } : x; });
-      const i = r.results.findIndex((x) => !x.ok), x = r.results[i], bad = r.results.filter((x) => !x.ok).length;
-      status(x ? t("{n} of {all} models didn't answer; {model}: {error}", { n: bad, all: ids.length, model: ids[i], error: (x.status ? x.status + " · " : "") + x.error }) : t("All {n} models answered", { n: ids.length }), x ? "err" : "ok");
-    } catch (e) { delete modelTests[p.id]; testErr(e); }
-    draw();
-  });
-  // what each model can do besides answer: one tool call, one picture and
-  // one streamed answer more per model, so it is its own press rather than
-  // part of Test models (the owner, 11-10)
-  const testCaps = testButton(p, t("Test capabilities"), t("Ask each model to call a tool, take a picture and stream its answer, beside whether it answers") + byKey, async () => {
-    const ids = servedIds(p).filter((id) => p.decideTest || !decidesModel(p, id));
-    if (!ids.length) { status(t("Pick a model first."), "err"); return; }
-    const got = modelTests[p.id] = {};
-    for (const id of ids) got[id] = null;
-    draw();
-    try {
-      const r = await provTest(p.id, { ...asTyped(), test: ids, caps: true });
-      r.results.forEach((x, i) => { got[ids[i]] = x; });
-      saveCaps(p.id, r.results);
-      const yes = (k) => r.results.filter((x) => x.caps?.[k] === "yes").length;
-      // a model that didn't answer is named, as Test models does: the count
-      // alone left "one model failed" unfindable (the owner, 11-11)
-      const i = r.results.findIndex((x) => !x.ok), x = r.results[i];
-      status(x ? t("{n} of {all} models didn't answer; {model}: {error}", { n: r.results.filter((x) => !x.ok).length, all: ids.length, model: ids[i], error: (x.status ? x.status + " · " : "") + x.error }) : t("Tools: {t} of {n} · vision: {v} · streaming: {s}", { t: yes("tools"), v: yes("vision"), s: yes("stream"), n: ids.length }), x ? "err" : "ok");
-    } catch (e) { delete modelTests[p.id]; testErr(e); }
-    draw();
-  });
   // one model, the others' results kept
   const testOne = async (id, as, caps) => {
     const got = modelTests[p.id] = modelTests[p.id] || {};
@@ -12328,28 +12287,7 @@ function renderModels(p) {
     } catch (e) { delete got[id]; testErr(e); }
     draw();
   };
-  const rename = el("button", "text action" + (naming === p.id ? " on" : ""), t("Names & levels"));
-  rename.title = t("Rename the models agents see, or offer fewer of their reasoning levels");
-  rename.onclick = () => { naming = naming === p.id ? null : p.id; rename.classList.toggle("on", naming === p.id); drawNames(); };
   foot.append(add, addOne, refresh);
-  if (noTest) for (const b of [testAll, testCaps]) { b.disabled = true; b.title = b.dataset.tip = noTest; }
-  foot.append(testAll, testCaps);
-  foot.append(rename);
-  // a plugin's list that failed is its defaults, not the vendor's
-  if (p.fetched && !p.listError) foot.append(el("span", "hint", t("vendor list · {when}", { when: ago(p.fetched) })));
-  // a signed-in account's list, until the vendor gives one, is magpie's own
-  else if (p.models.length) foot.append(el("span", "hint", t(p.account ? "magpie's list · Fetch models asks the vendor" : decideOnly(p) ? "Jev's names · Fetch models asks the vendor" : "from models.dev · Fetch models asks the vendor")));
-  if (p.fetched && !p.account) {
-    // the fetched list stands in for the picks when none are made
-    const forget = el("button", "text action", t("Forget"));
-    forget.title = t("Drop the list fetched from the vendor; the models.dev one is used until models are fetched again");
-    forget.onclick = async () => {
-      forget.classList.add("busy");
-      try { await api("provider/unfetch", { id: p.id }); await loadProviders(true); } // the picks stay in the draft, as on a Fetch models
-      catch (e) { statusErr(e); forget.classList.remove("busy"); }
-    };
-    foot.append(forget);
-  }
   box.append(foot);
   // a plugin whose list failed shows its defaults (Cursor's Auto alone):
   // why, rather than a short list that looks like the account's

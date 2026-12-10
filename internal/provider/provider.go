@@ -522,8 +522,9 @@ type Provider struct {
 	// for a member no provider lists now.
 	ListChange *ModelChange `json:"listChange,omitempty"`
 	// RefreshEvery, for a provider of the user's own, is how often the
-	// gateway fetches its model list by itself ("6h", "1d"; none, only when
-	// asked), as Fetch models does (#2135). See autolist.go.
+	// gateway fetches its model list by itself ("6h", "1d"; none, the
+	// default 24h; "off", only when asked), as Fetch models does (#2135).
+	// See autolist.go.
 	RefreshEvery string `json:"refreshEvery,omitempty"`
 	// AutoInclude are patterns over a model's id (a glob with *, or a
 	// regular expression after "re:"): a model a fetch newly lists that one

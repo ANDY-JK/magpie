@@ -57,7 +57,6 @@ const words = {
     bad: "anthropic/claude-opus-4.5 didn't answer: 404 · no such model", ok: "gpt-5.1 answered in 123 ms", okTitle: "Answered in 123 ms",
     okSeconds: "model-c answered in 1.2 s", okSecondsTitle: "Answered in 1.2 s",
     tip: "Right-click to test just this model",
-    allBad: "1 of 3 models didn't answer; anthropic/claude-opus-4.5: 404 · no such model",
   },
   zh: {
     item: "测试此模型", all: "测试模型",
@@ -148,14 +147,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await menu.waitFor({ state: "detached" });
       assert.equal(tests.length, 3);
       assert(await page.locator(".editor").isVisible(), "Esc closed the menu, not the editor");
-
-      // Test models still asks every one
-      await page.locator(".editor .mfoot").getByRole("button", { name: w.all, exact: true }).click();
-      await wait(3);
-      assert.deepEqual(asked(tests.at(-1)), { id: "relay", test: IDS });
-      // and says which model failed and why, not only how many (ysm119 on
-      // Discord: "没有响应", the error only in a dot's tooltip)
-      await page.waitForFunction((want) => document.querySelector("#status")?.textContent === want, w.allBad);
 
       const missing = [
         "Test this model", "Right-click to test just this model", "Right-click a model to test just it",

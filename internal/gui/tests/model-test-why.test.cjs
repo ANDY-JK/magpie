@@ -131,8 +131,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal(await page.locator("#status").textContent(), w.ok);
       assert.equal(await c.evaluate((e) => e.getBoundingClientRect().top), before, "the chip moved");
       assert.equal(await scrolled(page), sc, "the page scrolled");
-      const all = page.locator(".editor .mfoot").getByRole("button", { name: w.all, exact: true });
-      assert(await all.isEnabled(), "Test models is offered");
       assert.deepEqual(errors, []);
     });
 
@@ -145,10 +143,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await rclick(c);
       const menu = page.locator(".pop.row-menu");
       await menu.waitFor();
-      // Test this model, off, and Copy model ID, which is on
+      // Test this model, off, Names & levels and Copy model ID, which are on
       const items = menu.locator(".rm-item");
-      assert.equal(await items.count(), 2);
-      assert(await items.nth(1).isEnabled(), "its id can still be copied");
+      assert.equal(await items.count(), 3);
+      assert(await items.nth(1).isEnabled(), "Names & levels is offered");
+      assert(await items.nth(2).isEnabled(), "its id can still be copied");
       const item = items.first();
       assert(await item.isDisabled(), "Test this model is off");
       assert.equal(await item.getAttribute("title"), w.own);
@@ -164,9 +163,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert(await page.locator(".editor").isVisible(), "Esc closed the menu, not the editor");
       assert.equal(await c.evaluate((e) => e.getBoundingClientRect().top), before, "the chip moved");
       assert.equal(await scrolled(page), sc, "the page scrolled");
-      const all = page.locator(".editor .mfoot").getByRole("button", { name: w.all, exact: true });
-      assert(await all.isDisabled(), "Test models is shown, off");
-      assert.equal(await all.getAttribute("title"), w.own);
       await page.waitForTimeout(150);
       assert.equal(tests.length, 0, "nothing was sent");
       const missing = [
@@ -190,11 +186,6 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       for (let i = 0; i < 60 && !tests.length; i++) await page.waitForTimeout(50);
       assert.deepEqual({ id: tests[0]?.id, test: tests[0]?.test }, { id: "or-decide", test: ["respan/span-01"] });
       await c.locator(".tdot.ok").waitFor();
-      const all = page.locator(".editor .mfoot").getByRole("button", { name: w.all, exact: true });
-      assert(await all.isEnabled(), "Test models is offered");
-      await all.click();
-      for (let i = 0; i < 60 && tests.length < 2; i++) await page.waitForTimeout(50);
-      assert.deepEqual(tests[1]?.test, ["respan/span-01"], "Test models asks the picked decision model");
       assert.deepEqual(errors, []);
     });
 

@@ -15,7 +15,7 @@ const { chromium, webkit } = require("playwright");
 const assets = path.resolve(__dirname, "../assets");
 const keys = [
   "Test",
-  "Test models",
+  "Test this model",
   "All {n} models answered with {key}",
   "Test the models with this key alone; an off key's too, and testing turns nothing on",
 ];
@@ -100,14 +100,18 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       // no coloured left border on the rows' controls
       const border = await page.evaluate(() => [...document.querySelectorAll(".key-acts, .key-acts *")].map((e) => getComputedStyle(e).borderLeftWidth).filter((b) => parseFloat(b) > 1));
       assert.deepEqual(border, [], "no border stripes");
-      // the models field's Test models sends no ref: the first key that can serve, as ever
-      const all = page.getByRole("button", { name: L[keys[1]], exact: true });
-      await all.scrollIntoViewIfNeeded();
+      // a model's own test sends no ref: the first key that can serve, as ever
+      const chip = page.locator(".editor .mchips .mchip").first();
+      await chip.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(150);
+      await chip.click({ button: "right" });
+      const menu = page.locator(".pop.row-menu");
+      await menu.waitFor();
       const n = posts.length;
-      await all.click();
-      const whole = await posted(n);
-      assert.equal("ref" in whole, false, "the whole test sends no ref");
-      assert.deepEqual(whole.test, ["big", "cheap"]);
+      await menu.getByRole("menuitem", { name: L[keys[1]] }).click();
+      const own = await posted(n);
+      assert.equal("ref" in own, false, "a model's test sends no ref");
+      assert.deepEqual(own.test, ["big"]);
       await allWords(page); // the other languages' words are files of their own (i18n.js, plugins/<id>/i18n.js)
       const missing = await page.evaluate((keys) => keys.slice(2).flatMap((k) => ["zh", "zh-TW", "ja", "de"].filter((l) => !I18N[l][k]).map((l) => `${l}: ${k}`)), keys);
       assert.deepEqual(missing, [], "every string has every language");

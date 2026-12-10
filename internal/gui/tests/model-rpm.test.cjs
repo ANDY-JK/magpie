@@ -15,6 +15,7 @@ const path = require("node:path");
 const { allWords } = require("./strings.cjs");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { openNames } = require("./names-menu.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const levels = ["none", "low", "medium", "high"];
@@ -63,7 +64,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const L = Object.fromEntries(await page.evaluate(([lang, keys]) => keys.map((k) => [k, lang === "en" ? k : I18N[lang][k]]), [lang, keys]));
       for (const k of keys) assert(L[k], `${lang} has ${k}`);
       await page.locator('.row.provider[data-id="relay"]').click();
-      await page.getByRole("button", { name: L["Names & levels"], exact: true }).click();
+      await openNames(page, lang);
       const row = (id) => page.locator(".mname", { has: page.locator("code", { hasText: new RegExp(`^${id}$`) }) });
       const box = (id) => row(id).getByRole("spinbutton", { name: L["RPM"], exact: true });
       // what is kept shows; a model with none of its own has an empty box

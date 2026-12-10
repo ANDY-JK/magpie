@@ -4,6 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { openNames } = require("./names-menu.cjs");
 const assets = path.resolve(__dirname, "../assets");
 
 function fixture(lang, posts) {
@@ -103,7 +104,7 @@ for (const engine of process.env.BROWSER ? [process.env.BROWSER] : ["chromium", 
       await modal.getByRole("button", { name: cancelName, exact: true }).click();
       await modal.waitFor({ state: "hidden" }); // untouched form needs no confirmation
       await row.click();
-      await modal.getByRole("button", { name: lang === "zh" ? "名称与推理档位" : "Names & levels", exact: true }).click();
+      await openNames(page, lang);
       await modal.getByRole("button", { name: cancelName, exact: true }).click();
       await modal.waitFor({ state: "hidden" }); // opening model settings alone is not an edit
       assert.equal(await page.getByRole("alertdialog").count(), 0);

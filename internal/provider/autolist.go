@@ -79,6 +79,14 @@ func ParseRefreshEvery(s string) (time.Duration, error) {
 // asks it only when told, as before.
 const RemoteMagpieEvery = "10m"
 
+// DefaultRefreshEvery is how often the gateway fetches a provider of the
+// user's own that set no RefreshEvery: a day. Its list is what agents pick
+// models from, and a list weeks old offers models the vendor dropped and
+// misses the ones it added; a day is often enough for both and costs the
+// vendor one list request. "off" (magpie provider refresh-every <id> off)
+// is the user saying only when asked.
+const DefaultRefreshEvery = "24h"
+
 // RefreshSchedule is the schedule the provider's list is fetched on, as
 // written: its user's, or a Remote magpie's default (RemoteMagpieEvery)
 // when its user set none; "" for only when asked.
@@ -86,15 +94,19 @@ func (p Provider) RefreshSchedule() string {
 	if !p.ownList() {
 		return ""
 	}
-	if strings.TrimSpace(p.RefreshEvery) == "" && p.IsRemoteMagpie() {
-		return RemoteMagpieEvery
+	if strings.TrimSpace(p.RefreshEvery) == "" {
+		if p.IsRemoteMagpie() {
+			return RemoteMagpieEvery
+		}
+		return DefaultRefreshEvery
 	}
 	return p.RefreshEvery
 }
 
 // RefreshInterval is how often the gateway fetches the provider's list by
-// itself: 0 for only when asked, and for one RefreshEvery can't be read.
-// A Remote magpie with none set is fetched every RemoteMagpieEvery.
+// itself: 0 for only when asked (RefreshEvery "off"), and for one
+// RefreshEvery can't be read. With none set it is DefaultRefreshEvery,
+// or RemoteMagpieEvery for a Remote magpie.
 func (p Provider) RefreshInterval() time.Duration {
 	if !p.ownList() {
 		return 0
@@ -135,8 +147,9 @@ func SetRefreshEvery(id, every string) error {
 	p.RefreshEvery = ""
 	if d > 0 {
 		p.RefreshEvery = strings.ToLower(strings.TrimSpace(every))
-	} else if p.IsRemoteMagpie() {
-		// kept as said: none set is RemoteMagpieEvery for a Remote magpie
+	} else {
+		// kept as said, for every provider: none set is the default
+		// schedule now, so "off" must be written to mean off
 		p.RefreshEvery = "off"
 	}
 	return Save(*p)

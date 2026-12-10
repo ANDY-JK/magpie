@@ -52,7 +52,7 @@ function serve(lang, gate, posts) {
 }
 
 const words = {
-  en: { refresh: "Fetch models again", forget: "Forget", own: "Added by hand" },
+  en: { refresh: "Fetch models again", own: "Added by hand" },
   zh: { refresh: "重新获取模型", forget: "清除", own: "手动添加" },
 };
 
@@ -90,9 +90,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       const button = (name) => editor.locator(".mfoot").getByRole("button", { name, exact: true });
       const until = async (f) => { for (let i = 0; i < 100 && !(await f()); i++) await page.waitForTimeout(30); assert(await f()); };
 
-      // Claude Relay: one model more picked, not saved yet; then its Refresh
-      // or Forget, and the editor left for GPT Relay's before the list is in
-      for (const [action, label] of [["models", w.refresh], ["unfetch", w.forget]]) {
+      // Claude Relay: one model more picked, not saved yet; then its
+      // Refresh, and the editor left for GPT Relay's before the list is in
+      for (const [action, label] of [["models", w.refresh]]) {
         await open("Claude Relay");
         // the picks alone are drawn: Show the other {n} draws the rest
         { const r = editor.locator(".mchips-rest"); if (await r.count()) { await r.click(); await page.waitForTimeout(200); } }
@@ -121,8 +121,8 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.deepEqual(await picks(), ["gpt-5"], `${action}: GPT Relay's editor got Claude Relay's picks`);
         assert.equal(await editor.locator(".mchips .mchip.own").count(), 0, `${action}: no other provider's model shown as one added by hand`);
 
-        // GPT Relay's own Refresh and Forget keep its picks, and only them
-        for (const own of [w.refresh, w.forget]) {
+        // GPT Relay's own Refresh keeps its picks, and only them
+        for (const own of [w.refresh]) {
           await button(own).click();
           await page.waitForTimeout(300);
           assert.deepEqual(await picks(), ["gpt-5"], `${own} on GPT Relay`);
@@ -131,9 +131,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         await page.locator("#modal").waitFor({ state: "hidden" });
       }
 
-      // in Claude Relay's editor the picks outlive its own Refresh and
-      // Forget: one made before the Save, and an id its vendor doesn't
-      // list, typed in, which stays picked as one added by hand
+      // in Claude Relay's editor the picks outlive its own Refresh: one
+      // made before the Save, and an id its vendor doesn't list, typed in,
+      // which stays picked as one added by hand
       await open("Claude Relay");
       await editor.locator(".mchips .mchip", { hasText: "claude-haiku-4-5" }).click();
       const add = editor.locator(".mfoot input");
@@ -144,7 +144,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.equal((await mine.getAttribute("title")).split("\n")[0], w.own);
       const view = page.locator("#view-providers");
       const top = await view.evaluate((v) => v.scrollTop);
-      for (const label of [w.refresh, w.forget]) {
+      for (const label of [w.refresh]) {
         await button(label).click();
         await page.waitForTimeout(400);
         assert.deepEqual(await picks(), ["claude-haiku-4-5", "claude-mine-1", "claude-opus-4-6"], `after ${label}`);

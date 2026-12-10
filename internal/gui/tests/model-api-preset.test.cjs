@@ -14,6 +14,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { openNames } = require("./names-menu.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const base = { icon: "generic", catalog: "", agents: [], fallback: [], headers: {}, keyList: [], balanceToken: { takes: false, set: false }, proxy: "" };
@@ -142,7 +143,7 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await rclick(chip("GPT-9"));
       await rowMenu.getByRole("menuitem", { name: w.resp }).waitFor();
       await page.keyboard.press("Escape");
-      await page.locator(".editor").getByRole("button", { name: lang === "en" ? "Names & levels" : /名称/ }).click();
+      await openNames(page, lang);
       await page.locator(".editor .mnames .mapi").waitFor();
 
       // one API: nothing to pick
@@ -151,8 +152,9 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await rclick(chip("solo-1"));
       await rowMenu.waitFor();
       // its test, what it can do besides answer (Test its capabilities,
-      // 3d45ba163), and Copy model ID (81879b90), no API to pick
-      assert.equal(await rowMenu.getByRole("menuitem").count(), 3, "the test, its capabilities and the copy only");
+      // 3d45ba163), Copy model ID (81879b90) and Names & levels, no API to
+      // pick
+      assert.equal(await rowMenu.getByRole("menuitem").count(), 4, "the test, its capabilities, the names and the copy only");
       assert.equal(await rowMenu.getByRole("menuitem", { name: /Asked on|协议/ }).count(), 0, "no API to pick");
       assert.deepEqual(errors, []);
     });

@@ -12,6 +12,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { test } = require("node:test");
 const { chromium, webkit } = require("playwright");
+const { openNames } = require("./names-menu.cjs");
 
 const assets = path.resolve(__dirname, "../assets");
 const words = {
@@ -71,12 +72,11 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.goto("http://magpie.test/?view=providers");
       const relay = page.locator('.row.provider[data-id="relay"]');
       await relay.click();
-      const rename = page.locator(".mfoot button", { hasText: w.names });
-      await rename.waitFor();
       const open = page.locator(".mnames:not([hidden])");
+      await page.locator(".mchips .mchip").first().waitFor();
       assert.equal(await open.count(), 0, "it opens folded");
 
-      await rename.click();
+      await openNames(page, lang);
       const head = open.locator(".mnhead");
       await head.waitFor();
       assert.equal((await head.locator("b").textContent()).trim(), w.names);
@@ -90,17 +90,16 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       await page.locator(".mnames:not([hidden]) .mnhead button").click();
       await open.waitFor({ state: "detached" }).catch(() => {});
       assert.equal(await open.count(), 0, "Fold folds it");
-      assert.equal(await page.locator(".mfoot button.on", { hasText: w.names }).count(), 0, "the button under the list reads as off");
       assert.deepEqual(await scrolls(page), before, "the click scrolled the page");
 
       // open again, then close the editor: the next one opens folded
-      await page.locator(".mfoot button", { hasText: w.names }).click();
+      await openNames(page, lang);
       await page.locator(".mnames:not([hidden])").waitFor();
       assert.equal(await page.locator(".mnames:not([hidden])").evaluate((e) => getComputedStyle(e).borderLeftStyle), "none");
       await page.keyboard.press("Escape");
       await page.locator("#modal").waitFor({ state: "hidden" });
       await relay.click();
-      await page.locator(".mfoot button", { hasText: w.names }).waitFor();
+      await page.locator(".mchips .mchip").first().waitFor();
       assert.equal(await page.locator(".mnames:not([hidden])").count(), 0, "a fresh editor opens it folded");
       assert.equal(await page.locator("#modal select").count(), 0);
       assert.deepEqual(errors, []);

@@ -1,7 +1,7 @@
 // Run with Node's test runner and Playwright on the module path; see README.md.
 // A key pasted over a provider's saved one is tried before a Save (the user:
 // Refresh (now Fetch models) and Test only knew the saved key, and Save closes the editor):
-// Fetch models, Test models, a model's own test and the endpoints' Test send the
+// Fetch models, a model's own test and the endpoints' Test send the
 // editor's form with typed: true, the new key with it, and the editor stays
 // open with the key still in its box; nothing is saved by them. And a new
 // key of a provider's: its box focuses the key, the name says it's optional.
@@ -46,8 +46,8 @@ function serve(lang, calls) {
 }
 
 const words = {
-  en: { refresh: "Fetch models", all: "Test models", test: "Test", item: "Test this model", addKey: "Add another key", name: "Name (optional), e.g. Team", optional: "optional" },
-  zh: { refresh: "获取模型", all: "测试模型", test: "测试", item: "测试此模型", addKey: "添加另一个密钥", name: "名称（可选），例如 团队", optional: "可选" },
+  en: { refresh: "Fetch models", test: "Test", item: "Test this model", addKey: "Add another key", name: "Name (optional), e.g. Team", optional: "optional" },
+  zh: { refresh: "获取模型", test: "测试", item: "测试此模型", addKey: "添加另一个密钥", name: "名称（可选），例如 团队", optional: "可选" },
 };
 
 for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium", "webkit"])) {
@@ -93,21 +93,17 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
       assert.ok(await ed.isVisible(), "the editor stays open");
       assert.equal(await key.inputValue(), "sk-new-typed", "the key stays typed");
 
-      await ed.locator(".mfoot").getByRole("button", { name: w.all, exact: true }).click();
-      await wait(2);
-      assert.deepEqual([calls[1][0], calls[1][1].test], ["test", ["gpt-5.1"]]);
-      assert.deepEqual(form(calls[1][1]), want, "Test models asks with the form");
-
       await ed.locator(".mchips .mchip", { hasText: "gpt-5.1" }).click({ button: "right" });
       await page.locator(".pop.row-menu").getByRole("menuitem", { name: w.item }).click();
-      await wait(3);
-      assert.deepEqual(form(calls[2][1]), want, "a model's own test asks with the form");
+      await wait(2);
+      assert.deepEqual([calls[1][0], calls[1][1].test], ["test", ["gpt-5.1"]]);
+      assert.deepEqual(form(calls[1][1]), want, "a model's own test asks with the form");
 
       await ed.locator(".eps").getByRole("button", { name: w.test, exact: true }).click();
-      await wait(4);
-      assert.equal(calls[3][1].test, undefined);
-      assert.deepEqual(form(calls[3][1]), want, "the endpoints' Test asks with the form");
-      assert.deepEqual(calls.map((c) => c[0]), ["models", "test", "test", "test"], "nothing saved");
+      await wait(3);
+      assert.equal(calls[2][1].test, undefined);
+      assert.deepEqual(form(calls[2][1]), want, "the endpoints' Test asks with the form");
+      assert.deepEqual(calls.map((c) => c[0]), ["models", "test", "test"], "nothing saved");
       assert.ok(await ed.isVisible());
       assert.deepEqual(errors, []);
     });
