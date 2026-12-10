@@ -182,6 +182,15 @@ for (const engine of (process.env.BROWSER ? [process.env.BROWSER] : ["chromium",
         assert.equal(await page.locator('#modal .plugin-slot[data-slot="provider"] iframe').getAttribute("sandbox"), "allow-scripts", where);
         await notes.waitForFunction(() => window.magpie.context?.provider?.id === "openai");
         assert.equal(await notes.evaluate(() => magpie.context.provider.name), "OpenAI", where);
+        // the panel spans the editor, not the label column of its grid (the
+        // Marvis first-line panel was 132px wide: its row wrapped, its
+        // button clipped and the frame scrolled both ways)
+        const span = await page.evaluate(() => {
+          const ed = document.querySelector("#modal .editor").getBoundingClientRect();
+          const slot = document.querySelector("#modal .plugin-slot").getBoundingClientRect();
+          return { ed: Math.round(ed.width), slot: Math.round(slot.width), left: Math.round(slot.left - ed.left), parent: document.querySelector("#modal .plugin-slot").parentElement.className };
+        });
+        assert.ok(span.slot > span.ed * 0.8, `${where}: the panel spans the editor ${JSON.stringify(span)}`);
         await notes.locator("#note").fill("work account");
         await notes.locator("#saved").filter({ hasText: "Saved" }).waitFor();
         assert.deepEqual(seen.options.at(-1), { spec: "/x/magpie-provider-notes", options: { notes: { openai: "work account" } } }, `${where}: its own options`);

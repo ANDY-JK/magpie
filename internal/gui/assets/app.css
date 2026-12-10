@@ -3288,6 +3288,11 @@ body.window .ag-sk-icon { width: 22px; height: 22px; border-radius: 6px; }
    at the padding and the fields end the same way on the right (the
    owner, 10-29: a 72px column left the left edge twice the right) */
 .editor { padding: 16px 18px 14px; display: grid; grid-template-columns: fit-content(132px) minmax(0, 1fr); gap: 10px 14px; align-items: start; }
+/* a plugin's panel in a provider's editor spans it: the editor's body is a
+   label/control grid, and a panel appended to it sat in the label column
+   alone (the Marvis first-line panel was 132px wide, its row wrapped and
+   scrolled under the value) */
+.plugin-slot[data-slot="provider"] { grid-column: 1 / -1; }
 /* the editor's three groups (Connection, Accounts & routing, Behaviour): a
    tab shows one alone, All (the default) shows all. Each field is marked
    with its group and stays a child of the editor's own grid. */
